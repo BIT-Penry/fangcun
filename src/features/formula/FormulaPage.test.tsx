@@ -53,18 +53,21 @@ describe("FormulaPage", () => {
     expect(screen.getByAltText("待识别的公式截图")).toBeInTheDocument();
   });
 
-  it("explains that DeepSeek cannot recognize formula images", async () => {
+  it("uses the configured custom model for formula recognition", async () => {
     vi.mocked(getAiServiceConfig).mockResolvedValue({
       configured: true,
-      provider: "deepseek",
-      displayName: "DeepSeek",
-      baseUrl: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
+      provider: "custom",
+      displayName: "ZGCA",
+      baseUrl: "https://example.com/v1",
+      model: "deepseek-latest",
     });
     render(<MemoryRouter><FormulaPage /></MemoryRouter>);
 
-    expect(await screen.findByText("当前模型不支持图片")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "切换到 Kimi" })).toHaveAttribute("href", "/settings");
-    expect(screen.getByRole("button", { name: "识别公式" })).toBeDisabled();
+    expect(await screen.findByText("ZGCA · deepseek-latest")).toBeInTheDocument();
+    vi.mocked(recognizeFormula).mockResolvedValue({ latex: "x^2" });
+    fireEvent.change(screen.getByLabelText("选择公式图片"), { target: { files: [new File(["formula"], "formula.png", { type: "image/png" })] } });
+    await screen.findByAltText("待识别的公式截图");
+    fireEvent.click(screen.getByRole("button", { name: "识别公式" }));
+    expect(await screen.findByLabelText("LaTeX 源码")).toHaveValue("x^2");
   });
 });

@@ -1,0 +1,170 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DictionaryPage } from "./DictionaryPage";
+import { initializeDatabase } from "../../shared/db/database";
+import { startTranslation } from "./translationService";
+
+vi.mock("../../shared/db/database", () => ({ initializeDatabase: vi.fn() }));
+vi.mock("./translationService", () => ({ startTranslation: vi.fn() }));
+const execute = vi.fn();
+const select = vi.fn();
+beforeEach(() => {
+  vi.resetAllMocks();
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+  select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [{ id: "default", name: "默认单词本" }, { id: "research", name: "科研" }] : []);
+  execute.mockResolvedValue({ rowsAffected: 1 });
+  vi.mocked(initializeDatabase).mockResolvedValue({ execute, select });
+});
+const show = (notebook = false) => render(<MemoryRouter><DictionaryPage notebook={notebook} /></MemoryRouter>);
+
+describe("dictionary workflow", () => {
+  it("prefills a reading lookup without sending its context until requested", async () => {
+    render(<MemoryRouter><DictionaryPage embedded initialTerm="policy" initialContext="The policy controls a UAV." /></MemoryRouter>);
+    await waitFor(() => expect(select).toHaveBeenCalled());
+    expect(screen.getByLabelText("单词、短语或缩写")).toHaveValue("policy");
+    expect(screen.getByLabelText("原句（可选）")).toHaveValue("The policy controls a UAV.");
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+  it("opens a card, renames it in a dialog and keeps a failed rename editable", async () => {
+    const books = [{ id: "research", name: "科研" }];
+    select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [...books] : []);
+    execute.mockRejectedValueOnce(new Error("保存失败"));
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: /科研/ }));
+    fireEvent.click(screen.getByRole("button", { name: "重命名" }));
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("重命名单词本");
+    fireEvent.change(screen.getByLabelText("单词本名称"), { target: { value: "论文词汇" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存名称" }));
+    await screen.findByText("Error: 保存失败");
+    expect(screen.getByLabelText("单词本名称")).toHaveValue("论文词汇");
+    execute.mockImplementation(async () => { books[0].name = "论文词汇"; return { rowsAffected: 1 }; });
+    fireEvent.click(screen.getByRole("button", { name: "保存名称" }));
+    await screen.findByRole("heading", { name: "论文词汇" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /返回所有单词本/ }));
+    expect(screen.getByRole("button", { name: /论文词汇/ })).toBeInTheDocument();
+  });
+  it("requires confirmation to delete a book and keeps its words in the default book", async () => {
+    let books = [{ id: "default", name: "默认单词本" }, { id: "research", name: "科研" }];
+    const words = [{ term_key: "policy", term: "Policy", definition: "策略", context: "", notes: "", mastered: 0, updated_at: "now", book_id: "research" }];
+    select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [...books] : [...words]);
+    execute.mockImplementation(async (sql: string) => {
+      if (sql.includes("DELETE FROM vocabulary_books")) { books = books.filter((book) => book.id !== "research"); words[0].book_id = "default"; }
+      return { rowsAffected: 1 };
+    });
+    show(true);
+    await screen.findByRole("button", { name: /科研/ });
+    expect(screen.queryByText("删除当前单词本")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /科研/ }));
+    fireEvent.click(screen.getByText("删除当前单词本"));
+    expect(screen.getByRole("dialog", { name: "删除这个单词本？" })).toHaveTextContent("学习状态均保留");
+    expect(screen.getByRole("button", { name: "保留单词本" })).toHaveFocus();
+    fireEvent.click(screen.getByText("保留单词本"));
+    expect(execute).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("删除当前单词本"));
+    fireEvent.click(screen.getByText("确认删除单词本"));
+    await screen.findByText("单词本已删除，其中的单词已保留在默认单词本");
+    expect(screen.getByRole("heading", { name: "Policy" })).toBeInTheDocument();
+    expect(screen.queryByText("删除当前单词本")).toBeNull();
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+  it("keeps optional context collapsed and preserves it when collapsed again", async () => {
+    const { container } = show();
+    await waitFor(() => expect(select).toHaveBeenCalled());
+    const details = container.querySelector("details.dictionary-context") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    fireEvent.click(screen.getByText("添加原句"));
+    expect(details.open).toBe(true);
+    fireEvent.change(screen.getByLabelText("原句（可选）"), { target: { value: "The policy controls a UAV." } });
+    fireEvent.click(screen.getByText("添加原句"));
+    expect(details.open).toBe(false);
+    expect(screen.getByLabelText("原句（可选）")).toHaveValue("The policy controls a UAV.");
+    expect(screen.getByText("已填写")).toBeInTheDocument();
+  });
+  it("looks up on request and collects without another API call", async () => {
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("## 释义\n策略"), cancel: vi.fn() });
+    show();
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "policy" } });
+    fireEvent.change(screen.getByLabelText("原句（可选）"), { target: { value: "The policy controls a UAV." } });
+    expect(startTranslation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "收藏到单词本" })).toBeEnabled());
+    expect(startTranslation).toHaveBeenCalledWith("policy", "zh", expect.any(Function), undefined, "The policy controls a UAV.");
+    fireEvent.change(screen.getByLabelText("收藏到哪个单词本"), { target: { value: "research" } });
+    fireEvent.click(screen.getByRole("button", { name: "收藏到单词本" }));
+    await screen.findByText("已收藏到单词本");
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO vocabulary("), expect.arrayContaining(["research"]));
+    expect(startTranslation).toHaveBeenCalledOnce();
+    execute.mockResolvedValue({ rowsAffected: 0 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "收藏到单词本" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "收藏到单词本" }));
+    await screen.findByText(/已收录此词/);
+  });
+  it("shows returned phonetics below the word without repeating them in the definition", async () => {
+    vi.mocked(startTranslation).mockReturnValue({
+      result: Promise.resolve("音标：英 /ˌdeɡrəˈdeɪʃn/ · 美 /ˌdeɡrəˈdeɪʃən/\n\n## 词性与常用释义\n退化；性能下降"),
+      cancel: vi.fn(),
+    });
+    show();
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "degradation" } });
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    expect(await screen.findByLabelText("音标")).toHaveTextContent("英 /ˌdeɡrəˈdeɪʃn/ · 美 /ˌdeɡrəˈdeɪʃən/");
+    expect(screen.getAllByText(/ˌdeɡrəˈdeɪʃ/)).toHaveLength(1);
+    expect(screen.getByText("退化；性能下降")).toBeInTheDocument();
+  });
+  it("ignores old output after changing the word", async () => {
+    let finish!: (s: string) => void;
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(startTranslation).mockReturnValue({ result: new Promise((resolve) => { finish = resolve; }), cancel });
+    show();
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "old" } });
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "new" } });
+    await act(async () => finish("旧释义"));
+    expect(screen.queryByText("旧释义")).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+  it("loads saved words, filters and edits locally", async () => {
+    select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [{ id: "default", name: "默认单词本" }] : [{ term_key: "policy", term: "Policy", definition: "策略", context: "", notes: "", mastered: 0, updated_at: "now" }]);
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: /默认单词本/ }));
+    await screen.findByRole("heading", { name: "Policy" });
+    fireEvent.change(screen.getByLabelText("学习状态"), { target: { value: "mastered" } });
+    expect(screen.queryByRole("heading", { name: "Policy" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("学习状态"), { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("编辑备注"), { target: { value: "控制策略" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(execute).toHaveBeenCalledWith(expect.stringContaining("UPDATE vocabulary"), expect.arrayContaining(["控制策略"])));
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+  it("creates a notebook, filters words by notebook and moves a word", async () => {
+    const books = [{ id: "default", name: "默认单词本" }, { id: "research", name: "科研" }];
+    const words = [{ term_key: "policy", term: "Policy", definition: "策略", context: "", notes: "", mastered: 0, updated_at: "now", book_id: "default" }];
+    select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [...books] : [...words]);
+    execute.mockImplementation(async (sql: string, args: string[]) => {
+      if (sql.includes("INSERT INTO vocabulary_books")) books.push({ id: args[0], name: args[1] });
+      if (sql.includes("UPDATE vocabulary")) words[0].book_id = args[6];
+      return { rowsAffected: 1 };
+    });
+    show(true);
+    await screen.findByRole("button", { name: /科研/ });
+    fireEvent.click(screen.getByRole("button", { name: /科研/ }));
+    expect(screen.queryByRole("heading", { name: "Policy" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /返回所有单词本/ }));
+    fireEvent.click(screen.getByRole("button", { name: /查看全部单词/ }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("所属单词本"), { target: { value: "research" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(words[0].book_id).toBe("research"));
+    fireEvent.click(screen.getByRole("button", { name: /返回所有单词本/ }));
+    fireEvent.click(screen.getByRole("button", { name: /新建单词本/ }));
+    fireEvent.change(screen.getByLabelText("单词本名称"), { target: { value: "雅思" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建单词本" }));
+    await screen.findByRole("button", { name: /雅思/ });
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+});

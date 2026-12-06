@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Archive, Database, ExternalLink, FileInput, Globe2, Info, KeyRound, Monitor, Moon, Palette, RotateCcw, Sparkles, Sun, Trash2 } from "lucide-react";
+import { Archive, Check, Clipboard, Database, ExternalLink, FileInput, Globe2, Info, KeyRound, ListRestart, Monitor, Moon, Palette, RotateCcw, SlidersHorizontal, Sparkles, Sun, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { useTheme } from "../../app/theme/ThemeProvider";
@@ -7,7 +7,8 @@ import type { ThemePreference } from "../../app/theme/theme";
 import { useBackupService } from "./BackupContext";
 import { openExternalUrl } from "../../shared/openExternal";
 import type { BrowserPreference } from "../../shared/openExternal";
-import { deleteAiServiceConfig, getAiServiceConfig, saveAiServiceConfig, type AiProviderId, type AiServiceConfig } from "../../shared/aiService";
+import { deleteAiServiceConfig, getAiServiceConfig, listAiModels, saveAiServiceConfig, type AiProviderId, type AiServiceConfig } from "../../shared/aiService";
+import { AI_PRESETS, presetForConfig } from "./aiPresets";
 
 const OPTIONS: readonly { value: ThemePreference; label: string; icon: typeof Monitor }[] = [
   { value: "system", label: "跟随系统", icon: Monitor },
@@ -23,27 +24,16 @@ const BROWSER_OPTIONS: readonly { value: BrowserPreference; label: string }[] = 
   { value: "firefox", label: "Firefox" },
 ];
 
-const AI_PROVIDER_OPTIONS: readonly {
-  value: AiProviderId;
-  label: string;
-  description: string;
-  baseUrl: string;
-  model: string;
-}[] = [
-  { value: "deepseek", label: "DeepSeek", description: "中文整理，性价比较高", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash" },
-  { value: "kimi", label: "Kimi", description: "多模态与中文内容", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k3" },
-  { value: "openai", label: "OpenAI / GPT", description: "通用理解与稳定输出", baseUrl: "https://api.openai.com/v1", model: "gpt-5.6" },
-  { value: "custom", label: "自定义", description: "OpenAI 兼容接口", baseUrl: "", model: "" },
-];
-
 export function SettingsPage() {
   const { preference, setPreference, saveStatus } = useTheme();
   const { preference: browserPreference, setPreference: setBrowserPreference, saveStatus: browserSaveStatus } = useBrowserPreference();
   const backupService = useBackupService();
   const [appInfo, setAppInfo] = useState<{ version: string; dataLocation: string } | null>(null);
+  const [pathCopied, setPathCopied] = useState(false);
   const [backupStatus, setBackupStatus] = useState<"idle" | "working" | "success" | "error">("idle");
   const [backupMessage, setBackupMessage] = useState("");
   const [aiProvider, setAiProvider] = useState<AiProviderId>("deepseek");
+  const [aiPreset, setAiPreset] = useState("deepseek");
   const [aiDisplayName, setAiDisplayName] = useState("DeepSeek");
   const [aiBaseUrl, setAiBaseUrl] = useState("https://api.deepseek.com");
   const [aiModel, setAiModel] = useState("deepseek-v4-flash");
@@ -51,6 +41,8 @@ export function SettingsPage() {
   const [savedAiConfig, setSavedAiConfig] = useState<AiServiceConfig | null>(null);
   const [aiStatus, setAiStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
   const [aiMessage, setAiMessage] = useState("正在检查钥匙串…");
+  const [aiModels, setAiModels] = useState<string[]>([]);
+  const [aiModelsLoading, setAiModelsLoading] = useState(false);
 
   useEffect(() => {
     void backupService.getAppInfo().then(setAppInfo).catch(() => setAppInfo(null));
@@ -58,6 +50,7 @@ export function SettingsPage() {
       .then((config) => {
         setSavedAiConfig(config);
         setAiProvider(config.provider);
+        setAiPreset(presetForConfig(config));
         setAiDisplayName(config.displayName);
         setAiBaseUrl(config.baseUrl);
         setAiModel(config.model);
@@ -70,18 +63,37 @@ export function SettingsPage() {
       });
   }, [backupService]);
 
-  const selectAiProvider = (provider: AiProviderId) => {
-    const option = AI_PROVIDER_OPTIONS.find((candidate) => candidate.value === provider)!;
-    const saved = savedAiConfig?.configured && savedAiConfig.provider === provider ? savedAiConfig : null;
-    setAiProvider(provider);
-    setAiDisplayName(saved?.displayName ?? (provider === "custom" ? "" : option.label.replace(" / GPT", "")));
+  const selectAiProvider = (id: string) => {
+    const option = AI_PRESETS.find((candidate) => candidate.id === id)!;
+    const saved = savedAiConfig?.configured && presetForConfig(savedAiConfig) === id ? savedAiConfig : null;
+    setAiPreset(id);
+    setAiProvider(saved?.provider ?? option.provider);
+    setAiDisplayName(saved?.displayName ?? (id === "custom" ? "" : option.label));
     setAiBaseUrl(saved?.baseUrl ?? option.baseUrl);
     setAiModel(saved?.model ?? option.model);
     setAiKey("");
+    setAiModels([]);
     setAiStatus("idle");
-    setAiMessage(savedAiConfig?.configured && savedAiConfig.provider === provider
-      ? `${savedAiConfig.displayName} 已保存；可修改模型后重新验证`
+    setAiMessage(saved
+      ? `${saved.displayName} 已保存；可修改模型后重新验证`
       : "输入该服务的 API Key 后验证并启用");
+  };
+
+  const loadAiModels = async () => {
+    setAiModelsLoading(true);
+    setAiStatus("idle");
+    setAiMessage(`正在读取${aiDisplayName || "自定义服务"}的模型…`);
+    try {
+      const models = await listAiModels({ provider: aiProvider, displayName: aiDisplayName, baseUrl: aiBaseUrl, apiKey: aiKey });
+      setAiModels(models);
+      if (!models.includes(aiModel.trim())) setAiModel(models[0]);
+      setAiMessage(`已读取 ${models.length} 个可用模型`);
+    } catch (error) {
+      setAiStatus("error");
+      setAiMessage(`${error instanceof Error ? error.message : String(error)}；仍可手动输入模型 ID`);
+    } finally {
+      setAiModelsLoading(false);
+    }
   };
 
   const saveAiService = async () => {
@@ -89,7 +101,7 @@ export function SettingsPage() {
     setAiMessage(`正在验证${aiDisplayName || "自定义服务"}连接…`);
     try {
       await saveAiServiceConfig({ provider: aiProvider, displayName: aiDisplayName, baseUrl: aiBaseUrl, model: aiModel, apiKey: aiKey });
-      const displayName = aiProvider === "custom" ? aiDisplayName.trim() : AI_PROVIDER_OPTIONS.find((option) => option.value === aiProvider)!.label.replace(" / GPT", "");
+      const displayName = aiDisplayName.trim();
       const config = { configured: true, provider: aiProvider, displayName, baseUrl: aiBaseUrl.trim().replace(/\/$/, ""), model: aiModel.trim() };
       setSavedAiConfig(config);
       setAiKey("");
@@ -114,6 +126,15 @@ export function SettingsPage() {
       setAiStatus("error");
       setAiMessage(error instanceof Error ? error.message : String(error));
     }
+  };
+
+  const copyDataLocation = async () => {
+    if (!appInfo?.dataLocation) return;
+    try {
+      await navigator.clipboard.writeText(appInfo.dataLocation);
+      setPathCopied(true);
+      window.setTimeout(() => setPathCopied(false), 1800);
+    } catch { /* clipboard optional */ }
   };
 
   const createBackup = async () => {
@@ -159,6 +180,10 @@ export function SettingsPage() {
   const aiFormComplete = Boolean(
     aiModel.trim()
     && (aiProvider !== "custom" || (aiDisplayName.trim() && normalizedAiBaseUrl))
+    && (aiKey.trim() || canReuseAiKey),
+  );
+  const canLoadAiModels = Boolean(
+    (aiProvider !== "custom" || (aiDisplayName.trim() && normalizedAiBaseUrl))
     && (aiKey.trim() || canReuseAiKey),
   );
 
@@ -212,32 +237,44 @@ export function SettingsPage() {
         <section className="settings-section">
           <header className="settings-section-heading">
             <span className="settings-section-icon"><Sparkles aria-hidden="true" size={17} /></span>
-            <div><h2>智能服务</h2><p>用于内容整理、技能分类与公式识别。</p></div>
+            <div><h2>智能服务</h2><p>用于每日简报摘要、书签整理、划词翻译、技能分类与公式识别。</p></div>
           </header>
           <div className="settings-panel ai-service-card">
             <div className="settings-block">
               <header>
-                <div><h3>AI 模型</h3><p>选择服务商，再填写模型与 API Key。</p></div>
+                <div><h3>AI 服务</h3><p>选择服务商，连接你自己的模型。</p></div>
                 <span className={savedAiConfig?.configured ? "ai-service-badge configured" : "ai-service-badge"}>
                   <Sparkles aria-hidden="true" size={12} />{savedAiConfig?.configured ? `已启用 ${savedAiConfig.displayName}` : "未配置"}
                 </span>
               </header>
               <div className="ai-provider-options" role="radiogroup" aria-label="AI 服务">
-                {AI_PROVIDER_OPTIONS.map((option) => <button key={option.value} type="button" role="radio"
-                  aria-checked={aiProvider === option.value} className={aiProvider === option.value ? "ai-provider-option active" : "ai-provider-option"}
-                  disabled={aiStatus === "saving"} onClick={() => selectAiProvider(option.value)}>
-                  <strong>{option.label}</strong><span>{option.description}</span>
+                {AI_PRESETS.map((option) => <button key={option.id} type="button" role="radio"
+                  aria-checked={aiPreset === option.id} className={aiPreset === option.id ? "ai-provider-option active" : "ai-provider-option"}
+                  disabled={aiStatus === "saving" || aiStatus === "loading" || aiModelsLoading} onClick={() => selectAiProvider(option.id)}>
+                  <span className="ai-provider-icon" aria-hidden="true">{option.icon ? <img src={`/provider-icons/${option.icon}.svg`} alt="" /> : <SlidersHorizontal size={21} />}</span>
+                  <span className="ai-provider-copy"><strong>{option.label}</strong><span>{option.domain}</span></span>
+                  {aiPreset === option.id && <Check className="ai-provider-check" size={15} aria-hidden="true" />}
                 </button>)}
               </div>
+              <div className="ai-connection-heading"><strong>{aiPreset === "custom" ? "连接配置" : `${AI_PRESETS.find((option) => option.id === aiPreset)?.label} 连接配置`}</strong><span>OpenAI 兼容接口</span></div>
               <div className="ai-service-fields">
                 {aiProvider === "custom" && <>
                   <label>服务名称<input value={aiDisplayName} placeholder="例如：我的模型网关" disabled={aiStatus === "saving"}
                     onChange={(event) => setAiDisplayName(event.target.value)} /></label>
                   <label>Base URL<input value={aiBaseUrl} placeholder="https://example.com/v1" disabled={aiStatus === "saving"}
-                    onChange={(event) => setAiBaseUrl(event.target.value)} /></label>
+                    onChange={(event) => { setAiBaseUrl(event.target.value); setAiModels([]); }} /></label>
                 </>}
-                <label>模型<input value={aiModel} placeholder="输入模型 ID" disabled={aiStatus === "saving"}
-                  onChange={(event) => setAiModel(event.target.value)} /></label>
+                <label>模型<div className="ai-model-field">{aiModels.length > 0
+                  ? <select aria-label="模型" value={aiModel} disabled={aiStatus === "saving" || aiModelsLoading}
+                    onChange={(event) => setAiModel(event.target.value)}>
+                    {aiModels.map((model) => <option key={model} value={model}>{model}</option>)}
+                  </select>
+                  : <input value={aiModel} aria-label="模型"
+                    placeholder={aiModelsLoading ? "正在读取模型…" : "输入模型 ID"} disabled={aiStatus === "saving" || aiModelsLoading}
+                    onChange={(event) => setAiModel(event.target.value)} />}
+                  <button type="button" className="button-secondary" disabled={!canLoadAiModels || aiStatus === "saving" || aiModelsLoading}
+                    onClick={() => void loadAiModels()}><ListRestart aria-hidden="true" size={14} />{aiModelsLoading ? "读取中…" : "获取模型"}</button></div>
+                </label>
                 <label>API Key<input type="password" autoComplete="new-password" value={aiKey}
                   placeholder={canReuseAiKey ? "留空则继续使用已保存的 Key" : "输入该服务的 API Key"}
                   disabled={aiStatus === "saving"} onChange={(event) => setAiKey(event.target.value)} /></label>
@@ -250,7 +287,7 @@ export function SettingsPage() {
                 {savedAiConfig?.configured && <button type="button" className="icon-button danger" aria-label="删除 AI 服务配置"
                   disabled={aiStatus === "saving"} onClick={() => void removeAiService()}><Trash2 aria-hidden="true" size={15} /></button>}
               </div>
-              <p className="settings-note">内置服务使用官方接口，自定义项支持 OpenAI 兼容 API。文本仅在你触发智能整理时发送；公式截图仅在点击识别后发送给 Kimi。API Key 只保存在系统钥匙串。</p>
+              <p className="settings-note">内置服务使用官方接口，自定义项支持 OpenAI 兼容 API。公式识别与截图翻译使用当前配置，模型需支持图片输入；仅在你主动操作后发送图片。API Key 只保存在系统钥匙串。</p>
             </div>
           </div>
         </section>
@@ -263,7 +300,22 @@ export function SettingsPage() {
           <div className="settings-panel data-card">
             <div className="settings-block">
               <header><div><h3>备份与恢复</h3><p>保存完整数据快照，需要时可恢复。</p></div></header>
-              <div className="data-location"><span>数据位置</span><code>{appInfo?.dataLocation ?? "正在读取…"}</code></div>
+              <div className="data-location">
+                <span>数据位置</span>
+                <div className="data-location-row">
+                  <code title={appInfo?.dataLocation ?? ""}>{appInfo?.dataLocation ?? "正在读取…"}</code>
+                  <button
+                    type="button"
+                    className="button-secondary data-copy-button"
+                    aria-label="复制数据目录路径"
+                    disabled={!appInfo?.dataLocation}
+                    onClick={() => void copyDataLocation()}
+                  >
+                    {pathCopied ? <Check aria-hidden="true" size={14} /> : <Clipboard aria-hidden="true" size={14} />}
+                    {pathCopied ? "已复制" : "复制路径"}
+                  </button>
+                </div>
+              </div>
               <div className="settings-actions">
                 <button type="button" className="button-primary" onClick={() => void createBackup()} disabled={backupStatus === "working"}><Archive aria-hidden="true" size={16} />创建完整备份</button>
                 <button type="button" className="button-secondary" onClick={() => void restoreBackup()} disabled={backupStatus === "working"}><RotateCcw aria-hidden="true" size={16} />从备份恢复</button>

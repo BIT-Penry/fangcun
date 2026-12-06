@@ -120,10 +120,10 @@ export function parseSkillZip(filename: string, bytes: Uint8Array, preferredSkil
   const preferredSuffix = preferredSkillPath ? `/${preferredSkillPath.replace(/^\/+/, "")}`.toLocaleLowerCase() : "";
   const skillPath = (preferredSuffix
     ? paths.find((path) => `/${path}`.toLocaleLowerCase().endsWith(preferredSuffix))
-    : undefined) ?? paths
+    : paths
     .filter((path) => /(^|\/)SKILL\.md$/i.test(path))
-    .sort((left, right) => left.split("/").length - right.split("/").length)[0];
-  if (!skillPath) throw new Error("压缩包中没有找到 SKILL.md");
+    .sort((left, right) => left.split("/").length - right.split("/").length)[0]);
+  if (!skillPath) throw new Error(preferredSuffix ? "来源目录中没有找到指定的 SKILL.md，请检查链接" : "压缩包中没有找到 SKILL.md");
   const root = skillPath.slice(0, -"SKILL.md".length);
   const resources: SkillResourceSummary[] = paths
     .filter((path) => path !== skillPath && path.startsWith(root))

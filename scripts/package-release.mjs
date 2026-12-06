@@ -44,7 +44,7 @@ fs.writeFileSync(path.join(output, "BUILD_INFO.json"), JSON.stringify({
   dmgChecksumVerified: true,
   personalBuildPathScanPassed: true,
   executableSha256: crypto.createHash("sha256").update(executable).digest("hex"),
-  validationScope: "See docs/releases/v0.1.0-beta.1.md; packaging checks do not imply runtime or legal certification.",
+  validationScope: `See docs/releases/v${version}.md; packaging checks do not imply runtime or legal certification.`,
 }, null, 2) + "\n");
 const assets = [zip, dmg, "THIRD_PARTY_NOTICES.txt", "notice-review.json", "BUILD_INFO.json"];
 fs.writeFileSync(path.join(output, "SHA256SUMS.txt"), assets.map((name) => `${hash(path.join(output, name))}  ${name}`).join("\n") + "\n");

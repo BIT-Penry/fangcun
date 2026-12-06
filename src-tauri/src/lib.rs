@@ -3,11 +3,33 @@ mod bookmark_metadata;
 mod database;
 mod external_browser;
 mod github_skill;
+mod news;
 mod speed_test;
+mod translation_window;
+mod selection_bar;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(translation_window::TranslationWindowState::default())
+        .manage(selection_bar::SelectionBarState::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
+            #[cfg(target_os = "macos")]
+            app.handle().plugin(tauri_nspanel::init())?;
+            translation_window::restore_shortcut(app.handle());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                ai_service::translation::cancel_window(window.label());
+                if window.label() == "translation" {
+                    translation_window::clear_selection(window.app_handle());
+                }
+            }
+        })
         .plugin(database::sql_plugin().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -17,6 +39,7 @@ pub fn run() {
             bookmark_metadata::fetch_ai_bookmark_metadata,
             bookmark_metadata::fetch_import_bookmark_metadata,
             ai_service::get_ai_service_config,
+            ai_service::list_ai_models,
             ai_service::save_ai_service_config,
             ai_service::delete_ai_service_config,
             ai_service::format_prompt_content,
@@ -24,7 +47,23 @@ pub fn run() {
             ai_service::generate_skill_description,
             ai_service::generate_skill_tags,
             ai_service::recognize_formula,
+            ai_service::translation::translate_text,
+            ai_service::translation::cancel_translation,
+            ai_service::translation::get_translation_background,
+            ai_service::translation::save_translation_background,
+            translation_window::translation_shortcut_status,
+            translation_window::set_translation_shortcut,
+            translation_window::request_translation_accessibility,
+            translation_window::open_translation_popup,
+            translation_window::get_translation_selection,
+            selection_bar::selection_bar_enabled,
+            selection_bar::set_selection_bar_enabled,
+            selection_bar::selection_bar_action,
+            selection_bar::selection_bar_resize,
+            selection_bar::set_selection_bar_pinned,
             github_skill::fetch_github_skill,
+            news::fetch_news_feeds,
+            news::summarize_news_items,
             external_browser::open_url_with_browser,
             speed_test::measure_network_latency,
             speed_test::measure_download_speed,

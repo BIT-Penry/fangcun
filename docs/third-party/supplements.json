@@ -132,6 +132,54 @@
     "selectedLicense": "MIT",
     "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
   },
+  "cargo: objc2-cloud-kit@0.3.2": {
+    "files": [
+      "objc2-7b1abfd7.md",
+      "mit.txt"
+    ],
+    "selectedLicense": "MIT",
+    "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
+  },
+  "cargo: objc2-core-data@0.3.2": {
+    "files": [
+      "objc2-7b1abfd7.md",
+      "mit.txt"
+    ],
+    "selectedLicense": "MIT",
+    "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
+  },
+  "cargo: objc2-core-image@0.3.2": {
+    "files": [
+      "objc2-7b1abfd7.md",
+      "mit.txt"
+    ],
+    "selectedLicense": "MIT",
+    "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
+  },
+  "cargo: objc2-core-text@0.3.2": {
+    "files": [
+      "objc2-7b1abfd7.md",
+      "mit.txt"
+    ],
+    "selectedLicense": "MIT",
+    "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
+  },
+  "cargo: objc2-core-video@0.3.2": {
+    "files": [
+      "objc2-7b1abfd7.md",
+      "mit.txt"
+    ],
+    "selectedLicense": "MIT",
+    "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
+  },
+  "cargo: objc2-quartz-core@0.3.2": {
+    "files": [
+      "objc2-7b1abfd7.md",
+      "mit.txt"
+    ],
+    "selectedLicense": "MIT",
+    "note": "Upstream provides a licensing statement linking to the MIT terms rather than a complete license file. Both the original statement and the unmodified standard MIT template are supplied; copyright attribution remains in the upstream source."
+  },
   "cargo: unic-char-property@0.9.0": {
     "files": [
       "unic-license.txt",

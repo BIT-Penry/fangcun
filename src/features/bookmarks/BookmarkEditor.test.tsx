@@ -12,6 +12,19 @@ const baseProps = {
 };
 
 describe("BookmarkEditor metadata", () => {
+  it("prefills the full nested path when adding within a folder", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<BookmarkEditor {...baseProps} onSave={onSave} initialFolderId="child" folders={[
+      { id: "parent", name: "研究", parentId: null },
+      { id: "child", name: "论文", parentId: "parent" },
+    ]} />);
+    await user.type(screen.getByLabelText("网页地址"), "https://example.com");
+    await user.type(screen.getByLabelText(/标题/), "示例");
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ folderName: "研究 / 论文" })));
+  });
+
   it("fetches metadata after the URL loses focus and fills empty fields", async () => {
     const user = userEvent.setup();
     const metadataLoader = vi.fn().mockResolvedValue({
@@ -112,5 +125,45 @@ describe("BookmarkEditor metadata", () => {
       folderName: "研究 / 论文",
       tags: ["研究"],
     })));
+  });
+});
+
+const savedBookmark = {
+  id: "existing", url: "https://example.com/docs", normalizedUrl: "https://example.com/docs",
+  title: "我的标题", description: "我的简介", faviconUrl: "https://example.com/old.png",
+  folderId: null, folderName: "研究", tags: ["资料"], createdAt: "2026-01-01", updatedAt: "2026-01-01",
+};
+
+describe("bookmark source refresh", () => {
+  it("previews on opening, preserves local values until applied and saves the same categories", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const metadataLoader = vi.fn().mockResolvedValue({ title: "来源标题", description: null,
+      faviconUrl: "https://example.com/new.png", warning: null, aiEnhanced: false });
+    render(<BookmarkEditor {...baseProps} bookmark={savedBookmark} refreshOnOpen metadataLoader={metadataLoader} onSave={onSave} />);
+    expect(await screen.findByText("来源标题")).toBeInTheDocument();
+    expect(metadataLoader).toHaveBeenCalledTimes(1);
+    expect(screen.getByDisplayValue("我的标题")).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "使用来源信息" }));
+    expect(screen.getByDisplayValue("来源标题")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("我的简介")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({title: "来源标题", description: "我的简介",
+      faviconUrl: "https://example.com/new.png", folderName: "研究", tags: ["资料"]}));
+  });
+
+  it("allows retry after failure without saving or clearing local content", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    const metadataLoader = vi.fn().mockRejectedValueOnce(new Error("网络不可用"))
+      .mockResolvedValueOnce({title: "重试结果", description: null, faviconUrl: null, warning: null, aiEnhanced: false});
+    render(<BookmarkEditor {...baseProps} bookmark={savedBookmark} refreshOnOpen metadataLoader={metadataLoader} onSave={onSave} />);
+    expect(await screen.findByText("网络不可用")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重新读取" }));
+    expect(await screen.findByText("重试结果")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("我的标题")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

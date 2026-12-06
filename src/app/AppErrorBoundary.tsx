@@ -10,7 +10,7 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, State> 
   }
 
   componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Content is intentionally omitted: prompts and journal text must not enter logs.
+    // Content is intentionally omitted: prompts and status text must not enter logs.
     console.error("Fangcun page rendering failed");
   }
 

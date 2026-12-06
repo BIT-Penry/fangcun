@@ -297,4 +297,25 @@ describe("BookmarksRepository", () => {
       "https://example.com/a", "https://example.com/b", "https://example.com/c",
     ]);
   });
+
+  it("pins and unpins a bookmark without changing updated_at", async () => {
+    const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 });
+    const repository = new BookmarksRepository(
+      { select: vi.fn(), execute } as unknown as DatabasePort,
+      () => "id-1",
+      () => "2026-12-05T15:00:00.000Z",
+    );
+
+    await repository.setBookmarkPinned("bookmark-1", true);
+    expect(execute).toHaveBeenCalledWith(
+      "UPDATE bookmarks SET pinned_at = $1 WHERE id = $2",
+      ["2026-12-05T15:00:00.000Z", "bookmark-1"],
+    );
+
+    await repository.setBookmarkPinned("bookmark-1", false);
+    expect(execute).toHaveBeenLastCalledWith(
+      "UPDATE bookmarks SET pinned_at = $1 WHERE id = $2",
+      [null, "bookmark-1"],
+    );
+  });
 });

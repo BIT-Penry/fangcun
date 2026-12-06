@@ -1,6 +1,6 @@
 [package]
 name = "fangcun"
-version = "0.1.0-beta.1"
+version = "0.2.0-beta.1"
 license = "MIT"
 description = "A local-first personal desktop workspace"
 authors = ["Fangcun contributors"]
@@ -28,6 +28,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
 reqwest = { version = "0.13", features = ["json"] }
+tokio = { version = "1", features = ["sync", "macros"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
+core-foundation = "0.10"
+tauri-plugin-global-shortcut = "=2.3.2"
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "ef6e3090a6083c653955ca0b6e7f6c6ae1453d40" }

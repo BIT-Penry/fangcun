@@ -24,13 +24,45 @@ import {
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_OPTIMIZE_THRESHOLD_BYTES = 1.5 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 3_200;
-const FORMULA_MODEL = "kimi-k2.6";
+const RECENT_FORMULAS_KEY = "fangcun:formula:recent";
+const MAX_RECENT_FORMULAS = 5;
 const SUPPORTED_IMAGE_TYPES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
   "image/bmp",
 ]);
+
+type CopyFormat = "raw" | "inline" | "block" | "equation";
+
+function readRecentFormulas(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_FORMULAS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      .slice(0, MAX_RECENT_FORMULAS);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentFormulas(items: string[]) {
+  try {
+    if (items.length === 0) window.localStorage.removeItem(RECENT_FORMULAS_KEY);
+    else window.localStorage.setItem(RECENT_FORMULAS_KEY, JSON.stringify(items.slice(0, MAX_RECENT_FORMULAS)));
+  } catch { /* localStorage is optional */ }
+}
+
+function formatLatexForCopy(latex: string, format: CopyFormat): string {
+  const trimmed = latex.trim();
+  if (format === "inline") return `$${trimmed}$`;
+  if (format === "block") return `$$\n${trimmed}\n$$`;
+  if (format === "equation") return `\\begin{equation}\n${trimmed}\n\\end{equation}`;
+  return latex;
+}
 
 type PreparedFormulaImage = {
   dataUrl: string;
@@ -123,7 +155,8 @@ export function FormulaPage() {
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<"idle" | "recognizing" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copiedFormat, setCopiedFormat] = useState<CopyFormat | false>(false);
+  const [recentFormulas, setRecentFormulas] = useState<string[]>(() => readRecentFormulas());
 
   useEffect(() => {
     void getAiServiceConfig()
@@ -146,7 +179,7 @@ export function FormulaPage() {
       setLatex("");
       setStatus("idle");
       setMessage("");
-      setCopied(false);
+      setCopiedFormat(false);
     } catch (error) {
       setStatus("error");
       setMessage(errorMessage(error));
@@ -191,17 +224,28 @@ export function FormulaPage() {
     setLatex("");
     setStatus("idle");
     setMessage("");
-    setCopied(false);
+    setCopiedFormat(false);
+  };
+
+  const recordRecentFormula = (value: string) => {
+    const clean = value.trim();
+    if (!clean) return;
+    setRecentFormulas((current) => {
+      const next = [clean, ...current.filter((item) => item !== clean)].slice(0, MAX_RECENT_FORMULAS);
+      writeRecentFormulas(next);
+      return next;
+    });
   };
 
   const recognize = async () => {
-    if (!imageDataUrl || config?.provider !== "kimi" || !config.configured) return;
+    if (!imageDataUrl || !config?.configured) return;
     const startedAt = performance.now();
     setStatus("recognizing");
-    setMessage("Kimi 极速模型正在识别…");
+    setMessage("正在识别公式…");
     try {
       const result = await recognizeFormula(imageDataUrl);
       setLatex(result.latex);
+      recordRecentFormula(result.latex);
       setStatus("success");
       const seconds = Math.max(0.1, (performance.now() - startedAt) / 1_000).toFixed(1);
       setMessage(`识别完成 · ${seconds} 秒，可继续校正或复制 LaTeX`);
@@ -211,35 +255,40 @@ export function FormulaPage() {
     }
   };
 
-  const copyLatex = async () => {
+  const copyLatex = async (format: CopyFormat = "raw") => {
     if (!latex) return;
     try {
-      await navigator.clipboard.writeText(latex);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
+      await navigator.clipboard.writeText(formatLatexForCopy(latex, format));
+      setCopiedFormat(format);
+      window.setTimeout(() => setCopiedFormat((current) => (current === format ? false : current)), 1_600);
     } catch {
       setStatus("error");
       setMessage("复制失败，请手动选择 LaTeX 内容");
     }
   };
 
-  const kimiReady = Boolean(config?.configured && config.provider === "kimi");
+  const modelReady = Boolean(config?.configured);
 
   return (
     <section className="formula-page">
       <header className="formula-page-header">
         <div>
           <Link className="formula-back-link" to="/tools"><ArrowLeft aria-hidden="true" size={14} />返回工具箱</Link>
-          <h1>公式识别</h1>
-          <p className="page-description">粘贴或导入公式截图，转换为可编辑、可复制的 LaTeX。</p>
+          <div className="tool-title-row">
+            <span className="tool-title-badge tone-formula" aria-hidden="true"><Sigma size={21} /></span>
+            <div>
+              <h1>公式识别</h1>
+              <p className="page-description">粘贴或导入公式截图，转换为可编辑、可复制的 LaTeX。</p>
+            </div>
+          </div>
         </div>
-        <div className={kimiReady ? "formula-provider ready" : "formula-provider"}>
+        <div className={modelReady ? "formula-provider ready" : "formula-provider"}>
           <Sparkles aria-hidden="true" size={14} />
           {configLoading && <span>正在检查 AI 服务…</span>}
-          {!configLoading && kimiReady && <span>{config?.displayName} · {FORMULA_MODEL} 极速</span>}
-          {!configLoading && !kimiReady && <>
-            <span>{config?.configured ? "当前模型不支持图片" : "尚未配置图片模型"}</span>
-            <Link to="/settings">{config?.configured ? "切换到 Kimi" : "配置 Kimi"}</Link>
+          {!configLoading && modelReady && <><span>{config?.displayName} · {config?.model}</span><Link to="/settings">更换</Link></>}
+          {!configLoading && !modelReady && <>
+            <span>尚未配置 AI 服务</span>
+            <Link to="/settings">配置模型</Link>
           </>}
         </div>
       </header>
@@ -264,10 +313,10 @@ export function FormulaPage() {
               <img src={imageDataUrl} alt="待识别的公式截图" />
               <div className="formula-image-meta"><span>{imageName}</span><span>{imagePreparation}</span></div>
             </> : <div className="formula-dropzone-empty">
-              <span className="formula-paste-icon"><ClipboardPaste aria-hidden="true" size={25} /></span>
+              <span className="formula-paste-icon"><ClipboardPaste aria-hidden="true" size={24} /></span>
               <strong>粘贴一张公式截图</strong>
-              <p>按 ⌘V，或将图片拖到这里</p>
-              <span>支持 PNG、JPG、WEBP、BMP · 最大 8 MB</span>
+              <p>按 <kbd>⌘V</kbd>，或将图片拖到这里</p>
+              <span>支持 PNG · JPG · WEBP · BMP · 最大 8 MB</span>
             </div>}
           </div>
 
@@ -287,35 +336,49 @@ export function FormulaPage() {
               <RotateCcw aria-hidden="true" size={15} />重新选择
             </button>}
             <button type="button" className="button-primary formula-recognize-button"
-              disabled={!imageDataUrl || !kimiReady || status === "recognizing"}
+              disabled={!imageDataUrl || !modelReady || status === "recognizing"}
               onClick={() => void recognize()}>
               <Sigma aria-hidden="true" size={17} />{status === "recognizing" ? "识别中…" : "识别公式"}
             </button>
           </div>
-          <p className="formula-privacy-note">图片只会在你点击“识别公式”后发送给 Kimi，不会保存在公式识别页。</p>
+          <p className="formula-privacy-note">点击“识别公式”后，图片会发送给当前配置的模型，模型需支持图片输入。图片不会保存在公式识别页。</p>
         </section>
 
         <section className="formula-panel formula-output-panel">
           <header className="formula-panel-heading formula-output-heading">
             <div className="formula-heading-icon"><Sigma aria-hidden="true" size={18} /></div>
             <div><h2>LaTeX</h2><p>识别后可直接修改，预览会同步更新。</p></div>
-            {latex && <button type="button" className="button-secondary" onClick={() => void copyLatex()}>
-              {copied ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
-              {copied ? "已复制" : "复制 LaTeX"}
+            {latex && <button type="button" className="button-secondary" onClick={() => void copyLatex("raw")}>
+              {copiedFormat === "raw" ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
+              {copiedFormat === "raw" ? "已复制" : "复制 LaTeX"}
             </button>}
           </header>
 
           {latex ? <div className="formula-result">
             <div className="formula-render-preview" aria-label="公式渲染预览">
+              <span className="formula-preview-tag" aria-hidden="true">KaTeX 预览</span>
               <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                 {`$$\n${latex}\n$$`}
               </ReactMarkdown>
             </div>
-            <label className="formula-editor-label" htmlFor="formula-latex">LaTeX 源码</label>
+            <div className="formula-editor-bar">
+              <label className="formula-editor-label" htmlFor="formula-latex">LaTeX 源码</label>
+              <div className="formula-format-pills" aria-label="按格式复制">
+                <button type="button" className={copiedFormat === "inline" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("inline")}>
+                  {copiedFormat === "inline" ? "已复制 $...$" : "复制 $...$"}
+                </button>
+                <button type="button" className={copiedFormat === "block" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("block")}>
+                  {copiedFormat === "block" ? "已复制 $$...$$" : "复制 $$...$$"}
+                </button>
+                <button type="button" className={copiedFormat === "equation" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("equation")}>
+                  {copiedFormat === "equation" ? "已复制 equation" : "复制 equation"}
+                </button>
+              </div>
+            </div>
             <textarea id="formula-latex" className="formula-code-editor" value={latex}
-              spellCheck={false} onChange={(event) => { setLatex(event.target.value); setCopied(false); }} />
+              spellCheck={false} onChange={(event) => { setLatex(event.target.value); setCopiedFormat(false); }} />
           </div> : <div className="formula-output-empty">
-            <Sigma aria-hidden="true" size={29} />
+            <span className="formula-empty-badge" aria-hidden="true"><Sigma size={24} /></span>
             <strong>识别结果会显示在这里</strong>
             <p>你会同时看到渲染预览和可编辑的 LaTeX 源码。</p>
           </div>}
@@ -324,6 +387,33 @@ export function FormulaPage() {
             className={`formula-status ${status}`}>{message}</p>}
         </section>
       </div>
+
+      {recentFormulas.length > 0 && (
+        <aside className="formula-recent-strip" aria-label="最近识别的公式">
+          <header>
+            <span>最近识别（仅保留 LaTeX 文本）</span>
+            <button type="button" className="formula-recent-clear" onClick={() => { setRecentFormulas([]); writeRecentFormulas([]); }}>清空记录</button>
+          </header>
+          <div className="formula-recent-list">
+            {recentFormulas.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className="formula-recent-chip"
+                title={item}
+                onClick={() => {
+                  setLatex(item);
+                  setCopiedFormat(false);
+                  setStatus("idle");
+                  setMessage("已载入最近识别的 LaTeX，可直接编辑或复制");
+                }}
+              >
+                <code>{item}</code>
+              </button>
+            ))}
+          </div>
+        </aside>
+      )}
     </section>
   );
 }

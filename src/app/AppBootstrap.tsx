@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { BookmarksProvider } from "../features/bookmarks/BookmarksContext";
 import { BookmarksRepository } from "../features/bookmarks/BookmarksRepository";
+import { NewsProvider } from "../features/news/NewsContext";
+import { NewsRepository } from "../features/news/NewsRepository";
 import { PromptsProvider } from "../features/prompts/PromptsContext";
 import { PromptsRepository } from "../features/prompts/PromptsRepository";
-import { JournalProvider } from "../features/journal/JournalContext";
-import { JournalRepository } from "../features/journal/JournalRepository";
 import { BackupProvider } from "../features/settings/BackupContext";
 import { BackupService } from "../features/settings/BackupService";
+import { StatusProvider } from "../features/status/StatusContext";
+import { StatusRepository } from "../features/status/StatusRepository";
 import { initializeDatabase } from "../shared/db/database";
 import type { DatabasePort } from "../shared/db/types";
 import { SettingsRepository } from "../shared/settings/SettingsRepository";
@@ -28,7 +30,8 @@ type BootstrapState =
       bookmarksRepository: BookmarksRepository;
       promptsRepository: PromptsRepository;
       skillsRepository: SkillsRepository;
-      journalRepository: JournalRepository;
+      newsRepository: NewsRepository;
+      statusRepository: StatusRepository;
       backupService: BackupService;
     }
   | { status: "error" };
@@ -56,7 +59,8 @@ export function AppBootstrap({ loadDatabase = initializeDatabase }: {
           bookmarksRepository: new BookmarksRepository(db),
           promptsRepository: new PromptsRepository(db),
           skillsRepository: new SkillsRepository(db),
-          journalRepository: new JournalRepository(db),
+          newsRepository: new NewsRepository(db),
+          statusRepository: new StatusRepository(db),
           backupService: new BackupService(db),
         };
       })
@@ -81,11 +85,13 @@ export function AppBootstrap({ loadDatabase = initializeDatabase }: {
         <BookmarksProvider repository={state.bookmarksRepository}>
           <PromptsProvider repository={state.promptsRepository}>
             <SkillsProvider repository={state.skillsRepository}>
-              <JournalProvider repository={state.journalRepository}>
-                <BackupProvider service={state.backupService}>
-                  <AppShell />
-                </BackupProvider>
-              </JournalProvider>
+              <NewsProvider repository={state.newsRepository}>
+                <StatusProvider repository={state.statusRepository}>
+                  <BackupProvider service={state.backupService}>
+                    <AppShell />
+                  </BackupProvider>
+                </StatusProvider>
+              </NewsProvider>
             </SkillsProvider>
           </PromptsProvider>
         </BookmarksProvider>

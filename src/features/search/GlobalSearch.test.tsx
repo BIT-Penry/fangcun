@@ -1,16 +1,14 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { BookmarksProvider } from "../bookmarks/BookmarksContext";
 import type { BookmarksStore } from "../bookmarks/types";
-import { JournalProvider } from "../journal/JournalContext";
-import type { JournalStore } from "../journal/types";
 import { PromptsProvider } from "../prompts/PromptsContext";
 import type { PromptsStore } from "../prompts/types";
-import { GlobalSearch } from "./GlobalSearch";
 import { SkillsProvider } from "../skills/SkillsContext";
 import type { SkillsStore } from "../skills/types";
+import { GlobalSearch } from "./GlobalSearch";
 
 const bookmarks = {
   searchBookmarks: vi.fn().mockResolvedValue([{
@@ -25,11 +23,6 @@ const prompts = {
     isFavorite: false, tags: [], createdAt: "", updatedAt: "",
   }]),
 } as unknown as PromptsStore;
-const journal = {
-  searchJournal: vi.fn().mockResolvedValue([{
-    id: "todo-1", date: "2026-08-21", content: "更新 PyTorch 实验", kind: "todo",
-  }]),
-} as unknown as JournalStore;
 const skills = {
   searchSkills: vi.fn().mockResolvedValue([{
     id: "skill-1", name: "PyTorch 论文精读", description: "读取论文与代码", content: "# Skill",
@@ -39,17 +32,21 @@ const skills = {
   }]),
 } as unknown as SkillsStore;
 
+function CurrentRoute() {
+  const location = useLocation();
+  return <output aria-label="当前路径">{location.pathname}{location.search}</output>;
+}
+
 describe("GlobalSearch", () => {
-  it("searches all local modules and groups the results", async () => {
+  it("searches local modules and groups the results", async () => {
     const user = userEvent.setup();
     render(
       <MemoryRouter>
+        <CurrentRoute />
         <BookmarksProvider repository={bookmarks}>
           <PromptsProvider repository={prompts}>
             <SkillsProvider repository={skills}>
-              <JournalProvider repository={journal}>
-                <GlobalSearch open onClose={vi.fn()} />
-              </JournalProvider>
+              <GlobalSearch open onClose={vi.fn()} />
             </SkillsProvider>
           </PromptsProvider>
         </BookmarksProvider>
@@ -59,6 +56,8 @@ describe("GlobalSearch", () => {
     await waitFor(() => expect(bookmarks.searchBookmarks).toHaveBeenCalledWith("PyTorch", 5));
     expect(await screen.findByText("Review PyTorch code")).toBeInTheDocument();
     expect(screen.getByText("读取论文与代码")).toBeInTheDocument();
-    expect(screen.getByText("更新 PyTorch 实验")).toBeInTheDocument();
+    expect(screen.queryByText("日记")).not.toBeInTheDocument();
+    await user.click(screen.getByText("PyTorch 论文精读"));
+    expect(screen.getByLabelText("当前路径")).toHaveTextContent("/skills/skill-1");
   });
 });

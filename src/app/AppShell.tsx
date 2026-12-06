@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Search, SquarePlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pin, Search, SquarePlus } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
+import { useBrowserPreference } from "./browser/BrowserPreferenceProvider";
 import { PRIMARY_NAV_ITEMS, SETTINGS_NAV_ITEM, type NavigationItem } from "./navigation";
 import { AppRoutes } from "./routes";
+import { useBookmarksStore } from "../features/bookmarks/BookmarksContext";
+import type { Bookmark } from "../features/bookmarks/types";
+import { bookmarkHostname } from "../features/bookmarks/url";
 import { GlobalSearch } from "../features/search/GlobalSearch";
+import { openExternalUrl } from "../shared/openExternal";
+
+function safeInitial(url: string, title: string): string {
+  try {
+    return bookmarkHostname(url).slice(0, 1).toUpperCase();
+  } catch {
+    return (title || "•").slice(0, 1).toUpperCase();
+  }
+}
 
 function NavigationLink({ item }: { item: NavigationItem }) {
   const Icon = item.icon;
@@ -22,13 +35,35 @@ function NavigationLink({ item }: { item: NavigationItem }) {
 export function AppShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [pinnedBookmarks, setPinnedBookmarks] = useState<Bookmark[]>([]);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const location = useLocation();
   const content = useRef<HTMLElement>(null);
-  const canQuickAdd = ["/", "/bookmarks", "/prompts", "/skills", "/journal"].includes(location.pathname);
+  const bookmarksRepository = useBookmarksStore();
+  const { preference: browserPreference } = useBrowserPreference();
+  const canQuickAdd = ["/", "/bookmarks", "/prompts", "/skills"].includes(location.pathname);
   const quickAdd = useCallback(() => {
     window.dispatchEvent(new CustomEvent("fangcun:quick-add"));
   }, []);
+
+  const loadPinned = useCallback(async () => {
+    try {
+      const all = await bookmarksRepository.listBookmarks();
+      const pinned = all
+        .filter((item) => Boolean(item.pinnedAt))
+        .sort((left, right) => (left.pinnedAt ?? "").localeCompare(right.pinnedAt ?? ""));
+      setPinnedBookmarks(pinned);
+    } catch {
+      /* non-critical sidebar shortcut */
+    }
+  }, [bookmarksRepository]);
+
+  useEffect(() => {
+    void loadPinned();
+    const refreshPinned = () => { void loadPinned(); };
+    window.addEventListener("fangcun:bookmarks-changed", refreshPinned);
+    return () => window.removeEventListener("fangcun:bookmarks-changed", refreshPinned);
+  }, [loadPinned]);
 
   useEffect(() => {
     const showSearch = () => setSearchOpen(true);
@@ -90,6 +125,39 @@ export function AppShell() {
               <span className="nav-icon" aria-hidden="true"><SquarePlus size={18} /></span><span>快速添加</span><kbd>⌘N</kbd>
             </button>}
           </div>
+          {pinnedBookmarks.length > 0 && (
+            <div className="sidebar-pinned-section" aria-label="常用书签">
+              <div className="sidebar-pinned-title">
+                <Pin aria-hidden="true" size={12} />
+                <span>常用书签</span>
+              </div>
+              <div className="sidebar-pinned-list">
+                {pinnedBookmarks.slice(0, 8).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="sidebar-pinned-link"
+                    title={item.title}
+                    aria-label={`打开常用书签 ${item.title}`}
+                    onClick={() => void openExternalUrl(item.url, browserPreference)}
+                  >
+                    {item.faviconUrl ? (
+                      <img
+                        src={item.faviconUrl}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        onError={(event) => { event.currentTarget.style.display = "none"; }}
+                      />
+                    ) : (
+                      <span className="sidebar-pinned-fallback">{safeInitial(item.url, item.title)}</span>
+                    )}
+                    <span className="sidebar-pinned-label">{item.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="app-navigation-spacer" />
           <NavigationLink item={SETTINGS_NAV_ITEM} />
         </nav>

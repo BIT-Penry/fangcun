@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "translation-window",
+  "description": "Translation popup: events, close and pin only; no database or filesystem access",
+  "windows": ["translation"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close",
+    "core:window:allow-set-always-on-top"
+  ]
+}

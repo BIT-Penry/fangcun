@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import {
-  ArrowLeft, Check, Clipboard, Download, FileArchive, FileCode2, Image as ImageIcon,
+  ArrowLeft, Check, ChevronDown, Clipboard, Download, FileArchive, FileCode2, Image as ImageIcon,
   Save, Sparkles, Star, Trash2, Upload, WandSparkles, X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -44,6 +44,30 @@ function countResources(resources: SkillResourceSummary[], kind: SkillResourceSu
   return resources.filter((resource) => resource.kind === kind).length;
 }
 
+function SkillCodeBlock({ children }: { children?: ReactNode }) {
+  const codeRef = useRef<HTMLPreElement>(null);
+  const [copyStatus, setCopyStatus] = useState("复制代码");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [language, setLanguage] = useState("代码");
+  useEffect(() => {
+    const className = codeRef.current?.querySelector("code")?.className ?? "";
+    setLanguage(className.match(/language-([\w+-]+)/)?.[1] ?? "代码");
+  }, [children]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(codeRef.current?.textContent ?? "");
+      setCopyStatus("已复制");
+    } catch { setCopyStatus("复制失败，请重试"); }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopyStatus("复制代码"), 1800);
+  };
+  return <div className="skill-code-block">
+    <div className="skill-code-toolbar"><span>{language}</span><button type="button" onClick={() => void copy()}><Clipboard aria-hidden="true" size={13} /><span aria-live="polite">{copyStatus}</span></button></div>
+    <pre ref={codeRef}>{children}</pre>
+  </div>;
+}
+
 export function SkillDetailPage() {
   const { skillId } = useParams();
   const isNew = skillId === "new";
@@ -55,6 +79,10 @@ export function SkillDetailPage() {
   const [status, setStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">(isNew ? "idle" : "loading");
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const documentRef = useRef<HTMLDivElement>(null);
+  const [headings, setHeadings] = useState<Array<{ id: string; title: string; level: number }>>([]);
+  const [activeHeading, setActiveHeading] = useState("");
   const [aiAction, setAiAction] = useState<"idle" | "formatting" | "describing">("idle");
   const [formatPreview, setFormatPreview] = useState<string | null>(null);
 
@@ -112,21 +140,27 @@ export function SkillDetailPage() {
   };
 
   const exportSkill = async () => {
-    const current: Skill = skill ?? {
-      id: "new", ...draft, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    };
-    const library = await repository.listSkills({ includePackageData: true });
-    const archive = buildSkillExport({ ...current, ...draft }, library);
-    if (archive.missingDependencies.length && !window.confirm(
-      `未找到依赖：${archive.missingDependencies.join("、")}。继续导出可能导致 Skill 不完整，是否继续？`,
-    )) return;
-    const target = await save({ defaultPath: archive.filename, filters: [{ name: "Agent Skill", extensions: ["zip"] }] });
-    if (!target) return;
-    await writeFile(target, archive.data);
-    const dependencies = archive.includedSkillNames.filter((name) => name.toLocaleLowerCase() !== draft.name.toLocaleLowerCase());
-    setMessage(dependencies.length
-      ? `已导出 ${archive.filename}，并自动包含依赖：${dependencies.join("、")}`
-      : `已导出 ${archive.filename}`);
+    setStatus("idle"); setMessage("");
+    try {
+      const current: Skill = skill ?? {
+        id: "new", ...draft, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      };
+      const library = await repository.listSkills({ includePackageData: true });
+      const archive = buildSkillExport({ ...current, ...draft }, library);
+      if (archive.missingDependencies.length && !window.confirm(
+        `未找到依赖：${archive.missingDependencies.join("、")}。继续导出可能导致 Skill 不完整，是否继续？`,
+      )) return;
+      const target = await save({ defaultPath: archive.filename, filters: [{ name: "Agent Skill", extensions: ["zip"] }] });
+      if (!target) return;
+      await writeFile(target, archive.data);
+      const dependencies = archive.includedSkillNames.filter((name) => name.toLocaleLowerCase() !== draft.name.toLocaleLowerCase());
+      setMessage(dependencies.length
+        ? `已导出 ${archive.filename}，并自动包含依赖：${dependencies.join("、")}`
+        : `已导出 ${archive.filename}`);
+    } catch (error) {
+      setStatus("error");
+      setMessage(error instanceof Error ? error.message : "导出 Skill 失败");
+    }
   };
 
   const chooseCover = async () => {
@@ -173,6 +207,47 @@ export function SkillDetailPage() {
   ], []);
   const previewContent = useMemo(() => skillMarkdownBody(draft.content), [draft.content]);
 
+  useEffect(() => { setDescriptionExpanded(false); }, [skillId]);
+
+  useEffect(() => {
+    if (mode !== "preview" || status === "loading") return;
+    const elements = Array.from(documentRef.current?.querySelectorAll<HTMLElement>("h1, h2, h3") ?? []);
+    setHeadings(elements.map((element, index) => {
+      element.id = `skill-section-${index}`;
+      element.tabIndex = -1;
+      return { id: element.id, title: element.textContent ?? "", level: Number(element.tagName[1]) };
+    }));
+    const scroller = documentRef.current?.closest(".app-content");
+    const updateActive = () => {
+      const threshold = (scroller?.getBoundingClientRect().top ?? 0) + 140;
+      let current = elements[0];
+      for (const element of elements) {
+        if (element.getBoundingClientRect().top <= threshold) current = element;
+      }
+      setActiveHeading(current?.id ?? "");
+    };
+    const scrollTarget = scroller ?? window;
+    updateActive();
+    scrollTarget.addEventListener("scroll", updateActive, { passive: true });
+    window.addEventListener("resize", updateActive);
+    return () => {
+      scrollTarget.removeEventListener("scroll", updateActive);
+      window.removeEventListener("resize", updateActive);
+    };
+  }, [mode, status, previewContent]);
+
+  const goToHeading = (id: string) => {
+    const target = document.getElementById(id);
+    target?.scrollIntoView({ block: "start", behavior: "instant" });
+    target?.focus({ preventScroll: true });
+    setActiveHeading(id);
+  };
+
+  const renderToc = (expanded: boolean) => headings.length > 0 && <details className="skill-toc" open={expanded}>
+    <summary>文档目录<ChevronDown aria-hidden="true" size={14} /></summary>
+    <nav aria-label="文档目录">{headings.map((heading) => <a key={heading.id} href={`#${heading.id}`} className={heading.level === 3 ? "skill-toc-nested" : undefined} aria-current={activeHeading === heading.id ? "location" : undefined} onClick={(event) => { event.preventDefault(); goToHeading(heading.id); }}>{heading.title}</a>)}</nav>
+  </details>;
+
   if (status === "loading") return <section className="skill-detail-page"><p className="compact-empty">正在读取 Skill…</p></section>;
 
   return (
@@ -193,19 +268,23 @@ export function SkillDetailPage() {
           <div className="skill-document-title">
             <div>
               <h1>{draft.name}</h1>
-              <p>{draft.description || "暂未填写说明"}</p>
+              <p id="skill-description" className={!descriptionExpanded && draft.description.length > 160 ? "skill-description-collapsed" : undefined}>{draft.description || "暂未填写说明"}</p>
+              {draft.description.length > 160 && <button type="button" className="skill-description-toggle" aria-expanded={descriptionExpanded} aria-controls="skill-description" onClick={() => setDescriptionExpanded((value) => !value)}>{descriptionExpanded ? "收起简介" : "展开简介"}<ChevronDown aria-hidden="true" size={14} /></button>}
+              <div className="skill-detail-chips">{draft.compatibility.map((item) => <span className="skill-compatibility" key={item}>{item}</span>)}{draft.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
             </div>
             {draft.isFavorite && <Star aria-label="已收藏" size={17} fill="currentColor" />}
           </div>
-          <div className="skill-markdown markdown-preview">
+          <div className="skill-mobile-toc">{renderToc(false)}</div>
+          <div ref={documentRef} className="skill-markdown markdown-preview">
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+              pre: SkillCodeBlock,
               a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); if (href) void openExternalUrl(href); }}>{children}</a>,
             }}>{previewContent}</ReactMarkdown>
           </div>
         </main>
         <aside className="skill-detail-sidebar">
           {draft.coverDataUrl && <img className="skill-detail-cover" src={draft.coverDataUrl} alt={`${draft.name} 封面`} />}
-          <section><h2>分类与兼容</h2><div className="skill-detail-chips">{draft.compatibility.map((item) => <span className="skill-compatibility" key={item}>{item}</span>)}{draft.tags.map((tag) => <span key={tag}>{tag}</span>)}{draft.compatibility.length + draft.tags.length === 0 && <small>尚未设置</small>}</div></section>
+          {renderToc(true)}
           <section><h2>包含资源</h2><div className="skill-resource-summary">{resourceGroups.map(({ kind, label, icon: Icon }) => <div key={kind}><Icon aria-hidden="true" size={15} /><span>{label}</span><strong>{countResources(draft.resources, kind)}</strong></div>)}</div></section>
           <section><h2>来源</h2><p>{draft.sourceName || "手动创建"}</p><small>脚本仅保存和展示，不会在方寸中执行。</small></section>
           {draft.notes && <section><h2>使用备注</h2><p>{draft.notes}</p></section>}

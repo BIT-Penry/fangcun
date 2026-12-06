@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+pub mod translation;
+
 const KEYCHAIN_SERVICE: &str = "com.fangcun.app";
 const KEYCHAIN_ACCOUNT: &str = "ai-service-config";
 const LEGACY_DEEPSEEK_ACCOUNT: &str = "deepseek-api-key";
@@ -12,7 +14,7 @@ const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com";
 const DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
 const KIMI_BASE_URL: &str = "https://api.moonshot.cn/v1";
 const KIMI_MODEL: &str = "kimi-k3";
-const KIMI_FORMULA_MODEL: &str = "kimi-k2.6";
+const KIMI_TRANSLATION_MODEL: &str = "kimi-k2.6";
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const OPENAI_MODEL: &str = "gpt-5.6";
 const MAX_BOOKMARK_AI_TEXT_CHARS: usize = 4_000;
@@ -34,6 +36,15 @@ pub struct AiServiceInput {
     display_name: String,
     base_url: String,
     model: String,
+    api_key: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiModelListInput {
+    provider: String,
+    display_name: String,
+    base_url: String,
     api_key: String,
 }
 
@@ -125,11 +136,65 @@ struct ChatMessage {
     content: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ModelsResponse {
+    data: Vec<ModelEntry>,
+}
+
+#[derive(Deserialize)]
+struct ModelEntry {
+    id: String,
+}
+
 #[tauri::command]
 pub fn get_ai_service_config() -> Result<AiServiceConfig, String> {
     Ok(read_saved_service()?
         .map(|service| public_config(&service, true))
         .unwrap_or_else(default_public_config))
+}
+
+#[tauri::command]
+pub async fn list_ai_models(input: AiModelListInput) -> Result<Vec<String>, String> {
+    let provider = input.provider.trim().to_ascii_lowercase();
+    let (display_name, base_url) =
+        service_endpoint(&provider, &input.display_name, &input.base_url)?;
+    let current = read_saved_service()?;
+    let api_key = if input.api_key.trim().is_empty() {
+        current
+            .filter(|saved| saved.provider == provider && saved.base_url == base_url)
+            .map(|saved| saved.api_key)
+            .ok_or_else(|| "请先输入该服务的 API Key".to_string())?
+    } else {
+        validate_api_key_input(&input.api_key)?.to_string()
+    };
+
+    let response = http_client(Duration::from_secs(15))?
+        .get(api_url(&base_url, "models"))
+        .header(ACCEPT, "application/json")
+        .bearer_auth(api_key)
+        .send()
+        .await
+        .map_err(|_| format!("无法连接{}，请检查接口地址和网络", display_name))?;
+    if matches!(
+        response.status(),
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) {
+        return Err(format!("{} API Key 无效", display_name));
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "{}无法读取模型列表（{}）",
+            display_name,
+            response.status().as_u16()
+        ));
+    }
+
+    let models = response
+        .json::<ModelsResponse>()
+        .await
+        .map_err(|_| format!("{}返回的模型列表无法解析", display_name))?
+        .data;
+    normalize_model_ids(models).ok_or_else(|| format!("{}没有返回可用模型", display_name))
 }
 
 #[tauri::command]
@@ -265,10 +330,7 @@ pub async fn generate_skill_tags(skills: Vec<SkillTagInput>, existing_tags: Vec<
 
 #[tauri::command]
 pub async fn recognize_formula(image_data_url: String) -> Result<RecognizedFormula, String> {
-    let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 Kimi API".to_string())?;
-    if service.provider != "kimi" {
-        return Err("当前 AI 服务不支持图片识别，请在设置中切换到 Kimi".to_string());
-    }
+    let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
     validate_formula_image_data_url(&image_data_url)?;
     let response = request_formula_recognition(&service, &image_data_url).await?;
     parse_recognized_formula(&response)
@@ -281,37 +343,37 @@ async fn request_formula_recognition(
     let response = http_client(Duration::from_secs(60))?
         .post(api_url(&service.base_url, "chat/completions"))
         .bearer_auth(&service.api_key)
-        .json(&formula_request_body(image_data_url))
+        .json(&formula_request_body(service, image_data_url))
         .send()
         .await
-        .map_err(|_| "无法连接 Kimi，请检查网络后重试".to_string())?;
+        .map_err(|_| "无法连接 AI 服务，请检查网络后重试".to_string())?;
 
     if matches!(
         response.status(),
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
     ) {
-        return Err("Kimi API Key 无效，请在设置中更新".to_string());
+        return Err("API Key 无效或无权限，请在设置中检查".to_string());
     }
     if !response.status().is_success() {
         return Err(format!(
-            "Kimi 暂时无法识别公式（{}）",
+            "当前模型无法完成公式识别（{}），请检查模型是否支持图片输入及 JSON 输出",
             response.status().as_u16()
         ));
     }
     let body = response
         .json::<ChatResponse>()
         .await
-        .map_err(|_| "Kimi 返回内容无法解析".to_string())?;
+        .map_err(|_| "AI 服务返回内容无法解析".to_string())?;
     body.choices
         .first()
         .and_then(|choice| choice.message.content.as_deref())
         .map(str::to_string)
-        .ok_or_else(|| "Kimi 没有返回识别结果，请重试".to_string())
+        .ok_or_else(|| "AI 服务没有返回识别结果，请重试".to_string())
 }
 
-fn formula_request_body(image_data_url: &str) -> serde_json::Value {
-    serde_json::json!({
-        "model": KIMI_FORMULA_MODEL,
+fn formula_request_body(service: &SavedAiService, image_data_url: &str) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": service.model,
         "messages": [
             {
                 "role": "system",
@@ -332,10 +394,17 @@ fn formula_request_body(image_data_url: &str) -> serde_json::Value {
             }
         ],
         "response_format": { "type": "json_object" },
-        "thinking": { "type": "disabled" },
-        "stream": false,
-        "max_completion_tokens": 800
-    })
+        "stream": false
+    });
+    if matches!(service.provider.as_str(), "deepseek" | "kimi") {
+        body["thinking"] = serde_json::json!({ "type": "disabled" });
+    }
+    if matches!(service.provider.as_str(), "kimi" | "openai") {
+        body["max_completion_tokens"] = serde_json::json!(800);
+    } else {
+        body["max_tokens"] = serde_json::json!(800);
+    }
+    body
 }
 
 async fn request_completion(
@@ -356,17 +425,98 @@ async fn request_completion(
         "response_format": { "type": "json_object" },
         "stream": false
     });
-    if service.provider == "deepseek" {
+    apply_token_budget(&mut request_body, service, max_tokens);
+    send_chat_completion(service, request_body).await
+}
+
+/// Run a completion with the configured AI service and return the cleaned text.
+///
+/// Built-in providers use JSON object mode for structured output; custom gateways
+/// (e.g. MiniMax-M4) skip `response_format` up front to avoid rejected requests and
+/// double timeouts, with one minimal-body retry on HTTP 400.
+pub async fn complete_text(
+    system_prompt: &str,
+    prompt: String,
+    max_tokens: u16,
+) -> Result<String, String> {
+    let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
+    let mut body = serde_json::json!({
+        "model": service.model,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": prompt }
+        ],
+        "stream": false
+    });
+    if matches!(service.provider.as_str(), "deepseek" | "kimi" | "openai") {
+        body["response_format"] = serde_json::json!({ "type": "json_object" });
+    }
+    apply_token_budget(&mut body, &service, max_tokens);
+    let timeout = Duration::from_secs(45);
+    let raw = match send_chat_completion_with_timeout(&service, body.clone(), timeout).await {
+        Ok(content) => Ok(content),
+        Err(err) if err.contains("API Key 无效") || err.contains("无法连接") => Err(err),
+        Err(err) if service.provider == "custom" && err.contains("（400）") => {
+            let minimal = serde_json::json!({
+                "model": service.model,
+                "messages": body["messages"],
+                "stream": false,
+                "max_tokens": max_tokens.max(4096)
+            });
+            send_chat_completion_with_timeout(&service, minimal, timeout).await
+        }
+        Err(_) if service.provider != "custom" => {
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("response_format");
+            }
+            send_chat_completion_with_timeout(&service, body, timeout).await
+        }
+        Err(err) => Err(err),
+    }?;
+    Ok(strip_thinking_blocks(&raw))
+}
+
+fn apply_token_budget(
+    request_body: &mut serde_json::Value,
+    service: &SavedAiService,
+    max_tokens: u16,
+) {
+    if matches!(service.provider.as_str(), "deepseek" | "kimi") {
         request_body["thinking"] = serde_json::json!({ "type": "disabled" });
         request_body["temperature"] = serde_json::json!(0.2);
         request_body["max_tokens"] = serde_json::json!(max_tokens);
-    } else if matches!(service.provider.as_str(), "kimi" | "openai") {
+    } else if service.provider == "openai" {
         request_body["max_completion_tokens"] = serde_json::json!(max_tokens);
     } else {
-        request_body["max_tokens"] = serde_json::json!(max_tokens);
+        let lower_url = service.base_url.to_ascii_lowercase();
+        if lower_url.contains("minimaxi.com") || lower_url.contains("minimax.io") {
+            request_body["reasoning_split"] = serde_json::json!(true);
+            request_body["max_tokens"] = serde_json::json!(max_tokens.max(4096));
+        } else if lower_url.contains("dashscope.aliyuncs.com") {
+            request_body["enable_thinking"] = serde_json::json!(false);
+            request_body["max_tokens"] = serde_json::json!(max_tokens);
+        } else if lower_url.contains("bigmodel.cn") || lower_url.contains("volces.com") {
+            request_body["thinking"] = serde_json::json!({ "type": "disabled" });
+            request_body["max_tokens"] = serde_json::json!(max_tokens);
+        } else {
+            request_body["max_tokens"] = serde_json::json!(max_tokens);
+        }
     }
+}
 
-    let response = http_client(Duration::from_secs(30))?
+async fn send_chat_completion(
+    service: &SavedAiService,
+    request_body: serde_json::Value,
+) -> Result<String, String> {
+    send_chat_completion_with_timeout(service, request_body, Duration::from_secs(30)).await
+}
+
+async fn send_chat_completion_with_timeout(
+    service: &SavedAiService,
+    request_body: serde_json::Value,
+    timeout: Duration,
+) -> Result<String, String> {
+    let response = http_client(timeout)?
         .post(api_url(&service.base_url, "chat/completions"))
         .bearer_auth(&service.api_key)
         .json(&request_body)
@@ -427,23 +577,13 @@ async fn verify_service(service: &SavedAiService) -> Result<(), String> {
 
 fn normalize_service(input: &AiServiceInput) -> Result<(String, String, String, String), String> {
     let provider = input.provider.trim().to_ascii_lowercase();
-    let (display_name, base_url, default_model) = match provider.as_str() {
-        "deepseek" => (
-            "DeepSeek".to_string(),
-            DEEPSEEK_BASE_URL.to_string(),
-            DEEPSEEK_MODEL,
-        ),
-        "kimi" => ("Kimi".to_string(), KIMI_BASE_URL.to_string(), KIMI_MODEL),
-        "openai" => (
-            "OpenAI".to_string(),
-            OPENAI_BASE_URL.to_string(),
-            OPENAI_MODEL,
-        ),
-        "custom" => {
-            let name = clean_required(&input.display_name, "请输入自定义服务名称", 40)?;
-            let base_url = normalize_base_url(&input.base_url)?;
-            (name, base_url, "")
-        }
+    let (display_name, base_url) =
+        service_endpoint(&provider, &input.display_name, &input.base_url)?;
+    let default_model = match provider.as_str() {
+        "deepseek" => DEEPSEEK_MODEL,
+        "kimi" => KIMI_MODEL,
+        "openai" => OPENAI_MODEL,
+        "custom" => "",
         _ => return Err("请选择受支持的 AI 服务".to_string()),
     };
     let model = if input.model.trim().is_empty() {
@@ -452,6 +592,36 @@ fn normalize_service(input: &AiServiceInput) -> Result<(String, String, String, 
         clean_required(&input.model, "请输入模型名称", 100)?
     };
     Ok((provider, display_name, base_url, model))
+}
+
+fn service_endpoint(
+    provider: &str,
+    display_name: &str,
+    base_url: &str,
+) -> Result<(String, String), String> {
+    let endpoint = match provider {
+        "deepseek" => ("DeepSeek".to_string(), DEEPSEEK_BASE_URL.to_string()),
+        "kimi" => ("Kimi".to_string(), KIMI_BASE_URL.to_string()),
+        "openai" => ("OpenAI".to_string(), OPENAI_BASE_URL.to_string()),
+        "custom" => {
+            let name = clean_required(display_name, "请输入自定义服务名称", 40)?;
+            let base_url = normalize_base_url(base_url)?;
+            (name, base_url)
+        }
+        _ => return Err("请选择受支持的 AI 服务".to_string()),
+    };
+    Ok(endpoint)
+}
+
+fn normalize_model_ids(entries: Vec<ModelEntry>) -> Option<Vec<String>> {
+    let mut models = entries
+        .into_iter()
+        .map(|entry| entry.id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect::<Vec<_>>();
+    models.sort_by_key(|id| id.to_ascii_lowercase());
+    models.dedup();
+    (!models.is_empty()).then_some(models)
 }
 
 fn normalize_base_url(input: &str) -> Result<String, String> {
@@ -683,20 +853,55 @@ fn parse_generated_description(content: &str) -> Result<GeneratedBookmarkDescrip
     Ok(value)
 }
 
+/// Strip `<think>...</think>` reasoning blocks (including unclosed trailing `<think>`).
+pub(crate) fn strip_thinking_blocks(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("<think>") {
+        output.push_str(&rest[..start]);
+        let after_open = &rest[start + "<think>".len()..];
+        if let Some(end) = after_open.find("</think>") {
+            rest = &after_open[end + "</think>".len()..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    output.push_str(rest);
+    output.trim().to_string()
+}
+
+pub(crate) fn strip_code_fences(input: &str) -> String {
+    let trimmed = input.trim();
+    if !trimmed.starts_with("```") {
+        return trimmed.to_string();
+    }
+    let without_marker = trimmed.trim_start_matches('`').trim_start();
+    let Some(first_newline) = without_marker.find('\n') else {
+        return without_marker.trim_end_matches('`').trim().to_string();
+    };
+    let body = &without_marker[first_newline + 1..];
+    match body.rfind("```") {
+        Some(index) => body[..index].trim().to_string(),
+        None => body.trim().to_string(),
+    }
+}
+
 fn parse_json_object<T>(content: &str) -> Result<T, serde_json::Error>
 where
     T: serde::de::DeserializeOwned,
 {
-    if let Ok(value) = serde_json::from_str::<T>(content.trim()) {
+    let cleaned = strip_code_fences(&strip_thinking_blocks(content));
+    if let Ok(value) = serde_json::from_str::<T>(cleaned.trim()) {
         return Ok(value);
     }
-    let object_start = content.find('{').unwrap_or(content.len());
-    let mut deserializer = serde_json::Deserializer::from_str(&content[object_start..]);
+    let object_start = cleaned.find('{').unwrap_or(cleaned.len());
+    let mut deserializer = serde_json::Deserializer::from_str(&cleaned[object_start..]);
     T::deserialize(&mut deserializer)
 }
 
 fn parse_formatted_prompt(content: &str) -> Result<FormattedPromptContent, String> {
-    let mut value = serde_json::from_str::<FormattedPromptContent>(content.trim())
+    let mut value = parse_json_object::<FormattedPromptContent>(content)
         .map_err(|_| "AI 服务返回的格式校正结果无法解析".to_string())?;
     value.content = value.content.trim().to_string();
     if value.content.is_empty() {
@@ -706,7 +911,7 @@ fn parse_formatted_prompt(content: &str) -> Result<FormattedPromptContent, Strin
 }
 
 fn parse_skill_description(content: &str) -> Result<GeneratedSkillDescription, String> {
-    let mut value = serde_json::from_str::<GeneratedSkillDescription>(content.trim())
+    let mut value = parse_json_object::<GeneratedSkillDescription>(content)
         .map_err(|_| "AI 服务返回的 Skill 简介无法解析".to_string())?;
     value.description = value.description.split_whitespace().collect::<Vec<_>>().join(" ");
     value.description = value.description.chars().take(100).collect();
@@ -715,7 +920,7 @@ fn parse_skill_description(content: &str) -> Result<GeneratedSkillDescription, S
 }
 
 fn parse_skill_tags(content: &str, inputs: &[SkillTagInput]) -> Result<GeneratedSkillTags, String> {
-    let value = serde_json::from_str::<GeneratedSkillTags>(content.trim())
+    let value = parse_json_object::<GeneratedSkillTags>(content)
         .map_err(|_| "AI 服务返回的 Skill 标签无法解析".to_string())?;
     let expected = inputs.iter().map(|input| input.id.as_str()).collect::<std::collections::HashSet<_>>();
     let mut seen = std::collections::HashSet::new();
@@ -762,8 +967,8 @@ fn validate_formula_image_data_url(image_data_url: &str) -> Result<(), String> {
 }
 
 fn parse_recognized_formula(content: &str) -> Result<RecognizedFormula, String> {
-    let mut value = serde_json::from_str::<RecognizedFormula>(content.trim())
-        .map_err(|_| "Kimi 返回的公式格式无法解析".to_string())?;
+    let mut value = parse_json_object::<RecognizedFormula>(content)
+        .map_err(|_| "AI 服务返回的公式格式无法解析".to_string())?;
     value.latex = strip_formula_wrappers(&value.latex);
     if value.latex.is_empty() {
         return Err("没有识别到清晰的数学公式".to_string());
@@ -1120,10 +1325,12 @@ mod tests {
 
     #[test]
     fn builds_multimodal_formula_request() {
-        let body = formula_request_body("data:image/png;base64,aGVsbG8=");
-        assert_eq!(body["model"], KIMI_FORMULA_MODEL);
-        assert_eq!(body["thinking"]["type"], "disabled");
-        assert_eq!(body["max_completion_tokens"], 800);
+        let service = SavedAiService { provider: "custom".into(), display_name: "ZGCA".into(), base_url: "https://example.com/v1".into(), model: "deepseek-latest".into(), api_key: "test-only-key".into() };
+        let body = formula_request_body(&service, "data:image/png;base64,aGVsbG8=");
+        assert_eq!(body["model"], "deepseek-latest");
+        assert!(body.get("thinking").is_none());
+        assert_eq!(body["max_tokens"], 800);
+        assert!(!body.to_string().contains("test-only-key"));
         assert!(body["messages"][1]["content"].is_array());
         assert_eq!(
             body["messages"][1]["content"][0]["image_url"]["url"],
@@ -1182,7 +1389,75 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_openai_compatible_model_list() {
+        let models = normalize_model_ids(vec![
+            ModelEntry { id: " model-b ".into() },
+            ModelEntry { id: "model-a".into() },
+            ModelEntry { id: "model-a".into() },
+            ModelEntry { id: " ".into() },
+        ])
+        .unwrap();
+        assert_eq!(models, vec!["model-a", "model-b"]);
+        assert!(normalize_model_ids(Vec::new()).is_none());
+    }
+
+    #[test]
     fn rejects_custom_base_url_with_embedded_credentials() {
         assert!(normalize_base_url("https://user:secret@example.com/v1").is_err());
+    }
+
+    #[test]
+    fn strips_thinking_blocks_before_parsing_json() {
+        assert_eq!(
+            strip_thinking_blocks("<think>思考 {错误} [干扰]</think>\n{\"ok\":true}"),
+            "{\"ok\":true}"
+        );
+        assert_eq!(
+            strip_thinking_blocks("前置内容<think>未闭合思考"),
+            "前置内容"
+        );
+        let meta = parse_generated_metadata(
+            "<think>先分析 [1] {fake}</think>\n```json\n{\"title\":\"具身控制框架\",\"description\":\"面向人形机器人的整身控制文档。\"}\n```",
+        )
+        .unwrap();
+        assert_eq!(meta.title, "具身控制框架");
+
+        let formula = parse_recognized_formula(
+            "<think>推导分式</think>\n{\"latex\":\"\\\\frac{1}{2}\"}",
+        )
+        .unwrap();
+        assert_eq!(formula.latex, "\\frac{1}{2}");
+    }
+
+    #[test]
+    fn applies_provider_specific_thinking_controls_for_custom_gateways() {
+        let mut body = serde_json::json!({});
+        let minimax = SavedAiService {
+            provider: "custom".into(),
+            display_name: "MiniMax".into(),
+            base_url: "https://api.minimaxi.com/v1".into(),
+            model: "MiniMax-M4".into(),
+            api_key: "key".into(),
+        };
+        apply_token_budget(&mut body, &minimax, 220);
+        assert_eq!(body["reasoning_split"], true);
+        assert_eq!(body["max_tokens"], 4096);
+
+        let mut dashscope_body = serde_json::json!({});
+        let dashscope = SavedAiService {
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".into(),
+            ..minimax.clone()
+        };
+        apply_token_budget(&mut dashscope_body, &dashscope, 500);
+        assert_eq!(dashscope_body["enable_thinking"], false);
+        assert_eq!(dashscope_body["max_tokens"], 500);
+
+        let mut zhipu_body = serde_json::json!({});
+        let zhipu = SavedAiService {
+            base_url: "https://open.bigmodel.cn/api/paas/v4".into(),
+            ..minimax
+        };
+        apply_token_budget(&mut zhipu_body, &zhipu, 500);
+        assert_eq!(zhipu_body["thinking"]["type"], "disabled");
     }
 }

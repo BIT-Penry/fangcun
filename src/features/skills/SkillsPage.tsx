@@ -3,7 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import {
   ArrowLeft, Box, Check, ChevronRight, Clipboard, Download, FileArchive, FileCode2,
-  FolderOpen, Image as ImageIcon, Link2, Plus, Search, Star, Tag, Upload, X,
+  FolderOpen, Image as ImageIcon, Link2, Plus, RefreshCw, Search, Star, Tag, Upload, X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useSessionState } from "../../shared/useSessionState";
@@ -14,6 +14,8 @@ import { collectionSourceLabel, groupSkillsBySource, type SkillCollection } from
 import { useSkillsStore } from "./SkillsContext";
 import type { Skill, SkillInput } from "./types";
 import { fetchGithubSkill } from "./github";
+import { hasSkillSource } from "./sourceUpdate";
+import { SkillSourceUpdatePanel } from "./SkillSourceUpdatePanel";
 
 function resourceCount(skill: Skill, kind: "script" | "reference" | "asset"): number {
   return skill.resources.filter((resource) => resource.kind === kind).length;
@@ -45,12 +47,14 @@ function skillInput(skill: Skill, tags: string[], description = skill.descriptio
   };
 }
 
-function SkillCard({ skill, copied, onCopy, onExport, onOpen }: {
+function SkillCard({ skill, copied, onCopy, onExport, onOpen, onUpdate, updateDisabled }: {
   skill: Skill;
   copied: boolean;
   onCopy: () => void;
   onExport: () => void;
   onOpen: () => void;
+  onUpdate: () => void;
+  updateDisabled: boolean;
 }) {
   return <article className="skill-card">
     <button type="button" className="skill-card-summary" onClick={onOpen} aria-label={`打开 ${skill.name} 详情`}>
@@ -80,35 +84,24 @@ function SkillCard({ skill, copied, onCopy, onExport, onOpen }: {
         {copied ? "已复制" : "复制"}
       </button>
       <button type="button" onClick={onExport} aria-label={`导出 ${skill.name}`}><Download aria-hidden="true" size={14} />导出</button>
-      <button type="button" className="skill-card-open" onClick={onOpen}>打开详情<ChevronRight aria-hidden="true" size={15} /></button>
+      <button type="button" className="skill-card-open" disabled={updateDisabled} onClick={onUpdate} aria-label={`${hasSkillSource(skill.sourceName) ? "更新" : "关联来源"} ${skill.name}`}>{hasSkillSource(skill.sourceName) ? <RefreshCw aria-hidden="true" size={14} /> : <Link2 aria-hidden="true" size={14} />}{hasSkillSource(skill.sourceName) ? "更新" : "关联来源"}</button>
     </div>
   </article>;
 }
 
-function CollectionCard({ collection, onOpen }: { collection: SkillCollection; onOpen: () => void }) {
+function CollectionCard({ collection, onOpen, onUpdate, updateDisabled }: { collection: SkillCollection; onOpen: () => void; onUpdate: () => void; updateDisabled: boolean }) {
   const resources = collection.skills.reduce((total, skill) => total + skill.resources.length, 0);
   return <article className="skill-collection-card">
     <button type="button" className="skill-collection-card-main" onClick={onOpen} aria-label={`打开合集 ${collection.name}`}>
-      <span className="skill-collection-card-heading">
-        <span className="skill-collection-icon" aria-hidden="true"><FolderOpen size={21} /></span>
-        <span>
-          <span className="skill-collection-title">{collection.name}</span>
-          <span className="skill-collection-description">{collection.skills.length} 个 Skill，{resources} 项配套资源</span>
-        </span>
-        <ChevronRight aria-hidden="true" size={16} />
+      <span className="skill-collection-icon" aria-hidden="true"><FolderOpen size={21} /></span>
+      <span className="skill-collection-info">
+        <span className="skill-collection-title">{collection.name}</span>
+        <span className="skill-collection-description">{collection.skills.length} 个 Skill · {resources} 项资源</span>
+        <span className="skill-collection-source">{collectionSourceLabel(collection.sourceName)}</span>
       </span>
-      <span className="skill-collection-preview" aria-label="合集内容预览">
-        {collection.skills.slice(0, 4).map((skill) => <span key={skill.id}>
-          {skill.coverDataUrl ? <img src={skill.coverDataUrl} alt="" loading="lazy" decoding="async" /> : <FileCode2 aria-hidden="true" size={15} />}
-          <small>{skill.name}</small>
-        </span>)}
-      </span>
+      <span className="skill-collection-preview"><span>{collection.skills.slice(0, 3).map((skill) => skill.name).join(" · ")}</span><small>查看合集<ChevronRight aria-hidden="true" size={14} /></small></span>
     </button>
-    <div className="skill-collection-card-footer">
-      <span className="skill-collection-source">{collectionSourceLabel(collection.sourceName)}</span>
-      <div className="skill-card-tags">{collection.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
-      <button type="button" onClick={onOpen}>打开合集<ChevronRight aria-hidden="true" size={15} /></button>
-    </div>
+    <button type="button" className="skill-collection-update" disabled={updateDisabled} onClick={onUpdate} aria-label={`更新合集 ${collection.name}`}><RefreshCw aria-hidden="true" size={15} />更新</button>
   </article>;
 }
 
@@ -121,6 +114,7 @@ export function SkillsPage() {
   const [compatibilityFilter, setCompatibilityFilter] = useSessionState("fangcun:skills:compatibility", "");
   const [favoriteOnly, setFavoriteOnly] = useSessionState("fangcun:skills:favorites", false);
   const [selectedCollectionSource, setSelectedCollectionSource] = useSessionState("fangcun:skills:collection", "");
+  const [updateTargets, setUpdateTargets] = useState<Skill[] | null>(null);
   const [githubImportOpen, setGithubImportOpen] = useState(false);
   const [githubUrl, setGithubUrl] = useState("");
   const [githubLoading, setGithubLoading] = useState(false);
@@ -129,6 +123,7 @@ export function SkillsPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiBackfillAttempted = useRef(false);
+  const [tagBackfillBusy, setTagBackfillBusy] = useState(false);
 
   const load = useCallback(async () => {
     setStatus("loading");
@@ -150,6 +145,7 @@ export function SkillsPage() {
       && /^https:\/\/(www\.)?github\.com\//i.test(skill.sourceName));
     if (!candidates.length) return;
     aiBackfillAttempted.current = true;
+    setTagBackfillBusy(true);
     void (async () => {
       try {
         if (!(await getAiServiceConfig()).configured) {
@@ -177,7 +173,7 @@ export function SkillsPage() {
         await load();
       } catch (error) {
         setMessage(`Skill 已保留，但 AI 标签生成失败：${error instanceof Error ? error.message : typeof error === "string" ? error : "请稍后重试"}`);
-      }
+      } finally { setTagBackfillBusy(false); }
     })();
   }, [load, repository, skills, status]);
 
@@ -311,20 +307,32 @@ export function SkillsPage() {
   };
 
   const exportSkill = async (skill: Skill) => {
-    const library = await repository.listSkills({ includePackageData: true });
-    const fullSkill = library.find((item) => item.id === skill.id) ?? skill;
-    await saveArchive(buildSkillExport(fullSkill, library), skill.name, [skill.name]);
+    setStatus("idle"); setMessage("");
+    try {
+      const library = await repository.listSkills({ includePackageData: true });
+      const fullSkill = library.find((item) => item.id === skill.id) ?? skill;
+      await saveArchive(buildSkillExport(fullSkill, library), skill.name, [skill.name]);
+    } catch (error) {
+      setStatus("error");
+      setMessage(error instanceof Error ? error.message : "导出 Skill 失败");
+    }
   };
 
   const exportCollection = async (collection: SkillCollection) => {
-    const library = await repository.listSkills({ includePackageData: true });
-    const collectionIds = new Set(collection.skills.map((skill) => skill.id));
-    const fullCollection = library.filter((skill) => collectionIds.has(skill.id));
-    await saveArchive(
-      buildSkillCollectionExport(collection.name, fullCollection, library),
-      collection.name,
-      collection.skills.map((skill) => skill.name),
-    );
+    setStatus("idle"); setMessage("");
+    try {
+      const library = await repository.listSkills({ includePackageData: true });
+      const collectionIds = new Set(collection.skills.map((skill) => skill.id));
+      const fullCollection = library.filter((skill) => collectionIds.has(skill.id));
+      await saveArchive(
+        buildSkillCollectionExport(collection.name, fullCollection, library),
+        collection.name,
+        collection.skills.map((skill) => skill.name),
+      );
+    } catch (error) {
+      setStatus("error");
+      setMessage(error instanceof Error ? error.message : "导出合集失败");
+    }
   };
 
   const filtering = Boolean(search || tagFilter || compatibilityFilter || favoriteOnly);
@@ -357,6 +365,10 @@ export function SkillsPage() {
           </button>
         </div>
       </header>
+
+      {updateTargets && <SkillSourceUpdatePanel key={updateTargets.map((skill) => skill.id).join(",")} targets={updateTargets} onClose={() => setUpdateTargets(null)} onApplied={async (count) => {
+        setUpdateTargets(null); await load(); setMessage(`已更新 ${count} 个 Skill，个人设置已保留`);
+      }} />}
 
       {githubImportOpen && <form className="skill-github-import" onSubmit={(event) => { event.preventDefault(); void importGithubSkill(); }}>
         <Link2 aria-hidden="true" size={16} />
@@ -399,6 +411,7 @@ export function SkillsPage() {
           <h2>{selectedCollection.name}</h2>
           <p>{selectedCollection.skills.length} 个 Skill，来自 {collectionSourceLabel(selectedCollection.sourceName)}</p>
         </div>
+        <button type="button" className="button-secondary" disabled={tagBackfillBusy} onClick={() => setUpdateTargets(selectedCollection.skills)}><RefreshCw aria-hidden="true" size={15} />更新合集</button>
         <button type="button" className="button-secondary" onClick={() => void exportCollection(selectedCollection)}>
           <Download aria-hidden="true" size={15} />导出合集
         </button>
@@ -422,24 +435,24 @@ export function SkillsPage() {
         {!filtering && <div><button type="button" className="button-secondary" onClick={() => void importSkill()}><Upload aria-hidden="true" size={15} />导入 Skill</button><button type="button" className="button-primary" onClick={startNew}><Plus aria-hidden="true" size={15} />新建 Skill</button></div>}
       </div>}
       {status !== "loading" && totalVisible > 0 && selectedCollection && <div className="skill-card-grid">
-        {visibleSkills.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}
+        {visibleSkills.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id} updateDisabled={tagBackfillBusy}
           onCopy={() => void copyContent(skill)} onExport={() => void exportSkill(skill)}
-          onOpen={() => navigate(`/skills/${skill.id}`)} />)}
+          onUpdate={() => setUpdateTargets([skill])} onOpen={() => navigate(`/skills/${skill.id}`)} />)}
       </div>}
       {status !== "loading" && totalVisible > 0 && !selectedCollection && <div className="skill-library-sections">
         {visibleCollections.length > 0 && <section>
           {mixedLibrary && <header className="skill-library-section-title"><h2>技能合集</h2><span>同一来源的 Skill 已自动收纳</span></header>}
           <div className="skill-collection-grid">
-            {visibleCollections.map((collection) => <CollectionCard key={collection.sourceName} collection={collection}
-              onOpen={() => setSelectedCollectionSource(collection.sourceName)} />)}
+            {visibleCollections.map((collection) => <CollectionCard key={collection.sourceName} collection={collection} updateDisabled={tagBackfillBusy}
+              onUpdate={() => setUpdateTargets(groupedLibrary.collections.find((item) => item.sourceName === collection.sourceName)!.skills)} onOpen={() => setSelectedCollectionSource(collection.sourceName)} />)}
           </div>
         </section>}
         {visibleSingles.length > 0 && <section>
           {mixedLibrary && <header className="skill-library-section-title"><h2>独立 Skill</h2><span>自己创建或单独导入</span></header>}
           <div className="skill-card-grid">
-            {visibleSingles.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}
+            {visibleSingles.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id} updateDisabled={tagBackfillBusy}
               onCopy={() => void copyContent(skill)} onExport={() => void exportSkill(skill)}
-              onOpen={() => navigate(`/skills/${skill.id}`)} />)}
+              onUpdate={() => setUpdateTargets([skill])} onOpen={() => navigate(`/skills/${skill.id}`)} />)}
           </div>
         </section>}
       </div>}

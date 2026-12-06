@@ -52,9 +52,16 @@ Current schema versions:
 - 1: settings
 - 2–3: bookmarks and metadata
 - 4: prompts and prompt tags
-- 5–6: daily entries, moods, and Todo details
+- 5–6: daily entries, moods, and Todo details (dropped by 12)
 - 7: skill library
 - 8: imported skill compatibility defaults
+- 9: vocabulary
+- 10–11: vocabulary books
+- 12: drops the journal tables together with their data
+- 13: news cache and daily status
+- 14: bookmark pins
+
+Migration 12 deletes the journal tables and their data; back up before upgrading a database that still contains journal entries or todos.
 
 Development and installed builds with the same application identifier may access the same local data. Back up before testing imports, restores, deletion, or migrations, or use an isolated test account. Never commit your personal database as a fixture.
 

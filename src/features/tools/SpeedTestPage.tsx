@@ -41,6 +41,61 @@ function formatMbps(result: BandwidthResult | null): string {
   return result.mbps.toFixed(2);
 }
 
+function formatMBps(result: BandwidthResult | null): string {
+  if (!result) return "";
+  const value = result.mbps / 8;
+  return `≈ ${value >= 10 ? value.toFixed(1) : value.toFixed(2)} MB/s`;
+}
+
+function formatSignedDelta(delta: number, unit: string): string {
+  const sign = delta > 0 ? "+" : "";
+  const formatted = Math.abs(delta) >= 10 ? delta.toFixed(0) : delta.toFixed(1);
+  return `${sign}${formatted} ${unit}`;
+}
+
+type ScenarioGrade = "good" | "ok" | "warn";
+
+function evaluateScenarios(
+  latency: LatencyResult,
+  download: BandwidthResult,
+  upload: BandwidthResult,
+): { name: string; status: string; grade: ScenarioGrade }[] {
+  const ssh: { status: string; grade: ScenarioGrade } =
+    latency.latencyMs < 50 && latency.jitterMs < 15
+      ? { status: "流畅", grade: "good" }
+      : latency.latencyMs < 120
+        ? { status: "可用", grade: "ok" }
+        : { status: "偏高", grade: "warn" };
+
+  const aiStream: { status: string; grade: ScenarioGrade } =
+    download.mbps >= 20 && latency.latencyMs < 80
+      ? { status: "顺滑", grade: "good" }
+      : download.mbps >= 5 && latency.latencyMs < 180
+        ? { status: "稳定", grade: "ok" }
+        : { status: "易波动", grade: "warn" };
+
+  const datasetPull: { status: string; grade: ScenarioGrade } =
+    download.mbps >= 100
+      ? { status: "高速", grade: "good" }
+      : download.mbps >= 30
+        ? { status: "良好", grade: "ok" }
+        : { status: "较慢", grade: "warn" };
+
+  const meeting: { status: string; grade: ScenarioGrade } =
+    upload.mbps >= 20 && download.mbps >= 30 && upload.loadedLatencyMs < 150
+      ? { status: "高清稳定", grade: "good" }
+      : upload.mbps >= 8 && download.mbps >= 15
+        ? { status: "满足共享", grade: "ok" }
+        : { status: "可能卡顿", grade: "warn" };
+
+  return [
+    { name: "SSH / 远程终端", ...ssh },
+    { name: "流式 AI 接口", ...aiStream },
+    { name: "模型与数据拉取", ...datasetPull },
+    { name: "高清组会共享", ...meeting },
+  ];
+}
+
 function formatMs(value: number | undefined): string {
   if (value === undefined) return "—";
   return value >= 100 ? value.toFixed(0) : value.toFixed(1);
@@ -91,6 +146,11 @@ export function SpeedTestPage() {
   const [testedAt, setTestedAt] = useState("");
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+  const [previousRun, setPreviousRun] = useState<{
+    downloadMbps: number;
+    uploadMbps: number;
+    latencyMs: number;
+  } | null>(null);
 
   useEffect(() => () => { runId.current += 1; }, []);
 
@@ -107,6 +167,13 @@ export function SpeedTestPage() {
   const startTest = async () => {
     const currentRun = runId.current + 1;
     runId.current = currentRun;
+    if (latency && download && upload) {
+      setPreviousRun({
+        downloadMbps: download.mbps,
+        uploadMbps: upload.mbps,
+        latencyMs: latency.latencyMs,
+      });
+    }
     setLatency(null);
     setDownload(null);
     setUpload(null);
@@ -177,26 +244,39 @@ export function SpeedTestPage() {
             ? "测量未完成"
             : "准备开始";
 
+  const downloadMeterPercent = download ? Math.min(100, Math.round((Math.log10(download.mbps + 1) / 3) * 100)) : 0;
+  const uploadMeterPercent = upload ? Math.min(100, Math.round((Math.log10(upload.mbps + 1) / 3) * 100)) : 0;
+
   return (
     <section className="speed-test-page">
       <header className="speed-test-header">
         <div>
           <Link className="formula-back-link" to="/tools"><ArrowLeft aria-hidden="true" size={14} />返回工具箱</Link>
-          <h1>网速测量</h1>
-          <p className="page-description">快速了解当前网络的延迟、下载和上传表现。</p>
+          <div className="tool-title-row">
+            <span className="tool-title-badge tone-network" aria-hidden="true"><Gauge size={21} /></span>
+            <div>
+              <h1>网速测量</h1>
+              <p className="page-description">快速了解当前网络的延迟、下载和上传表现。</p>
+            </div>
+          </div>
         </div>
         <div className="speed-test-provider"><Cloud aria-hidden="true" size={14} />Cloudflare 边缘节点</div>
       </header>
 
       <div className="speed-test-console">
         <section className="speed-test-overview">
-          <div className={`speed-status-mark ${running ? "is-running" : ""}`} aria-hidden="true">
+          <div className={`speed-status-mark${running ? " is-running" : ""}${phase === "complete" ? " is-complete" : ""}`} aria-hidden="true">
             <Gauge size={22} />
           </div>
           <div className="speed-summary-copy">
             <span className="speed-summary-kicker">连接概况</span>
             <h2>{phase === "error" ? "连接测试中断" : summary.label}</h2>
             <p>{phase === "error" ? message : summary.detail}</p>
+            {phase === "complete" && previousRun && download && latency && (
+              <span className="speed-delta-badge">
+                较上次 · 下载 {formatSignedDelta(download.mbps - previousRun.downloadMbps, "Mbps")} · 延迟 {formatSignedDelta(latency.latencyMs - previousRun.latencyMs, "ms")}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -216,24 +296,45 @@ export function SpeedTestPage() {
 
         <section className="speed-results" aria-label="测速结果">
           <article className={phase === "download" ? "speed-primary-result is-active" : "speed-primary-result"}>
-            <header><span><ArrowDown aria-hidden="true" size={17} />下载速度</span><small>网页与文件接收</small></header>
-            <div className="speed-primary-value"><strong>{formatMbps(download)}</strong><b>Mbps</b></div>
+            <header><span><span className="speed-metric-icon" aria-hidden="true"><ArrowDown size={14} /></span>下载速度</span><small>网页与文件接收</small></header>
+            <div className="speed-primary-value">
+              <strong>{formatMbps(download)}</strong>
+              <b>Mbps</b>
+              {download && <span className="speed-unit-mb">{formatMBps(download)}</span>}
+            </div>
+            <div className="speed-meter-bar" aria-hidden="true"><span style={{ width: `${downloadMeterPercent}%` }} /></div>
             <p>{download ? `${download.samples} 轮采样 · 波动 ${download.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(download.loadedLatencyMs)} ms` : "完成测量后显示结果"}</p>
           </article>
 
           <div className="speed-secondary-results">
             <article className={phase === "upload" ? "speed-secondary-result is-active" : "speed-secondary-result"}>
-              <header><ArrowUp aria-hidden="true" size={16} /><span>上传速度</span></header>
-              <div><strong>{formatMbps(upload)}</strong><b>Mbps</b></div>
+              <header><span className="speed-metric-icon" aria-hidden="true"><ArrowUp size={14} /></span><span>上传速度</span></header>
+              <div>
+                <strong>{formatMbps(upload)}</strong>
+                <b>Mbps</b>
+                {upload && <span className="speed-unit-mb">{formatMBps(upload)}</span>}
+              </div>
+              <div className="speed-meter-bar" aria-hidden="true"><span style={{ width: `${uploadMeterPercent}%` }} /></div>
               <p>{upload ? `${upload.samples} 轮采样 · 波动 ${upload.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(upload.loadedLatencyMs)} ms` : "文件发送与云端同步"}</p>
             </article>
             <article className={phase === "latency" ? "speed-secondary-result is-active" : "speed-secondary-result"}>
-              <header><Radio aria-hidden="true" size={15} /><span>网络延迟</span></header>
+              <header><span className="speed-metric-icon" aria-hidden="true"><Radio size={14} /></span><span>网络延迟</span></header>
               <div><strong>{formatMs(latency?.latencyMs)}</strong><b>ms</b></div>
               <p>抖动 {formatMs(latency?.jitterMs)} ms · {latency?.samples ?? 0} 次采样</p>
             </article>
           </div>
         </section>
+
+        {phase === "complete" && latency && download && upload && (
+          <section className="speed-scenarios" aria-label="科研与协作场景评估">
+            {evaluateScenarios(latency, download, upload).map((item) => (
+              <div key={item.name} className={`speed-scenario-pill ${item.grade}`}>
+                <span>{item.name}</span>
+                <strong>{item.status}</strong>
+              </div>
+            ))}
+          </section>
+        )}
 
         <section className="speed-test-meta" aria-label="测试详情">
           <div><span>总耗时</span><strong>{formatDuration(elapsedMs)}</strong></div>

@@ -67,4 +67,9 @@ describe("skill import", () => {
     ]);
     expect(inputs.every((input) => input.packageData && input.packageData.byteLength < archive.byteLength)).toBe(true);
   });
+  it("does not fall back to another skill when the requested source directory disappeared", () => {
+    const archive = zipSync({ "repo-main/other/SKILL.md": strToU8("# Another skill") });
+    expect(() => parseSkillZip("repo.zip", archive, "removed/SKILL.md")).toThrow("没有找到指定的 SKILL.md");
+  });
+
 });

@@ -1,14 +1,27 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
+import { localDateKey } from "../../shared/date";
 import { BookmarksProvider } from "../bookmarks/BookmarksContext";
 import type { Bookmark, BookmarksStore } from "../bookmarks/types";
-import { JournalProvider } from "../journal/JournalContext";
-import type { JournalStore, Todo } from "../journal/types";
+import { NewsProvider } from "../news/NewsContext";
+import type { NewsItem, NewsStore } from "../news/types";
 import { PromptsProvider } from "../prompts/PromptsContext";
 import type { Prompt, PromptsStore } from "../prompts/types";
+import { StatusProvider } from "../status/StatusContext";
+import type { DailyStatus, StatusStore } from "../status/types";
 import { HomePage } from "./HomePage";
+
+vi.mock("../news/newsService", () => ({
+  fetchNewsFeeds: vi.fn(),
+  summarizeNewsItems: vi.fn(),
+}));
+
+const { fetchNewsFeeds, summarizeNewsItems } = await import("../news/newsService");
+const mockedFetch = vi.mocked(fetchNewsFeeds);
+const mockedSummarize = vi.mocked(summarizeNewsItems);
 
 const bookmark: Bookmark = {
   id: "bookmark-1",
@@ -35,16 +48,28 @@ const prompt: Prompt = {
   updatedAt: "2026-08-23T00:00:00.000Z",
 };
 
-const todo: Todo = {
-  id: "todo-1",
-  date: "2026-08-23",
-  content: "整理实验结果",
-  isCompleted: false,
-  sortOrder: 0,
-  dueTime: "18:30",
-  priority: "high",
-  createdAt: "2026-08-23T00:00:00.000Z",
-  updatedAt: "2026-08-23T00:00:00.000Z",
+const cachedNews: NewsItem = {
+  id: "news-1",
+  title: "某公司发布新一代具身智能模型",
+  link: "https://example.com/news/1",
+  source: "量子位",
+  topic: "具身智能",
+  summary: "模型在真实机器人上完成了连续操作任务。",
+  publishedAt: "2026-12-05T01:00:00.000Z",
+  fetchedDate: localDateKey(),
+  createdAt: "2026-12-05T02:00:00.000Z",
+};
+
+const cachedLowAltitudeNews: NewsItem = {
+  id: "news-2",
+  title: "端到端视觉导航无人机完成复杂林间高速穿越",
+  link: "https://example.com/news/2",
+  source: "arXiv cs.RO",
+  topic: "低空经济",
+  summary: "利用稀疏深度流实现低延迟避障规划。",
+  publishedAt: "2026-12-05T02:00:00.000Z",
+  fetchedDate: localDateKey(),
+  createdAt: "2026-12-05T02:30:00.000Z",
 };
 
 function createBookmarksStore(): BookmarksStore {
@@ -76,79 +101,218 @@ function createPromptsStore(): PromptsStore {
   };
 }
 
-function createJournalStore(entry = "记录今天的模型实验结果。"): JournalStore {
+function createNewsStore(cached: NewsItem[] = []): NewsStore {
   return {
-    getEntry: vi.fn().mockResolvedValue(entry),
-    getEntryMood: vi.fn().mockResolvedValue("😊"),
-    saveEntry: vi.fn().mockResolvedValue(undefined),
-    setEntryMood: vi.fn().mockResolvedValue(undefined),
-    listTodos: vi.fn().mockResolvedValue([todo]),
-    createTodo: vi.fn().mockResolvedValue("todo-new"),
-    updateTodoContent: vi.fn().mockResolvedValue(undefined),
-    updateTodoDetails: vi.fn().mockResolvedValue(undefined),
-    setTodoCompleted: vi.fn().mockResolvedValue(undefined),
-    moveTodo: vi.fn().mockResolvedValue(undefined),
-    reorderTodos: vi.fn().mockResolvedValue(undefined),
-    deleteTodo: vi.fn().mockResolvedValue(undefined),
-    getMonthSummary: vi.fn().mockResolvedValue({
-      entryDays: 0, todoCount: 0, completedTodoCount: 0,
-      p1TodoCount: 0, p2TodoCount: 0, p3TodoCount: 0,
-    }),
-    getOpenTodoCounts: vi.fn().mockResolvedValue({}),
-    searchJournal: vi.fn().mockResolvedValue([]),
+    listNews: vi.fn().mockResolvedValue(cached),
+    replaceNews: vi.fn().mockResolvedValue(undefined),
+    pruneNews: vi.fn().mockResolvedValue(undefined),
   };
 }
 
-function renderHome(entry?: string) {
-  const bookmarks = createBookmarksStore();
-  const prompts = createPromptsStore();
-  const journal = createJournalStore(entry);
+function createStatusStore(initial: DailyStatus | null = null): StatusStore {
+  return {
+    getStatus: vi.fn().mockResolvedValue(initial),
+    saveStatus: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+function renderHome(options: {
+  bookmarks?: BookmarksStore;
+  news?: NewsStore;
+  status?: StatusStore;
+} = {}) {
+  const bookmarks = options.bookmarks ?? createBookmarksStore();
+  const news = options.news ?? createNewsStore([cachedNews]);
+  const status = options.status ?? createStatusStore();
   render(
     <MemoryRouter>
-      <BookmarksProvider repository={bookmarks}>
-        <PromptsProvider repository={prompts}>
-          <JournalProvider repository={journal}><HomePage /></JournalProvider>
-        </PromptsProvider>
-      </BookmarksProvider>
+      <BrowserPreferenceProvider>
+        <BookmarksProvider repository={bookmarks}>
+          <PromptsProvider repository={createPromptsStore()}>
+            <NewsProvider repository={news}>
+              <StatusProvider repository={status}><HomePage /></StatusProvider>
+            </NewsProvider>
+          </PromptsProvider>
+        </BookmarksProvider>
+      </BrowserPreferenceProvider>
     </MemoryRouter>,
   );
-  return { bookmarks, prompts, journal };
+  return { bookmarks, news, status };
 }
 
 describe("HomePage", () => {
-  it("shows recent material, today's focus, inbox counts, and journal excerpt", async () => {
-    renderHome();
+  beforeEach(() => {
+    try { window.localStorage.removeItem?.("fangcun:news:ai-summarized-date"); } catch { /* noop */ }
+    mockedFetch.mockReset();
+    mockedSummarize.mockReset();
+  });
+
+  it("shows recent material, inbox counts, cached news and today's status", async () => {
+    const status = createStatusStore({
+      date: localDateKey(), emoji: "😊", words: "专注 写代码", updatedAt: "2026-12-05T02:00:00.000Z",
+    });
+    renderHome({ status });
 
     expect(await screen.findByText("论文摘要")).toBeInTheDocument();
-    expect(screen.getByText("PyTorch 文档")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /论文摘要/ })).toHaveAttribute("href", "/prompts?open=prompt-1");
     expect(screen.getByRole("link", { name: /PyTorch 文档/ })).toHaveAttribute("href", "/bookmarks?edit=bookmark-1");
-    expect(screen.getByText("整理实验结果")).toBeInTheDocument();
     expect(screen.getByText("1 条未归档书签")).toBeInTheDocument();
     expect(screen.getByText("1 条未标记提示词")).toBeInTheDocument();
-    expect(screen.getByText("记录今天的模型实验结果。")).toBeInTheDocument();
+    expect(screen.getByText("某公司发布新一代具身智能模型")).toBeInTheDocument();
+    expect(screen.getByText("模型在真实机器人上完成了连续操作任务。")).toBeInTheDocument();
+    expect(screen.getByLabelText("今日状态描述")).toHaveValue("专注 写代码");
+    expect(screen.queryByText("日记")).not.toBeInTheDocument();
+    expect(mockedFetch).not.toHaveBeenCalled();
   });
 
-  it("renders the journal excerpt as Markdown instead of source text", async () => {
-    renderHome("> **入职完毕！** 初至深圳，希望一切顺利！");
-
-    const preview = await screen.findByLabelText("今日一笔 Markdown 预览");
-    expect(preview).toHaveTextContent("入职完毕！ 初至深圳，希望一切顺利！");
-    expect(preview).not.toHaveTextContent(">");
-    expect(preview.querySelector("blockquote strong")).toHaveTextContent("入职完毕！");
-  });
-
-  it("completes a focus task and opens global search", async () => {
+  it("refreshes news from feeds and keeps the AI summaries", async () => {
     const user = userEvent.setup();
-    const { journal } = renderHome();
+    const news = createNewsStore();
+    news.listNews = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([cachedNews]);
+    mockedFetch.mockResolvedValue([
+      {
+        title: "某公司发布新一代具身智能模型",
+        link: "https://example.com/news/1",
+        source: "量子位",
+        topic: "基模与AI",
+        publishedAt: new Date().toISOString(),
+        summary: null,
+      },
+    ]);
+    mockedSummarize.mockResolvedValue([
+      { link: "https://example.com/news/1", topic: "具身智能", summary: "模型在真实机器人上完成了连续操作任务。" },
+    ]);
+    renderHome({ news });
+
+    await user.click(await screen.findByRole("button", { name: "刷新新闻" }));
+
+    await waitFor(() => expect(news.replaceNews).toHaveBeenCalled());
+    const [date, drafts] = vi.mocked(news.replaceNews).mock.calls[0];
+    expect(date).toBe(localDateKey());
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({
+      title: "某公司发布新一代具身智能模型",
+      link: "https://example.com/news/1",
+      source: "量子位",
+      topic: "具身智能",
+      summary: "模型在真实机器人上完成了连续操作任务。",
+    });
+    expect(await screen.findByText("模型在真实机器人上完成了连续操作任务。")).toBeInTheDocument();
+  });
+
+  it("falls back to raw titles when AI summarization is unavailable", async () => {
+    const user = userEvent.setup();
+    const news = createNewsStore();
+    news.listNews = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([
+      { ...cachedNews, summary: null, topic: "基模与AI" },
+    ]);
+    mockedFetch.mockResolvedValue([
+      {
+        title: "某公司发布新一代具身智能模型",
+        link: "https://example.com/news/1",
+        source: "量子位",
+        topic: "基模与AI",
+        publishedAt: null,
+        summary: null,
+      },
+    ]);
+    mockedSummarize.mockRejectedValue(new Error("未配置 AI 服务"));
+    renderHome({ news });
+
+    await user.click(await screen.findByRole("button", { name: "刷新新闻" }));
+
+    expect(await screen.findByText("未使用 AI 摘要，显示原始标题")).toBeInTheDocument();
+    expect(screen.getByText("某公司发布新一代具身智能模型")).toBeInTheDocument();
+  });
+
+  it("filters daily briefing items by topic tabs", async () => {
+    const user = userEvent.setup();
+    const news = createNewsStore([cachedNews, cachedLowAltitudeNews]);
+    renderHome({ news });
+
+    expect(await screen.findByText("某公司发布新一代具身智能模型")).toBeInTheDocument();
+    expect(screen.getByText("端到端视觉导航无人机完成复杂林间高速穿越")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "低空经济" }));
+    expect(screen.getByText("端到端视觉导航无人机完成复杂林间高速穿越")).toBeInTheDocument();
+    expect(screen.queryByText("某公司发布新一代具身智能模型")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "基模与AI" }));
+    expect(screen.getByText("「基模与AI」方向今天暂无更新。")).toBeInTheDocument();
+  });
+
+  it("saves a briefing item directly to Fangcun bookmarks", async () => {
+    const user = userEvent.setup();
+    const { bookmarks } = renderHome({ news: createNewsStore([cachedNews]) });
+
+    const saveButton = await screen.findByRole("button", {
+      name: "存入书签：某公司发布新一代具身智能模型",
+    });
+    await user.click(saveButton);
+
+    await waitFor(() =>
+      expect(bookmarks.createBookmark).toHaveBeenCalledWith({
+        url: "https://example.com/news/1",
+        title: "某公司发布新一代具身智能模型",
+        description: "模型在真实机器人上完成了连续操作任务。",
+        faviconUrl: "",
+        folderName: "",
+        tags: ["具身智能"],
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "已存入书签" })).toBeDisabled();
+  });
+
+  it("saves today's status with an emoji and a few words", async () => {
+    const user = userEvent.setup();
+    const { status } = renderHome();
+
+    await user.click(await screen.findByRole("button", { name: "选择今日状态表情" }));
+    await user.click(screen.getByRole("button", { name: "设为今日状态 😊" }));
+    await waitFor(() => expect(status.saveStatus).toHaveBeenCalledWith(localDateKey(), "😊", ""));
+
+    const words = screen.getByLabelText("今日状态描述");
+    await user.type(words, "专注 写代码");
+    await user.tab();
+
+    await waitFor(() => expect(status.saveStatus).toHaveBeenLastCalledWith(localDateKey(), "😊", "专注 写代码"));
+  });
+
+  it("lets users apply a one-click status preset and keeps presets visible after picking a custom emoji", async () => {
+    const user = userEvent.setup();
+    const { status } = renderHome();
+
+    await user.click(await screen.findByRole("button", { name: /调策略/ }));
+    await waitFor(() => expect(status.saveStatus).toHaveBeenCalledWith(localDateKey(), "🤖", "调策略"));
+    expect(screen.getByLabelText("今日状态描述")).toHaveValue("调策略");
+
+    await user.click(screen.getByRole("button", { name: /更换今日状态表情/ }));
+    await user.click(screen.getByRole("button", { name: "设为今日状态 😊" }));
+    expect(screen.getByRole("button", { name: /专注开发/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /专注开发/ }));
+    await waitFor(() => expect(status.saveStatus).toHaveBeenLastCalledWith(localDateKey(), "😊", "专注开发"));
+  });
+
+  it("asks for an emoji before saving words", async () => {
+    const user = userEvent.setup();
+    const { status } = renderHome();
+
+    const words = await screen.findByLabelText("今日状态描述");
+    await user.type(words, "有点累");
+    await user.tab();
+
+    expect(await screen.findByText("先选一个表情")).toBeInTheDocument();
+    expect(status.saveStatus).not.toHaveBeenCalled();
+  });
+
+  it("opens global search", async () => {
+    const user = userEvent.setup();
     const openSearch = vi.fn();
     window.addEventListener("fangcun:open-search", openSearch);
+    renderHome();
 
-    await user.click(await screen.findByRole("button", { name: "完成 整理实验结果" }));
-    await waitFor(() => expect(journal.setTodoCompleted).toHaveBeenCalledWith("todo-1", true));
-    expect(screen.queryByText("整理实验结果")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /搜索书签、提示词和日记/ }));
+    await user.click(await screen.findByRole("button", { name: /搜索书签、提示词和技能/ }));
     expect(openSearch).toHaveBeenCalledOnce();
     window.removeEventListener("fangcun:open-search", openSearch);
   });

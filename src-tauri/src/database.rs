@@ -52,6 +52,42 @@ pub fn sql_plugin() -> tauri_plugin_sql::Builder {
                 sql: include_str!("../migrations/0008_skill_compatibility.sql"),
                 kind: MigrationKind::Up,
             },
+            Migration {
+                version: 9,
+                description: "create vocabulary notebook",
+                sql: include_str!("../migrations/0009_vocabulary.sql"),
+                kind: MigrationKind::Up,
+            },
+            Migration {
+                version: 10,
+                description: "add vocabulary books",
+                sql: include_str!("../migrations/0010_vocabulary_books.sql"),
+                kind: MigrationKind::Up,
+            },
+            Migration {
+                version: 11,
+                description: "preserve words when deleting a vocabulary book",
+                sql: include_str!("../migrations/0011_vocabulary_book_delete.sql"),
+                kind: MigrationKind::Up,
+            },
+            Migration {
+                version: 12,
+                description: "drop journal tables",
+                sql: include_str!("../migrations/0012_drop_journal.sql"),
+                kind: MigrationKind::Up,
+            },
+            Migration {
+                version: 13,
+                description: "create news cache and daily status tables",
+                sql: include_str!("../migrations/0013_news_status.sql"),
+                kind: MigrationKind::Up,
+            },
+            Migration {
+                version: 14,
+                description: "add pinned_at to bookmarks",
+                sql: include_str!("../migrations/0014_bookmark_pins.sql"),
+                kind: MigrationKind::Up,
+            },
         ],
     )
 }

@@ -18,6 +18,13 @@ export interface AiServiceInput {
   apiKey: string;
 }
 
+export interface AiModelListInput {
+  provider: AiProviderId;
+  displayName: string;
+  baseUrl: string;
+  apiKey: string;
+}
+
 export interface FormattedPromptContent {
   content: string;
 }
@@ -32,6 +39,10 @@ export function getAiServiceConfig(): Promise<AiServiceConfig> {
 
 export function saveAiServiceConfig(input: AiServiceInput): Promise<void> {
   return invoke("save_ai_service_config", { input });
+}
+
+export function listAiModels(input: AiModelListInput): Promise<string[]> {
+  return invoke<string[]>("list_ai_models", { input });
 }
 
 export function deleteAiServiceConfig(): Promise<void> {

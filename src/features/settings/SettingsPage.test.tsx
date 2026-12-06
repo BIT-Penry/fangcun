@@ -7,7 +7,7 @@ import { BackupProvider } from "./BackupContext";
 import type { BackupService } from "./BackupService";
 import { SettingsPage } from "./SettingsPage";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
-import { getAiServiceConfig, saveAiServiceConfig } from "../../shared/aiService";
+import { getAiServiceConfig, listAiModels, saveAiServiceConfig } from "../../shared/aiService";
 
 vi.mock("../../shared/aiService", () => ({
   getAiServiceConfig: vi.fn().mockResolvedValue({
@@ -18,6 +18,7 @@ vi.mock("../../shared/aiService", () => ({
     model: "deepseek-v4-flash",
   }),
   saveAiServiceConfig: vi.fn().mockResolvedValue(undefined),
+  listAiModels: vi.fn().mockResolvedValue([]),
   deleteAiServiceConfig: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -63,6 +64,42 @@ function renderSettings(
 }
 
 describe("SettingsPage", () => {
+  it.each([
+    ["Qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"],
+    ["MiniMax", "https://api.minimaxi.com/v1"],
+    ["GLM", "https://open.bigmodel.cn/api/paas/v4"],
+    ["Xiaomi MiMo", "https://api.xiaomimimo.com/v1"],
+    ["火山引擎", "https://ark.cn-beijing.volces.com/api/v3"],
+  ])("connects the %s preset through the existing compatible API", async (name, baseUrl) => {
+    const user = userEvent.setup();
+    renderSettings(vi.fn().mockResolvedValue(undefined));
+    await screen.findByText("尚未配置 AI 服务");
+    expect(screen.getByRole("radiogroup", { name: "AI 服务" }).querySelectorAll('[role="radio"]')).toHaveLength(8);
+    await user.click(screen.getByRole("radio", { name: new RegExp(name) }));
+    expect(screen.getByLabelText("Base URL")).toHaveValue(baseUrl);
+    expect(screen.getByLabelText("服务名称")).toHaveValue(name);
+    await user.type(screen.getByLabelText("模型"), "account-model");
+    await user.type(screen.getByLabelText("API Key"), "test-preset-key");
+    await user.click(screen.getByRole("button", { name: "验证并启用" }));
+    await waitFor(() => expect(saveAiServiceConfig).toHaveBeenCalledWith({
+      provider: "custom", displayName: name, baseUrl, model: "account-model", apiKey: "test-preset-key",
+    }));
+  });
+
+  it("preserves an existing custom gateway when switching back from a preset", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ configured: true, provider: "custom", displayName: "ZGCA", baseUrl: "https://gateway.example/v1", model: "saved-model" });
+    const user = userEvent.setup();
+    renderSettings(vi.fn().mockResolvedValue(undefined));
+    await screen.findByText("已启用 ZGCA");
+    await user.click(screen.getByRole("radio", { name: /Qwen/ }));
+    expect(screen.getByRole("button", { name: "获取模型" })).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    expect(screen.getByLabelText("服务名称")).toHaveValue("ZGCA");
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://gateway.example/v1");
+    expect(screen.getByLabelText("模型")).toHaveValue("saved-model");
+    expect(screen.getByRole("button", { name: "获取模型" })).toBeEnabled();
+  });
+
   it("disables theme choices while persisting a selection", async () => {
     const user = userEvent.setup();
     const write = deferred<void>();
@@ -168,5 +205,31 @@ describe("SettingsPage", () => {
       model: "qwen-local",
       apiKey: "local-test-key",
     }));
+  });
+
+  it("loads and selects models from a custom OpenAI-compatible service", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listAiModels).mockResolvedValueOnce(["fast-model", "quality-model"]);
+    renderSettings(vi.fn().mockResolvedValue(undefined));
+
+    await screen.findByText("尚未配置 AI 服务");
+    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    await user.type(screen.getByLabelText("服务名称"), "模型网关");
+    await user.type(screen.getByLabelText("Base URL"), "https://gateway.example/v1");
+    await user.type(screen.getByLabelText("API Key"), "test-key");
+    await user.click(screen.getByRole("button", { name: "获取模型" }));
+
+    await waitFor(() => expect(listAiModels).toHaveBeenCalledWith({
+      provider: "custom",
+      displayName: "模型网关",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "test-key",
+    }));
+    expect(screen.getByLabelText("模型")).toHaveValue("fast-model");
+    expect(screen.getByRole("option", { name: "fast-model" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "quality-model" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("模型"), "quality-model");
+    expect(screen.getByLabelText("模型")).toHaveValue("quality-model");
+    expect(screen.getByText("已读取 2 个可用模型")).toBeInTheDocument();
   });
 });

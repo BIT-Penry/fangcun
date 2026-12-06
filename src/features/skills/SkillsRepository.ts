@@ -1,6 +1,6 @@
 import { likePattern } from "../../shared/db/search";
 import type { DatabasePort } from "../../shared/db/types";
-import type { ListSkillsOptions, Skill, SkillInput, SkillsStore } from "./types";
+import type { ListSkillsOptions, Skill, SkillInput, SkillSourceUpdate, SkillsStore } from "./types";
 
 interface SkillRow {
   id: string;
@@ -10,7 +10,7 @@ interface SkillRow {
   notes: string;
   source_name: string;
   package_type: "markdown" | "zip";
-  package_data: Uint8Array | null;
+  package_data: unknown;
   cover_data_url: string | null;
   is_favorite: number;
   compatibility_json: string;
@@ -38,6 +38,19 @@ function parseJsonArray<T>(value: string): T[] {
   } catch { return []; }
 }
 
+function readPackageData(value: unknown): Uint8Array | null {
+  if (value == null) return null;
+  if (value instanceof Uint8Array) return value;
+  // Older SQL plugin writes stored bound byte arrays as JSON text, even in a BLOB column.
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { throw new Error("技能包数据格式无效，无法完整导出"); }
+  }
+  if (!Array.isArray(value) || !value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    throw new Error("技能包数据格式无效，无法完整导出");
+  }
+  return Uint8Array.from(value);
+}
+
 function rowToSkill(row: SkillRow, tags: string[]): Skill {
   return {
     id: row.id,
@@ -47,7 +60,7 @@ function rowToSkill(row: SkillRow, tags: string[]): Skill {
     notes: row.notes,
     sourceName: row.source_name,
     packageType: row.package_type,
-    packageData: row.package_data,
+    packageData: readPackageData(row.package_data),
     coverDataUrl: row.cover_data_url,
     isFavorite: Boolean(row.is_favorite),
     tags,
@@ -127,6 +140,34 @@ export class SkillsRepository implements SkillsStore {
     );
     if (!result.rowsAffected) throw new Error("要编辑的 Skill 不存在");
     await this.replaceTags(id, input.tags, timestamp);
+  }
+
+  async updateSkillsFromSource(updates: SkillSourceUpdate[]): Promise<void> {
+    if (!updates.length) return;
+    if (new Set(updates.map((item) => item.id)).size !== updates.length || updates.some((item) => !item.content.trim())) {
+      throw new Error("更新内容无效，请重新读取来源");
+    }
+    const values: unknown[] = [];
+    const rows = updates.map((item) => {
+      const offset = values.length;
+      values.push(item.id, item.expectedUpdatedAt, item.content, item.description, item.sourceName,
+        item.packageType, item.packageData, item.coverDataUrl, JSON.stringify(item.resources));
+      return `(${Array.from({ length: 9 }, (_, index) => `$${offset + index + 1}`).join(",")})`;
+    });
+    values.push(this.now());
+    // One SQL statement makes a collection update atomic. A stale preview blocks every row.
+    const result = await this.db.execute(
+      `WITH incoming(id, expected_updated_at, content, description, source_name, package_type, package_data, cover_data_url, resources_json)
+       AS (VALUES ${rows.join(",")})
+       UPDATE skills SET
+         content=i.content, description=i.description, source_name=i.source_name,
+         package_type=i.package_type, package_data=i.package_data, cover_data_url=i.cover_data_url,
+         resources_json=i.resources_json, updated_at=$${values.length}
+       FROM incoming i WHERE skills.id=i.id AND
+         (SELECT COUNT(*) FROM incoming c JOIN skills s ON s.id=c.id AND s.updated_at=c.expected_updated_at)=${updates.length}`,
+      values,
+    );
+    if (result.rowsAffected !== updates.length) throw new Error("部分 Skill 已被修改或删除，请重新读取来源后再更新");
   }
 
   async deleteSkill(id: string): Promise<void> {

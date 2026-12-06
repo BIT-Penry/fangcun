@@ -15,6 +15,7 @@ interface BookmarkRow {
   favicon_url: string | null;
   folder_id: string | null;
   folder_name: string | null;
+  pinned_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -72,6 +73,12 @@ function cleanFolderName(nameInput: string): string {
   return name;
 }
 
+function notifyBookmarksChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("fangcun:bookmarks-changed"));
+  }
+}
+
 export class BookmarksRepository implements BookmarksStore {
   constructor(
     private readonly db: DatabasePort,
@@ -82,7 +89,7 @@ export class BookmarksRepository implements BookmarksStore {
   async listBookmarks(): Promise<Bookmark[]> {
     const rows = await this.db.select<BookmarkRow>(
       `SELECT b.id, b.url, b.normalized_url, b.title, b.description, b.favicon_url,
-              b.folder_id, f.name AS folder_name, b.created_at, b.updated_at
+              b.folder_id, f.name AS folder_name, b.pinned_at, b.created_at, b.updated_at
        FROM bookmarks b
        LEFT JOIN bookmark_folders f ON f.id = b.folder_id
        ORDER BY b.updated_at DESC`,
@@ -109,6 +116,7 @@ export class BookmarksRepository implements BookmarksStore {
       folderId: row.folder_id,
       folderName: row.folder_name,
       tags: tagsByBookmark.get(row.id) ?? [],
+      pinnedAt: row.pinned_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
@@ -127,7 +135,7 @@ export class BookmarksRepository implements BookmarksStore {
     const pattern = likePattern(query.trim());
     const rows = await this.db.select<BookmarkSearchRow>(
       `SELECT b.id, b.url, b.normalized_url, b.title, b.description, b.favicon_url,
-              b.folder_id, f.name AS folder_name, b.created_at, b.updated_at,
+              b.folder_id, f.name AS folder_name, b.pinned_at, b.created_at, b.updated_at,
               GROUP_CONCAT(t.name, CHAR(31)) AS tag_names
        FROM bookmarks b
        LEFT JOIN bookmark_folders f ON f.id = b.folder_id
@@ -151,6 +159,7 @@ export class BookmarksRepository implements BookmarksStore {
       folderId: row.folder_id,
       folderName: row.folder_name,
       tags: row.tag_names?.split(String.fromCharCode(31)).filter(Boolean) ?? [],
+      pinnedAt: row.pinned_at ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
@@ -193,6 +202,7 @@ export class BookmarksRepository implements BookmarksStore {
         ],
       );
       await this.replaceTags(bookmarkId, input.tags, timestamp);
+      notifyBookmarksChanged();
     } catch (error) {
       if (isDuplicateUrlError(error)) throw new DuplicateBookmarkError();
       throw error;
@@ -264,6 +274,7 @@ export class BookmarksRepository implements BookmarksStore {
       );
       if (result.rowsAffected === 0) throw new Error("要编辑的书签不存在");
       await this.replaceTags(id, input.tags, timestamp);
+      notifyBookmarksChanged();
     } catch (error) {
       if (isDuplicateUrlError(error)) throw new DuplicateBookmarkError();
       throw error;
@@ -272,6 +283,17 @@ export class BookmarksRepository implements BookmarksStore {
 
   async deleteBookmark(id: string): Promise<void> {
     await this.db.execute("DELETE FROM bookmarks WHERE id = $1", [id]);
+    notifyBookmarksChanged();
+  }
+
+  async setBookmarkPinned(id: string, pinned: boolean): Promise<void> {
+    const pinnedAt = pinned ? this.now() : null;
+    const result = await this.db.execute(
+      "UPDATE bookmarks SET pinned_at = $1 WHERE id = $2",
+      [pinnedAt, id],
+    );
+    if (result.rowsAffected === 0) throw new Error("要置顶的书签不存在");
+    notifyBookmarksChanged();
   }
 
   async deleteFolder(id: string): Promise<void> {
@@ -302,6 +324,7 @@ export class BookmarksRepository implements BookmarksStore {
         `DELETE FROM bookmarks WHERE id IN (${bookmarkPlaceholders})`,
         bookmarks.map((bookmark) => bookmark.id),
       );
+      notifyBookmarksChanged();
     }
   }
 
@@ -437,6 +460,7 @@ export class BookmarksRepository implements BookmarksStore {
         result.importedCount += 1;
         result.enrichmentTargets.push({ id, url: bookmark.url });
       }
+      notifyBookmarksChanged();
       return result;
     } catch (error) {
       for (const bookmark of updatedBookmarks.reverse()) {

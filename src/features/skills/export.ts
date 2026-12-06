@@ -6,9 +6,12 @@ function safeFolderName(name: string): string {
 }
 
 function packageFiles(skill: Skill): Record<string, Uint8Array> {
-  if (skill.packageType === "zip" && skill.packageData) {
-    let files: Record<string, Uint8Array> = {};
-    try { files = unzipSync(skill.packageData); } catch { /* fall back to a clean package */ }
+  if (skill.packageType === "zip") {
+    if (!skill.packageData) throw new Error(`“${skill.name}”的原始技能包未加载，无法完整导出`);
+    let files: Record<string, Uint8Array>;
+    try { files = unzipSync(skill.packageData); } catch {
+      throw new Error(`“${skill.name}”的原始技能包无法解压，无法完整导出`);
+    }
     const skillPath = Object.keys(files)
       .filter((path) => /(^|\/)SKILL\.md$/i.test(path))
       .sort((left, right) => left.split("/").length - right.split("/").length)[0];
@@ -24,6 +27,7 @@ function packageFiles(skill: Skill): Record<string, Uint8Array> {
       relativeFiles["SKILL.md"] = strToU8(skill.content);
       return relativeFiles;
     }
+    throw new Error(`“${skill.name}”的原始技能包缺少 SKILL.md，无法完整导出`);
   }
   return { "SKILL.md": strToU8(skill.content) };
 }

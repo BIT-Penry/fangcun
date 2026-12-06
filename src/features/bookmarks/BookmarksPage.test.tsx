@@ -9,7 +9,7 @@ import { BookmarksPage } from "./BookmarksPage";
 import type { Bookmark, BookmarksStore } from "./types";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
 import { openExternalUrl } from "../../shared/openExternal";
-import { fetchImportBookmarkMetadata } from "./metadata";
+import { fetchBookmarkMetadata, fetchImportBookmarkMetadata } from "./metadata";
 
 vi.mock("./metadata", () => ({
   fetchBookmarkMetadata: vi.fn().mockResolvedValue({ title: null, description: null, faviconUrl: null, aiEnhanced: false, warning: null }),
@@ -66,6 +66,21 @@ function renderPage(repository: BookmarksStore, browser: "system" | "chrome" = "
 
 describe("BookmarksPage", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("refreshes from the card and only updates the existing bookmark after confirmation", async () => {
+    const user = userEvent.setup();
+    const store = createStore();
+    vi.mocked(fetchBookmarkMetadata).mockResolvedValueOnce({title: "最新文档", description: null, faviconUrl: null, aiEnhanced: false, warning: null});
+    renderPage(store);
+    await user.click(await screen.findByRole("button", { name: "更新 PyTorch 文档" }));
+    const dialog = await screen.findByRole("dialog", { name: "更新网页信息" });
+    expect(await within(dialog).findByText("最新文档")).toBeInTheDocument();
+    expect(store.updateBookmark).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "使用来源信息" }));
+    await user.click(within(dialog).getByRole("button", { name: "保存书签" }));
+    await waitFor(() => expect(store.updateBookmark).toHaveBeenCalledWith("bookmark-1", expect.objectContaining({title: "最新文档", description: "常用 API 参考", folderName: "研究资料", tags: ["深度学习", "文档"]})));
+    expect(store.createBookmark).not.toHaveBeenCalled();
+  });
 
   it("opens the exact bookmark selected from the homepage", async () => {
     renderPage(createStore(), "system", "/bookmarks?edit=bookmark-1");
@@ -234,6 +249,25 @@ describe("BookmarksPage", () => {
     await user.click(within(breadcrumb).getByRole("button", { name: "打开全部书签" }));
     breadcrumb = screen.getByRole("navigation", { name: "当前文件夹路径" });
     expect(within(breadcrumb).getByText("全部书签")).toHaveAttribute("aria-current", "page");
+  });
+
+  it.each(["folder", "content"])("adds a bookmark to the folder from its %s context menu", async (target) => {
+    const user = userEvent.setup();
+    const repository = createStore();
+    renderPage(repository);
+    await screen.findByRole("heading", { name: "PyTorch 文档" });
+    await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+    const folder = screen.getByRole("button", { name: "查看文件夹 研究资料" });
+    if (target === "content") await user.click(folder);
+    fireEvent.contextMenu(target === "folder" ? folder : screen.getByRole("region", { name: "研究资料" }));
+    await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "在此文件夹添加书签…" }));
+    const dialog = screen.getByRole("dialog", { name: "添加书签" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("网页地址")).toHaveFocus();
+    await user.type(within(dialog).getByLabelText("网页地址"), "https://example.com/new");
+    await user.type(within(dialog).getByLabelText(/标题/), "新书签");
+    await user.click(within(dialog).getByRole("button", { name: "保存书签" }));
+    await waitFor(() => expect(repository.createBookmark).toHaveBeenCalledWith(expect.objectContaining({ url: "https://example.com/new", folderName: "研究资料" })));
   });
 
   it("creates a child folder from the folder context menu", async () => {
@@ -514,5 +548,22 @@ describe("BookmarksPage", () => {
     expect(confirm).toHaveBeenCalledWith("删除书签“PyTorch 文档”？此操作无法撤销。");
     await waitFor(() => expect(repository.deleteBookmark).toHaveBeenCalledWith("bookmark-1"));
     confirm.mockRestore();
+  });
+
+  it("pins a bookmark into the top quick strip and allows unpinning", async () => {
+    const user = userEvent.setup();
+    const setBookmarkPinned = vi.fn().mockResolvedValue(undefined);
+    const repository = createStore({ setBookmarkPinned });
+    renderPage(repository);
+
+    await screen.findByRole("heading", { name: "PyTorch 文档" });
+    await user.click(screen.getByRole("button", { name: "置顶 PyTorch 文档" }));
+
+    await waitFor(() => expect(setBookmarkPinned).toHaveBeenCalledWith("bookmark-1", true));
+    const pinnedStrip = await screen.findByRole("region", { name: "常用置顶" });
+    expect(within(pinnedStrip).getByText("PyTorch 文档")).toBeInTheDocument();
+
+    await user.click(within(pinnedStrip).getByRole("button", { name: "从置顶移除 PyTorch 文档" }));
+    await waitFor(() => expect(setBookmarkPinned).toHaveBeenLastCalledWith("bookmark-1", false));
   });
 });

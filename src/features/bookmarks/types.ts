@@ -14,6 +14,7 @@ export interface Bookmark {
   folderId: string | null;
   folderName: string | null;
   tags: string[];
+  pinnedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -60,6 +61,7 @@ export interface BookmarksStore {
   updateBookmark(id: string, input: BookmarkInput): Promise<void>;
   updateBookmarkMetadata(id: string, description: string | null, faviconUrl: string | null): Promise<void>;
   deleteBookmark(id: string): Promise<void>;
+  setBookmarkPinned?(id: string, pinned: boolean): Promise<void>;
   deleteFolder(id: string): Promise<void>;
   moveBookmark(id: string, folderId: string | null): Promise<void>;
   moveFolder(id: string, parentId: string | null): Promise<void>;

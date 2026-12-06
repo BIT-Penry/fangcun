@@ -27,6 +27,15 @@ function skill(overrides: Partial<Skill>): Skill {
 }
 
 describe("skill exports", () => {
+  it.each([
+    ["missing", null],
+    ["corrupt", new Uint8Array([1, 2, 3])],
+    ["without SKILL.md", zipSync({ "scripts/run.py": strToU8("# stored only") })],
+  ])("refuses an incomplete ZIP export when package data is %s", (_, packageData) => {
+    expect(() => buildSkillExport(skill({ packageType: "zip", packageData })))
+      .toThrow("无法完整导出");
+  });
+
   it("detects sibling skill dependencies", () => {
     expect(referencedSkillNames(skill({ content: "Read ../nature-shared/core/rules.md twice ../nature-shared/other.md" })))
       .toEqual(["nature-shared"]);
