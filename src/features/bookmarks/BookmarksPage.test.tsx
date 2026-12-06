@@ -566,4 +566,88 @@ describe("BookmarksPage", () => {
     await user.click(within(pinnedStrip).getByRole("button", { name: "从置顶移除 PyTorch 文档" }));
     await waitFor(() => expect(setBookmarkPinned).toHaveBeenLastCalledWith("bookmark-1", false));
   });
+
+  it("synchronizes the folder dropdown with folder view selection while keeping sibling counts intact", async () => {
+    const user = userEvent.setup();
+    const paperBookmark: Bookmark = { ...savedBookmark, id: "bookmark-paper", folderId: "folder-papers", folderName: "论文" };
+    const toolBookmark: Bookmark = {
+      ...savedBookmark,
+      id: "bookmark-tool",
+      title: "工具网站",
+      url: "https://tools.example.com",
+      normalizedUrl: "https://tools.example.com/",
+      folderId: "folder-tools",
+      folderName: "常用工具",
+    };
+    renderPage(createStore({
+      listBookmarks: vi.fn().mockResolvedValue([paperBookmark, toolBookmark]),
+      listFolders: vi.fn().mockResolvedValue([
+        { id: "folder-research", name: "研究", parentId: null },
+        { id: "folder-papers", name: "论文", parentId: "folder-research" },
+        { id: "folder-tools", name: "常用工具", parentId: null },
+      ]),
+    }));
+
+    await screen.findByRole("heading", { name: "PyTorch 文档" });
+    await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+
+    const folderSelect = screen.getByLabelText("按文件夹筛选");
+    await user.selectOptions(folderSelect, "folder-papers");
+
+    const breadcrumb = screen.getByRole("navigation", { name: "当前文件夹路径" });
+    expect(within(breadcrumb).getByText("论文")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "收起文件夹 研究" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "查看文件夹 常用工具" })).toHaveTextContent("1");
+
+    await user.click(within(breadcrumb).getByRole("button", { name: "打开全部书签" }));
+    expect(folderSelect).toHaveValue("");
+  });
+
+  it("surfaces nested search matches and applies sorting inside the folder view", async () => {
+    const user = userEvent.setup();
+    const zetaNested: Bookmark = {
+      ...savedBookmark,
+      id: "bookmark-zeta",
+      title: "Zeta 论文",
+      url: "https://zeta.example.com",
+      normalizedUrl: "https://zeta.example.com/",
+      folderId: "folder-papers",
+      folderName: "论文",
+      updatedAt: "2026-08-23T00:00:00.000Z",
+    };
+    const alphaNested: Bookmark = {
+      ...savedBookmark,
+      id: "bookmark-alpha",
+      title: "Alpha 论文",
+      url: "https://alpha.example.com",
+      normalizedUrl: "https://alpha.example.com/",
+      folderId: "folder-papers",
+      folderName: "论文",
+      updatedAt: "2026-08-20T00:00:00.000Z",
+    };
+    renderPage(createStore({
+      listBookmarks: vi.fn().mockResolvedValue([alphaNested, zetaNested]),
+      listFolders: vi.fn().mockResolvedValue([
+        { id: "folder-research", name: "研究", parentId: null },
+        { id: "folder-papers", name: "论文", parentId: "folder-research" },
+      ]),
+    }));
+
+    await screen.findByRole("heading", { name: "Zeta 论文" });
+    await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+    await user.type(screen.getByRole("searchbox", { name: "搜索书签" }), "论文");
+
+    const browser = screen.getByRole("region", { name: "全部书签" });
+    expect(within(browser).getByRole("button", { name: "打开书签 Zeta 论文" })).toBeInTheDocument();
+    expect(within(browser).getByRole("button", { name: "打开书签 Alpha 论文" })).toBeInTheDocument();
+    expect(within(browser).getAllByText("研究 / 论文")).toHaveLength(2);
+
+    const getRowOrder = () => within(browser)
+      .getAllByRole("article")
+      .map((row) => row.querySelector(".bookmark-folder-link-title")?.textContent);
+    expect(getRowOrder()).toEqual(["Zeta 论文", "Alpha 论文"]);
+
+    await user.selectOptions(screen.getByLabelText("卡片排序"), "title-asc");
+    expect(getRowOrder()).toEqual(["Alpha 论文", "Zeta 论文"]);
+  });
 });
