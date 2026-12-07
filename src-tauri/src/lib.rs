@@ -20,6 +20,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.handle().plugin(tauri_nspanel::init())?;
             translation_window::restore_shortcut(app.handle());
+            selection_bar::restore_preferences(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -58,6 +59,11 @@ pub fn run() {
             translation_window::get_translation_selection,
             selection_bar::selection_bar_enabled,
             selection_bar::set_selection_bar_enabled,
+            selection_bar::get_selection_bar_preferences,
+            selection_bar::set_selection_bar_preferences,
+            selection_bar::set_selection_bar_engine,
+            selection_bar::get_selection_bar_state,
+            selection_bar::save_selection_vocabulary,
             selection_bar::selection_bar_action,
             selection_bar::selection_bar_resize,
             selection_bar::set_selection_bar_pinned,

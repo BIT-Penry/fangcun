@@ -9,7 +9,7 @@ export function App() {
   return (
     <AppErrorBoundary>
       <BrowserRouter>
-        {new URLSearchParams(window.location.search).get("selectionBar") === "1" ? <SelectionBar /> : new URLSearchParams(window.location.search).get("translation") === "1"
+        {new URLSearchParams(window.location.search).get("selectionBar") === "1" ? <ThemeProvider><SelectionBar /></ThemeProvider> : new URLSearchParams(window.location.search).get("translation") === "1"
           ? <ThemeProvider><TranslationPage popup /></ThemeProvider>
           : <AppBootstrap />}
       </BrowserRouter>

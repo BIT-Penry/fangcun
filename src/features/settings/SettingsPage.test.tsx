@@ -232,4 +232,26 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText("模型")).toHaveValue("quality-model");
     expect(screen.getByText("已读取 2 个可用模型")).toBeInTheDocument();
   });
+
+  it("saves an optional fast translation model on the same custom gateway", async () => {
+    const user = userEvent.setup();
+    renderSettings(vi.fn().mockResolvedValue(undefined));
+    await screen.findByText("尚未配置 AI 服务");
+    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    await user.type(screen.getByLabelText("服务名称"), "ZCGA");
+    await user.type(screen.getByLabelText("Base URL"), "https://zcga.example/v1");
+    await user.type(screen.getByLabelText("模型"), "kimi-k2.5");
+    await user.type(screen.getByLabelText("文本翻译加速模型"), "gpt-4o-mini");
+    await user.type(screen.getByLabelText("API Key"), "zcga-key-123");
+    await user.click(screen.getByRole("button", { name: "验证并启用" }));
+
+    await waitFor(() => expect(saveAiServiceConfig).toHaveBeenCalledWith({
+      provider: "custom",
+      displayName: "ZCGA",
+      baseUrl: "https://zcga.example/v1",
+      model: "kimi-k2.5",
+      translationModel: "gpt-4o-mini",
+      apiKey: "zcga-key-123",
+    }));
+  });
 });

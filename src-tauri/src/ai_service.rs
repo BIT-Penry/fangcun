@@ -27,6 +27,8 @@ pub struct AiServiceConfig {
     display_name: String,
     base_url: String,
     model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    translation_model: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -36,6 +38,8 @@ pub struct AiServiceInput {
     display_name: String,
     base_url: String,
     model: String,
+    #[serde(default)]
+    translation_model: String,
     api_key: String,
 }
 
@@ -55,6 +59,8 @@ struct SavedAiService {
     display_name: String,
     base_url: String,
     model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    translation_model: String,
     api_key: String,
 }
 
@@ -200,7 +206,7 @@ pub async fn list_ai_models(input: AiModelListInput) -> Result<Vec<String>, Stri
 #[tauri::command]
 pub async fn save_ai_service_config(input: AiServiceInput) -> Result<(), String> {
     let current = read_saved_service()?;
-    let (provider, display_name, base_url, model) = normalize_service(&input)?;
+    let (provider, display_name, base_url, model, translation_model) = normalize_service(&input)?;
     let api_key = if input.api_key.trim().is_empty() {
         current
             .filter(|saved| saved.provider == provider && saved.base_url == base_url)
@@ -214,6 +220,7 @@ pub async fn save_ai_service_config(input: AiServiceInput) -> Result<(), String>
         display_name,
         base_url,
         model,
+        translation_model,
         api_key,
     };
     verify_service(&service).await?;
@@ -476,31 +483,84 @@ pub async fn complete_text(
     Ok(strip_thinking_blocks(&raw))
 }
 
+fn effective_translation_model(service: &SavedAiService) -> &str {
+    let custom = service.translation_model.trim();
+    if !custom.is_empty() {
+        custom
+    } else if service.provider == "kimi" && service.model == KIMI_MODEL {
+        KIMI_TRANSLATION_MODEL
+    } else {
+        service.model.as_str()
+    }
+}
+
+fn apply_non_thinking_controls(
+    request_body: &mut serde_json::Value,
+    service: &SavedAiService,
+) {
+    apply_non_thinking_controls_for_model(request_body, service, &service.model);
+}
+
+fn apply_non_thinking_controls_for_model(
+    request_body: &mut serde_json::Value,
+    service: &SavedAiService,
+    model_name: &str,
+) {
+    if matches!(service.provider.as_str(), "deepseek" | "kimi") {
+        request_body["thinking"] = serde_json::json!({ "type": "disabled" });
+        return;
+    }
+    if service.provider == "openai" {
+        return;
+    }
+    let lower_url = service.base_url.to_ascii_lowercase();
+    let lower_model = model_name.to_ascii_lowercase();
+    if lower_model.starts_with("gpt-")
+        || lower_model.starts_with("o1")
+        || lower_model.starts_with("o3")
+        || lower_model.starts_with("o4")
+    {
+        return;
+    }
+    if lower_url.contains("minimaxi.com") || lower_url.contains("minimax.io") {
+        request_body["reasoning_split"] = serde_json::json!(true);
+    } else if lower_url.contains("dashscope.aliyuncs.com") {
+        request_body["enable_thinking"] = serde_json::json!(false);
+    } else if lower_url.contains("bigmodel.cn")
+        || lower_url.contains("volces.com")
+        || lower_url.contains("deepseek.com")
+        || lower_url.contains("moonshot.cn")
+    {
+        request_body["thinking"] = serde_json::json!({ "type": "disabled" });
+    } else if lower_model.contains("kimi")
+        || lower_model.contains("moonshot")
+        || lower_model.contains("deepseek")
+        || lower_model.contains("glm")
+        || lower_model.contains("doubao")
+    {
+        request_body["thinking"] = serde_json::json!({ "type": "disabled" });
+    } else if lower_model.contains("qwen") {
+        request_body["enable_thinking"] = serde_json::json!(false);
+    } else if lower_model.contains("minimax") {
+        request_body["reasoning_split"] = serde_json::json!(true);
+    }
+}
+
 fn apply_token_budget(
     request_body: &mut serde_json::Value,
     service: &SavedAiService,
     max_tokens: u16,
 ) {
+    apply_non_thinking_controls(request_body, service);
     if matches!(service.provider.as_str(), "deepseek" | "kimi") {
-        request_body["thinking"] = serde_json::json!({ "type": "disabled" });
         request_body["temperature"] = serde_json::json!(0.2);
         request_body["max_tokens"] = serde_json::json!(max_tokens);
     } else if service.provider == "openai" {
         request_body["max_completion_tokens"] = serde_json::json!(max_tokens);
+    } else if request_body.get("reasoning_split").is_some() {
+        request_body["max_tokens"] = serde_json::json!(max_tokens.max(4096));
     } else {
-        let lower_url = service.base_url.to_ascii_lowercase();
-        if lower_url.contains("minimaxi.com") || lower_url.contains("minimax.io") {
-            request_body["reasoning_split"] = serde_json::json!(true);
-            request_body["max_tokens"] = serde_json::json!(max_tokens.max(4096));
-        } else if lower_url.contains("dashscope.aliyuncs.com") {
-            request_body["enable_thinking"] = serde_json::json!(false);
-            request_body["max_tokens"] = serde_json::json!(max_tokens);
-        } else if lower_url.contains("bigmodel.cn") || lower_url.contains("volces.com") {
-            request_body["thinking"] = serde_json::json!({ "type": "disabled" });
-            request_body["max_tokens"] = serde_json::json!(max_tokens);
-        } else {
-            request_body["max_tokens"] = serde_json::json!(max_tokens);
-        }
+        request_body["max_tokens"] = serde_json::json!(max_tokens);
     }
 }
 
@@ -575,7 +635,17 @@ async fn verify_service(service: &SavedAiService) -> Result<(), String> {
     })
 }
 
-fn normalize_service(input: &AiServiceInput) -> Result<(String, String, String, String), String> {
+fn clean_optional_model(input: &str, main_model: &str) -> String {
+    let value = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    if value.is_empty() || value == main_model {
+        return String::new();
+    }
+    value.chars().take(100).collect()
+}
+
+fn normalize_service(
+    input: &AiServiceInput,
+) -> Result<(String, String, String, String, String), String> {
     let provider = input.provider.trim().to_ascii_lowercase();
     let (display_name, base_url) =
         service_endpoint(&provider, &input.display_name, &input.base_url)?;
@@ -591,7 +661,8 @@ fn normalize_service(input: &AiServiceInput) -> Result<(String, String, String, 
     } else {
         clean_required(&input.model, "请输入模型名称", 100)?
     };
-    Ok((provider, display_name, base_url, model))
+    let translation_model = clean_optional_model(&input.translation_model, &model);
+    Ok((provider, display_name, base_url, model, translation_model))
 }
 
 fn service_endpoint(
@@ -659,6 +730,7 @@ fn public_config(service: &SavedAiService, configured: bool) -> AiServiceConfig 
         display_name: service.display_name.clone(),
         base_url: service.base_url.clone(),
         model: service.model.clone(),
+        translation_model: service.translation_model.clone(),
     }
 }
 
@@ -669,6 +741,7 @@ fn default_public_config() -> AiServiceConfig {
         display_name: "DeepSeek".to_string(),
         base_url: DEEPSEEK_BASE_URL.to_string(),
         model: DEEPSEEK_MODEL.to_string(),
+        translation_model: String::new(),
     }
 }
 
@@ -676,7 +749,9 @@ fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(timeout)
-        .user_agent("Fangcun/0.1 bookmark AI assistant")
+        .tcp_nodelay(true)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .user_agent("Fangcun/0.2 bookmark AI assistant")
         .build()
         .map_err(|_| "无法初始化 AI 服务请求".to_string())
 }
@@ -1136,6 +1211,7 @@ fn read_saved_service_from_keychain() -> Result<Option<SavedAiService>, String> 
             display_name: "DeepSeek".to_string(),
             base_url: DEEPSEEK_BASE_URL.to_string(),
             model: DEEPSEEK_MODEL.to_string(),
+            translation_model: String::new(),
             api_key,
         }),
     )
@@ -1325,7 +1401,7 @@ mod tests {
 
     #[test]
     fn builds_multimodal_formula_request() {
-        let service = SavedAiService { provider: "custom".into(), display_name: "ZGCA".into(), base_url: "https://example.com/v1".into(), model: "deepseek-latest".into(), api_key: "test-only-key".into() };
+        let service = SavedAiService { provider: "custom".into(), display_name: "ZGCA".into(), base_url: "https://example.com/v1".into(), model: "deepseek-latest".into(), translation_model: String::new(), api_key: "test-only-key".into() };
         let body = formula_request_body(&service, "data:image/png;base64,aGVsbG8=");
         assert_eq!(body["model"], "deepseek-latest");
         assert!(body.get("thinking").is_none());
@@ -1361,6 +1437,7 @@ mod tests {
             display_name: "ignored".to_string(),
             base_url: "https://malicious.example/v1".to_string(),
             model: String::new(),
+            translation_model: String::new(),
             api_key: "sk-example".to_string(),
         };
         let resolved = normalize_service(&input).unwrap();
@@ -1377,11 +1454,13 @@ mod tests {
             display_name: "  My   Gateway ".to_string(),
             base_url: "http://127.0.0.1:11434/v1/".to_string(),
             model: "local-model".to_string(),
+            translation_model: "  fast-mini  ".to_string(),
             api_key: "local-key".to_string(),
         };
         let resolved = normalize_service(&input).unwrap();
         assert_eq!(resolved.1, "My Gateway");
         assert_eq!(resolved.2, "http://127.0.0.1:11434/v1");
+        assert_eq!(resolved.4, "fast-mini");
         assert_eq!(
             api_url(&resolved.2, "chat/completions"),
             "http://127.0.0.1:11434/v1/chat/completions"
@@ -1437,6 +1516,7 @@ mod tests {
             display_name: "MiniMax".into(),
             base_url: "https://api.minimaxi.com/v1".into(),
             model: "MiniMax-M4".into(),
+            translation_model: String::new(),
             api_key: "key".into(),
         };
         apply_token_budget(&mut body, &minimax, 220);

@@ -3,7 +3,11 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TranslationPage } from "./TranslationPage";
 import { getAiServiceConfig } from "../../shared/aiService";
-import { getShortcutStatus, getTranslationSelection, setShortcutEnabled, startTranslation, getTranslationBackground, saveTranslationBackground } from "./translationService";
+import {
+  getShortcutStatus, getTranslationSelection, setShortcutEnabled, startTranslation,
+  getTranslationBackground, saveTranslationBackground,
+  getSelectionBarPreferences, setSelectionBarPreferences,
+} from "./translationService";
 import { listen } from "@tauri-apps/api/event";
 
 vi.mock("../../shared/aiService", () => ({ getAiServiceConfig: vi.fn() }));
@@ -11,6 +15,7 @@ vi.mock("./translationService", () => ({
   getShortcutStatus: vi.fn(), getTranslationSelection: vi.fn(), setShortcutEnabled: vi.fn(),
   startTranslation: vi.fn(), openTranslationPopup: vi.fn(), requestAccessibility: vi.fn(),
   getTranslationBackground: vi.fn(), saveTranslationBackground: vi.fn(),
+  getSelectionBarPreferences: vi.fn(), setSelectionBarPreferences: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ close: vi.fn(), setAlwaysOnTop: vi.fn() }) }));
@@ -23,6 +28,8 @@ beforeEach(() => {
   vi.mocked(saveTranslationBackground).mockResolvedValue(undefined);
   vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, provider: "deepseek", displayName: "DeepSeek", baseUrl: "https://example.com", model: "test-model" });
   vi.mocked(getShortcutStatus).mockResolvedValue({ supported: true, enabled: false, accessibilityGranted: false });
+  vi.mocked(getSelectionBarPreferences).mockResolvedValue({ enabled: false, triggerMode: "pill", unwrapPdf: true });
+  vi.mocked(setSelectionBarPreferences).mockImplementation(async (prefs) => prefs);
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(getTranslationSelection).mockResolvedValue({ id: 1, text: "", message: "未读取到选中文字，请手动粘贴" });
 });
@@ -193,5 +200,71 @@ describe("TranslationPage", () => {
     expect(startTranslation).toHaveBeenCalledOnce();
     page.unmount();
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("persists selection trigger mode and PDF line-break unwrapping preferences", async () => {
+    vi.mocked(getShortcutStatus).mockResolvedValue({ supported: true, enabled: false, accessibilityGranted: true });
+    renderPage();
+    await screen.findByText("辅助功能已就绪");
+
+    fireEvent.click(screen.getByRole("button", { name: "划词即译" }));
+    await waitFor(() =>
+      expect(setSelectionBarPreferences).toHaveBeenCalledWith({
+        enabled: false,
+        triggerMode: "instant",
+        unwrapPdf: true,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "开启 PDF 自动合并断行" }));
+    await waitFor(() =>
+      expect(setSelectionBarPreferences).toHaveBeenLastCalledWith({
+        enabled: false,
+        triggerMode: "instant",
+        unwrapPdf: false,
+      }),
+    );
+  });
+
+  it("displays the dedicated fast translation model badge and supports switching to fast built-in engine", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValue({
+      configured: true,
+      provider: "custom",
+      displayName: "ZCGA",
+      baseUrl: "https://zcga.example/v1",
+      model: "kimi-k2.5",
+      translationModel: "gpt-4o-mini",
+    });
+    vi.mocked(startTranslation).mockReturnValue({
+      result: Promise.resolve("统一的4D潜空间。"),
+      cancel: vi.fn().mockResolvedValue(undefined),
+    });
+    renderPage();
+    await screen.findByText("ZCGA · gpt-4o-mini（翻译加速）");
+
+    fireEvent.click(screen.getByRole("button", { name: "⚡ 极速秒译" }));
+    await waitFor(() =>
+      expect(setSelectionBarPreferences).toHaveBeenCalledWith({
+        enabled: false,
+        triggerMode: "pill",
+        unwrapPdf: true,
+        engine: "fast",
+      }),
+    );
+    expect(await screen.findByText("极速引擎 · 免配置直连")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Unified 4D latent space." } });
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await waitFor(() =>
+      expect(startTranslation).toHaveBeenCalledWith(
+        "Unified 4D latent space.",
+        "zh",
+        expect.any(Function),
+        undefined,
+        undefined,
+        "fast",
+      ),
+    );
+    expect(await screen.findByText("统一的4D潜空间。")).toBeInTheDocument();
   });
 });

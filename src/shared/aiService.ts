@@ -8,6 +8,7 @@ export interface AiServiceConfig {
   displayName: string;
   baseUrl: string;
   model: string;
+  translationModel?: string;
 }
 
 export interface AiServiceInput {
@@ -15,6 +16,7 @@ export interface AiServiceInput {
   displayName: string;
   baseUrl: string;
   model: string;
+  translationModel?: string;
   apiKey: string;
 }
 

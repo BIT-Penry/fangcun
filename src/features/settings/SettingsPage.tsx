@@ -37,6 +37,7 @@ export function SettingsPage() {
   const [aiDisplayName, setAiDisplayName] = useState("DeepSeek");
   const [aiBaseUrl, setAiBaseUrl] = useState("https://api.deepseek.com");
   const [aiModel, setAiModel] = useState("deepseek-v4-flash");
+  const [aiTranslationModel, setAiTranslationModel] = useState("");
   const [aiKey, setAiKey] = useState("");
   const [savedAiConfig, setSavedAiConfig] = useState<AiServiceConfig | null>(null);
   const [aiStatus, setAiStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
@@ -54,6 +55,7 @@ export function SettingsPage() {
         setAiDisplayName(config.displayName);
         setAiBaseUrl(config.baseUrl);
         setAiModel(config.model);
+        setAiTranslationModel(config.translationModel ?? "");
         setAiStatus("idle");
         setAiMessage(config.configured ? `${config.displayName} 已启用，API Key 保存在 macOS 钥匙串` : "尚未配置 AI 服务");
       })
@@ -71,6 +73,7 @@ export function SettingsPage() {
     setAiDisplayName(saved?.displayName ?? (id === "custom" ? "" : option.label));
     setAiBaseUrl(saved?.baseUrl ?? option.baseUrl);
     setAiModel(saved?.model ?? option.model);
+    setAiTranslationModel(saved?.translationModel ?? "");
     setAiKey("");
     setAiModels([]);
     setAiStatus("idle");
@@ -100,9 +103,25 @@ export function SettingsPage() {
     setAiStatus("saving");
     setAiMessage(`正在验证${aiDisplayName || "自定义服务"}连接…`);
     try {
-      await saveAiServiceConfig({ provider: aiProvider, displayName: aiDisplayName, baseUrl: aiBaseUrl, model: aiModel, apiKey: aiKey });
+      const trimmedFastModel = aiTranslationModel.trim();
+      const payload = {
+        provider: aiProvider,
+        displayName: aiDisplayName,
+        baseUrl: aiBaseUrl,
+        model: aiModel,
+        apiKey: aiKey,
+        ...(trimmedFastModel || savedAiConfig?.translationModel ? { translationModel: trimmedFastModel } : {}),
+      };
+      await saveAiServiceConfig(payload);
       const displayName = aiDisplayName.trim();
-      const config = { configured: true, provider: aiProvider, displayName, baseUrl: aiBaseUrl.trim().replace(/\/$/, ""), model: aiModel.trim() };
+      const config: AiServiceConfig = {
+        configured: true,
+        provider: aiProvider,
+        displayName,
+        baseUrl: aiBaseUrl.trim().replace(/\/$/, ""),
+        model: aiModel.trim(),
+        ...(trimmedFastModel ? { translationModel: trimmedFastModel } : {}),
+      };
       setSavedAiConfig(config);
       setAiKey("");
       setAiStatus("saved");
@@ -275,6 +294,21 @@ export function SettingsPage() {
                   <button type="button" className="button-secondary" disabled={!canLoadAiModels || aiStatus === "saving" || aiModelsLoading}
                     onClick={() => void loadAiModels()}><ListRestart aria-hidden="true" size={14} />{aiModelsLoading ? "读取中…" : "获取模型"}</button></div>
                 </label>
+                <label>文本翻译加速模型（可选）
+                  <input
+                    value={aiTranslationModel}
+                    aria-label="文本翻译加速模型"
+                    list={aiModels.length > 0 ? "ai-translation-model-options" : undefined}
+                    placeholder="留空跟随主模型；可填同网关轻量模型（如 gpt-4o-mini / deepseek-v3）"
+                    disabled={aiStatus === "saving" || aiModelsLoading}
+                    onChange={(event) => setAiTranslationModel(event.target.value)}
+                  />
+                  {aiModels.length > 0 && (
+                    <datalist id="ai-translation-model-options">
+                      {aiModels.map((model) => <option key={model} value={model} />)}
+                    </datalist>
+                  )}
+                </label>
                 <label>API Key<input type="password" autoComplete="new-password" value={aiKey}
                   placeholder={canReuseAiKey ? "留空则继续使用已保存的 Key" : "输入该服务的 API Key"}
                   disabled={aiStatus === "saving"} onChange={(event) => setAiKey(event.target.value)} /></label>
@@ -287,7 +321,7 @@ export function SettingsPage() {
                 {savedAiConfig?.configured && <button type="button" className="icon-button danger" aria-label="删除 AI 服务配置"
                   disabled={aiStatus === "saving"} onClick={() => void removeAiService()}><Trash2 aria-hidden="true" size={15} /></button>}
               </div>
-              <p className="settings-note">内置服务使用官方接口，自定义项支持 OpenAI 兼容 API。公式识别与截图翻译使用当前配置，模型需支持图片输入；仅在你主动操作后发送图片。API Key 只保存在系统钥匙串。</p>
+              <p className="settings-note">内置服务使用官方接口，自定义项支持 OpenAI 兼容 API。文本翻译加速模型仅用于划词与纯文本翻译；公式识别与截图翻译仍使用上方主模型，仅在你主动操作后发送图片。API Key 只保存在系统钥匙串。</p>
             </div>
           </div>
         </section>

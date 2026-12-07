@@ -665,12 +665,29 @@ button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
 .translation-notes { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 2px 0; }
 .translation-notes p { margin: 0; }
 .translation-shortcut { overflow: hidden; margin-top: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.translation-shortcut-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.translation-shortcut h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 3px; font-size: 13px; font-weight: 650; }
+.translation-shortcut-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-muted) 46%, var(--surface)); padding: 12px 16px; }
+.translation-shortcut-header h3 { margin: 0 0 2px; font-size: 13.5px; font-weight: 680; letter-spacing: -0.01em; }
+.translation-shortcut-header p { margin: 0; font-size: 11.5px; color: var(--text-muted); line-height: 1.5; }
+.translation-permission-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.translation-permission-status .button-secondary { min-height: 30px; padding: 0 11px; font-size: 11.5px; }
+.translation-permission-badge { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); padding: 4px 10px; color: var(--text-muted); font-size: 11.5px; font-weight: 600; }
+.translation-permission-badge::before { width: 7px; height: 7px; border-radius: 50%; background: var(--priority-medium); content: ""; }
+.translation-permission-badge.ready { border-color: color-mix(in srgb, #2f6b56 30%, var(--border)); background: color-mix(in srgb, #2f6b56 8%, var(--surface)); color: #2b6550; }
+.translation-permission-badge.ready::before { background: #2b6550; }
+:root[data-theme="dark"] .translation-permission-badge.ready { border-color: color-mix(in srgb, #52b788 34%, var(--border)); background: color-mix(in srgb, #52b788 14%, var(--surface)); color: #74c69d; }
+:root[data-theme="dark"] .translation-permission-badge.ready::before { background: #74c69d; }
+.translation-shortcut-grid { display: grid; grid-template-columns: 1fr; }
+.translation-shortcut h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font-size: 13px; font-weight: 640; }
 .translation-shortcut kbd { display: inline-flex; min-height: 20px; align-items: center; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-muted); padding: 0 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
 .translation-shortcut p { margin: 0; font-size: 11.5px; color: var(--text-muted); line-height: 1.5; }
-.translation-shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 13px 16px; }
-.translation-shortcut-row + .translation-shortcut-row { border-left: 1px solid var(--border); }
+.translation-shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 16px; }
+.translation-shortcut-row + .translation-shortcut-row { border-top: 1px solid color-mix(in srgb, var(--border) 76%, transparent); }
+.translation-shortcut-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.translation-mode-segmented { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-muted); padding: 2px; }
+.translation-mode-segmented button { min-height: 28px; border: 0; border-radius: 6px; background: transparent; padding: 0 10px; color: var(--text-muted); cursor: pointer; font-size: 11.5px; font-weight: 600; transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.translation-mode-segmented button:hover:not(:disabled) { color: var(--text); }
+.translation-mode-segmented button.active { background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 6%); color: var(--text); }
+.translation-mode-segmented button:disabled { opacity: 0.5; cursor: not-allowed; }
 .translation-shortcut-row .button-secondary { min-width: 88px; min-height: 32px; padding: 0 11px; font-size: 12px; }
 .translation-shortcut-row .button-secondary[aria-checked="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); color: var(--accent); }
 .translation-permission { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); padding: 10px 16px; font-size: 11.5px; color: var(--text-muted); }
@@ -689,9 +706,8 @@ button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
 @media (max-width: 760px) {
   .translation-workspace { grid-template-columns: 1fr; }
   .translation-panel + .translation-panel { border-left: 0; border-top: 1px solid var(--border); }
-  .translation-shortcut-grid { grid-template-columns: 1fr; }
-  .translation-shortcut-row + .translation-shortcut-row { border-left: 0; border-top: 1px solid var(--border); }
   .translation-shortcut-row { grid-template-columns: 1fr; }
+  .translation-shortcut-controls { justify-content: flex-start; }
   .translation-shortcut-row .button-secondary { justify-self: start; }
 }
 
@@ -728,6 +744,8 @@ button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
 .translation-markdown { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .translation-markdown > :first-child { margin-top: 0; }
 .translation-markdown > :last-child { margin-bottom: 0; }
+.katex svg { display: inline-block; vertical-align: initial; }
+.katex .mfrac .frac-line { border-bottom-width: 0.04em; }
 .translation-markdown .katex-display, .translation-markdown pre { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
 .translation-markdown table { display: block; overflow-x: auto; }
 .translation-markdown blockquote { border-left: 2px solid var(--border); padding-left: 12px; margin-left: 0; }

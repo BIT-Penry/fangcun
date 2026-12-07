@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowLeftRight, ChevronDown, ClipboardPaste, Copy, ImageUp, Languages, Pin, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getAiServiceConfig, type AiServiceConfig } from "../../shared/aiService";
 import { TranslationResult } from "./TranslationResult";
@@ -12,8 +11,9 @@ import { isChineseOnly, renderedTranslationText } from "./translationText";
 import { readTranslationImage } from "./translationImage";
 import {
   getShortcutStatus, getTranslationSelection, openTranslationPopup, requestAccessibility,
-  setShortcutEnabled, startTranslation, type ShortcutStatus, type TranslationTarget,
+  setShortcutEnabled, startTranslation, type ShortcutStatus, type TranslationEngine, type TranslationTarget,
   getTranslationBackground, saveTranslationBackground,
+  getSelectionBarPreferences, setSelectionBarPreferences, type SelectionBarPreferences, type SelectionTriggerMode,
 } from "./translationService";
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -47,11 +47,21 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
   const [shortcut, setShortcut] = useState<ShortcutStatus | null>(null);
   const [changingShortcut, setChangingShortcut] = useState(false);
-  const [barEnabled, setBarEnabled] = useState(false);
+  const [barPrefs, setBarPrefs] = useState<SelectionBarPreferences>({ enabled: false, triggerMode: "pill", unwrapPdf: true });
   const [changingBar, setChangingBar] = useState(false);
   const [dictionaryResult, setDictionaryResult] = useState(false);
+  const engine: TranslationEngine = barPrefs.engine === "fast" ? "fast" : "ai";
   useEffect(() => {
-    if (!popup) void invoke<boolean>("selection_bar_enabled").then(setBarEnabled).catch(() => {});
+    if (popup && !(typeof window !== "undefined" && "__TAURI_INTERNALS__" in window)) return;
+    let alive = true;
+    const refresh = () => {
+      void getSelectionBarPreferences()
+        .then((prefs) => { if (alive && prefs) setBarPrefs(prefs); })
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { alive = false; window.removeEventListener("focus", refresh); };
   }, [popup]);
   const [background, setBackground] = useState("");
   const [savedBackground, setSavedBackground] = useState<string | null>(null);
@@ -100,7 +110,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     setBusy(false);
   }, []);
 
-  const translate = useCallback(async (source: string, language: TranslationTarget, screenshot?: string, dictionary = false) => {
+  const translate = useCallback(async (source: string, language: TranslationTarget, screenshot?: string, dictionary = false, engineOverride?: TranslationEngine) => {
     stop();
     setDictionaryResult(dictionary);
     setCopied(false);
@@ -114,16 +124,23 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       setMessage("原文已是中文，未调用 API；如需英译，请将目标语言切换为 English。");
       return;
     }
+    const useFast = !screenshot && (engineOverride ?? engine) === "fast";
     const current = generation.current;
     setBusy(true);
-    setMessage("正在连接翻译服务…");
+    setMessage(useFast ? "正在极速翻译…" : "正在连接翻译服务…");
     try {
       const onDelta = (delta: string) => {
         if (current !== generation.current) return;
         setOutput((value) => value + delta);
         setMessage("正在翻译…");
       };
-      const request = dictionary ? startTranslation(source, language, onDelta, undefined, "") : screenshot ? startTranslation(source, language, onDelta, screenshot) : startTranslation(source, language, onDelta);
+      const request = dictionary
+        ? (useFast ? startTranslation(source, language, onDelta, undefined, "", "fast") : startTranslation(source, language, onDelta, undefined, ""))
+        : screenshot
+          ? startTranslation(source, language, onDelta, screenshot)
+          : useFast
+            ? startTranslation(source, language, onDelta, undefined, undefined, "fast")
+            : startTranslation(source, language, onDelta);
       active.current = request;
       const result = await request.result;
       if (current !== generation.current) return;
@@ -136,7 +153,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     } finally {
       if (current === generation.current) { setBusy(false); active.current = null; }
     }
-  }, [stop]);
+  }, [engine, stop]);
 
   useEffect(() => {
     let alive = true;
@@ -158,12 +175,24 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   useEffect(() => {
     if (popup) return;
     let alive = true;
-    const refresh = () => { void getShortcutStatus().then((value) => { if (alive) setShortcut(value); })
-      .catch((e) => { if (alive) setError(messageOf(e)); }); };
+    const refresh = () => {
+      void getShortcutStatus().then((value) => { if (alive) setShortcut(value); })
+        .catch((e) => { if (alive) setError(messageOf(e)); });
+    };
     refresh();
     window.addEventListener("focus", refresh);
     return () => { alive = false; window.removeEventListener("focus", refresh); };
   }, [popup]);
+
+  useEffect(() => {
+    if (popup || !shortcut?.supported || shortcut.accessibilityGranted) return;
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let alive = true;
+    const timer = window.setInterval(() => {
+      void getShortcutStatus().then((value) => { if (alive) setShortcut(value); }).catch(() => {});
+    }, 1800);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [popup, shortcut?.accessibilityGranted, shortcut?.supported]);
 
   useEffect(() => {
     if (!popup) return;
@@ -208,6 +237,20 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     try { setShortcut(await setShortcutEnabled(!shortcut?.enabled)); }
     catch (e) { setError(messageOf(e)); }
     finally { setChangingShortcut(false); }
+  };
+
+  const updateBarPrefs = async (patch: Partial<SelectionBarPreferences>) => {
+    setChangingBar(true);
+    setError("");
+    const next: SelectionBarPreferences = { ...barPrefs, ...patch };
+    try {
+      const saved = await setSelectionBarPreferences(next);
+      setBarPrefs(saved ?? next);
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setChangingBar(false);
+    }
   };
 
   const togglePin = async () => {
@@ -270,13 +313,56 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     setMessage("已将译文填入原文并切换目标语言");
   };
 
+  const switchEngine = (nextEngine: TranslationEngine) => {
+    if (nextEngine === engine) return;
+    if (popup) {
+      setBarPrefs((prev) => ({ ...prev, engine: nextEngine }));
+    } else {
+      void updateBarPrefs({ engine: nextEngine });
+    }
+    if (!image && text.trim() && output && !busy) {
+      void translate(text, target, undefined, dictionaryResult, nextEngine);
+    }
+  };
+
   const run = () => { if (!imageLoading) void translate(text, target, image || undefined); };
+  const activeModelLabel = !image && engine === "fast"
+    ? "极速引擎 · 免配置直连"
+    : config?.configured
+      ? `${config.displayName} · ${!image && config.translationModel
+        ? `${config.translationModel}（翻译加速）`
+        : config.provider === "kimi" && config.model === "kimi-k3"
+          ? "kimi-k2.6（快速翻译）"
+          : config.model}`
+      : "使用设置中的 AI 服务";
+  const engineSwitcher = !image && (
+    <div className="translation-mode-segmented" role="group" aria-label="翻译引擎">
+      <button
+        type="button"
+        aria-pressed={engine === "fast"}
+        className={engine === "fast" ? "active" : ""}
+        title="内置极速直连通道（毫秒级返回，无需 API Key）"
+        disabled={changingBar}
+        onClick={() => switchEngine("fast")}
+      >
+        ⚡ 极速秒译
+      </button>
+      <button
+        type="button"
+        aria-pressed={engine === "ai"}
+        className={engine === "ai" ? "active" : ""}
+        title="使用已配置的 AI 模型（支持 LaTeX 公式还原与专业术语）"
+        disabled={changingBar}
+        onClick={() => switchEngine("ai")}
+      >
+        ✨ AI 精译
+      </button>
+    </div>
+  );
   const serviceBadge = (
     <div className="translation-service studio-service-pill">
       <span className="translation-service-status" aria-hidden="true" />
-      <span>{config?.configured
-        ? `${config.displayName} · ${config.provider === "kimi" && config.model === "kimi-k3" ? "kimi-k2.6（快速翻译）" : config.model}`
-        : "使用设置中的 AI 服务"}</span>
+      <span>{activeModelLabel}</span>
       {!popup && <Link to="/settings">{config?.configured ? "更换" : "配置 API"}</Link>}
     </div>
   );
@@ -309,6 +395,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             <TranslationNav />
           </div>
           <div className="language-studio-right">
+            {engineSwitcher}
             {serviceBadge}
             <button className="button-secondary studio-popup-btn" onClick={() => void openTranslationPopup().catch((e) => setError(messageOf(e)))}>打开浮窗</button>
           </div>
@@ -318,7 +405,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/bmp" aria-label="上传翻译截图"
         onChange={(event) => { const file = event.target.files?.[0]; if (file) void selectImage(file); event.target.value = ""; }} />
 
-      {config && !config.configured && <p role="alert" className="translation-error">请先在方寸「设置 → AI 服务」中配置 API。</p>}
+      {config && !config.configured && (Boolean(image) || engine !== "fast") && <p role="alert" className="translation-error">请先在方寸「设置 → AI 服务」中配置 API，或切换到上方「⚡ 极速秒译」免配置使用。</p>}
 
       {imageLoading && <p className="translation-paste-hint">正在读取截图…</p>}
       {image && <p className="translation-privacy">截图翻译使用当前配置的 {config?.configured ? `${config.displayName} · ${config.model}` : "AI 模型"}；只发送当前图片和已保存的翻译背景，不保留图片历史。当前模型需支持图片输入。</p>}
@@ -371,7 +458,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
                 ) : (
                   <button
                     className="button-primary translation-submit-btn"
-                    disabled={imageLoading || (!text.trim() && !image) || [...text].length > 8000 || config?.configured === false}
+                    disabled={imageLoading || (!text.trim() && !image) || [...text].length > 8000 || (config?.configured === false && (Boolean(image) || engine !== "fast"))}
                     onClick={run}
                   >
                     <Languages aria-hidden="true" size={15} />{output ? "重新翻译" : "翻译"}
@@ -435,29 +522,110 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       {imageViewer && image && <TranslationImageViewer src={image} onClose={() => setImageViewer(false)} />}
       {error && <p className="translation-error" role="alert">{error}</p>}
 
-      {!popup && <aside className="translation-shortcut">
+      {!popup && <aside className="translation-shortcut" aria-label="全局划词与论文连读设置">
+        <header className="translation-shortcut-header">
+          <div>
+            <h3>全局划词与 Zotero / PDF 连读</h3>
+            <p>支持 Zotero、预览（Preview）、Chrome / Safari / Obsidian 等应用取词，不读写剪贴板。</p>
+          </div>
+          {shortcut?.supported && (
+            <div className="translation-permission-status">
+              <span className={`translation-permission-badge${shortcut.accessibilityGranted ? " ready" : ""}`}>
+                {shortcut.accessibilityGranted ? "辅助功能已就绪" : "待授权辅助功能"}
+              </span>
+              {!shortcut.accessibilityGranted && (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => void requestAccessibility().then(() => getShortcutStatus()).then(setShortcut).catch((e) => setError(messageOf(e)))}
+                >
+                  申请辅助功能权限
+                </button>
+              )}
+            </div>
+          )}
+        </header>
+
         <div className="translation-shortcut-grid">
           <section className="translation-shortcut-row">
-            <div><h3>划词浮条</h3><p>点击后才发送给 API；仅本次运行启用。</p></div>
-            <button className="button-secondary" role="switch" aria-label="启用划词浮条" aria-checked={barEnabled}
-              disabled={!shortcut?.supported || changingBar} onClick={async () => {
-                setChangingBar(true); setError("");
-                try { setBarEnabled(await invoke<boolean>("set_selection_bar_enabled", { enabled: !barEnabled })); }
-                catch (e) { setError(messageOf(e)); } finally { setChangingBar(false); }
-              }}>{barEnabled ? "已启用" : "启用浮条"}</button>
+            <div>
+              <h4>鼠标划词取词</h4>
+              <p>选中后弹出轻巧胶囊或直接出结果；单词自动走音标词卡并可收藏，长句流式翻译。</p>
+            </div>
+            <div className="translation-shortcut-controls">
+              <div className="translation-mode-segmented" role="group" aria-label="划词触发方式">
+                <button
+                  type="button"
+                  aria-label="点图标译"
+                  aria-pressed={barPrefs.triggerMode === "pill"}
+                  disabled={!shortcut?.supported || changingBar}
+                  className={barPrefs.triggerMode === "pill" ? "active" : ""}
+                  onClick={() => void updateBarPrefs({ triggerMode: "pill" as SelectionTriggerMode })}
+                >
+                  点图标译
+                </button>
+                <button
+                  type="button"
+                  aria-label="划词即译"
+                  aria-pressed={barPrefs.triggerMode === "instant"}
+                  disabled={!shortcut?.supported || changingBar}
+                  className={barPrefs.triggerMode === "instant" ? "active" : ""}
+                  onClick={() => void updateBarPrefs({ triggerMode: "instant" as SelectionTriggerMode })}
+                >
+                  划词即译
+                </button>
+              </div>
+              <button
+                type="button"
+                className="button-secondary"
+                role="switch"
+                aria-label="启用划词浮条"
+                aria-checked={barPrefs.enabled}
+                disabled={!shortcut?.supported || changingBar}
+                onClick={() => void updateBarPrefs({ enabled: !barPrefs.enabled })}
+              >
+                {barPrefs.enabled ? "已启用" : "启用浮条"}
+              </button>
+            </div>
           </section>
+
           <section className="translation-shortcut-row">
-            <div><h3>划词翻译 <kbd>⌘⇧T</kbd></h3><p>其他应用选中文字按快捷键打开浮窗翻译。</p></div>
-            <button className="button-secondary" role="switch" aria-label={shortcut?.enabled ? "关闭划词快捷键" : "开启划词快捷键"} aria-checked={shortcut?.enabled ?? false}
-              disabled={!shortcut?.supported || changingShortcut} onClick={() => void toggleShortcut()}>
+            <div>
+              <h4>PDF 自动合并断行</h4>
+              <p>自动修复双栏论文行尾连字符断词与硬回车，保留段落结构与复合词连字符。</p>
+            </div>
+            <button
+              type="button"
+              className="button-secondary"
+              role="switch"
+              aria-label="开启 PDF 自动合并断行"
+              aria-checked={barPrefs.unwrapPdf}
+              disabled={!shortcut?.supported || changingBar}
+              onClick={() => void updateBarPrefs({ unwrapPdf: !barPrefs.unwrapPdf })}
+            >
+              {barPrefs.unwrapPdf ? "已开启" : "已关闭"}
+            </button>
+          </section>
+
+          <section className="translation-shortcut-row">
+            <div>
+              <h4>划词翻译 <kbd>⌘⇧T</kbd></h4>
+              <p>不常开浮球时，选中文字按快捷键直接在光标旁弹出轻量词卡或译文，可一键展开大浮窗。</p>
+            </div>
+            <button
+              type="button"
+              className="button-secondary"
+              role="switch"
+              aria-label={shortcut?.enabled ? "关闭划词快捷键" : "开启划词快捷键"}
+              aria-checked={shortcut?.enabled ?? false}
+              disabled={!shortcut?.supported || changingShortcut}
+              onClick={() => void toggleShortcut()}
+            >
               {shortcut?.enabled ? "关闭快捷键" : "开启快捷键"}
             </button>
           </section>
         </div>
-        {shortcut?.supported && !shortcut.accessibilityGranted && <div className="translation-permission">
-          <span>取词需要 macOS 辅助功能权限。不支持取词的应用可手动粘贴。</span>
-          <button className="button-secondary" onClick={() => void requestAccessibility().then(() => getShortcutStatus()).then(setShortcut).catch((e) => setError(messageOf(e)))}>申请辅助功能权限</button>
-        </div>}
+
         {shortcut && !shortcut.supported && <p className="translation-permission">当前平台仅支持手动输入翻译，系统划词暂仅支持 macOS。</p>}
       </aside>}
       <div className="translation-notes">

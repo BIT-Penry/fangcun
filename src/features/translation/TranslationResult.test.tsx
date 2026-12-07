@@ -22,4 +22,14 @@ describe("TranslationResult", () => {
     expect(container.querySelector(".katex-error")).toHaveTextContent('\\frac{x}{');
     expect(screen.getByRole("alert")).toHaveTextContent("已保留源码");
   });
+  it("renders LaTeX \\(...\\) and \\[...\\] formulas through KaTeX", () => {
+    const { container } = render(
+      <TranslationResult
+        busy={false}
+        text={"条件表示 \\( \\mathbf{c}_{4d}(\\{1\\}) \\) 与目标：\\[ \\mathcal{L}_{\\text{VAE}} = \\frac{1}{2} \\]"}
+      />,
+    );
+    expect(container.querySelectorAll(".katex").length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector(".katex-error")).toBeNull();
+  });
 });

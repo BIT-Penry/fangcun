@@ -1,135 +1,759 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { BookOpen, Copy, Languages, MoveDiagonal2, Pin, PinOff, X, Zap } from "lucide-react";
+import {
+  Bookmark,
+  BookOpen,
+  Check,
+  ClipboardPaste,
+  Copy,
+  Eye,
+  EyeOff,
+  Languages,
+  Maximize2,
+  MoveDiagonal2,
+  Pin,
+  PinOff,
+  Volume2,
+  WrapText,
+  X,
+  Zap,
+} from "lucide-react";
 import { startTranslation } from "./translationService";
 import { TranslationResult } from "./TranslationResult";
+import { isDictionaryCandidate, renderedTranslationText, unwrapPdfText } from "./translationText";
+import { MAX_CACHED_RESULTS, readResultCache, speakTerm, splitPhonetics, writeResultCache } from "./dictionaryShared";
+import { wordKey } from "./VocabularyRepository";
 import "./selectionBar.css";
+
+interface SelectionBarResetPayload {
+  pinned?: boolean;
+  instant?: boolean;
+  unwrapPdf?: boolean;
+  engine?: "ai" | "fast";
+  error?: string;
+}
 
 export function SelectionBar() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState("");
+  const [rawSource, setRawSource] = useState("");
   const [output, setOutput] = useState("");
   const [dictionary, setDictionary] = useState(false);
   const [target, setTarget] = useState<"zh" | "en">("zh");
+  const [engine, setEngine] = useState<"ai" | "fast">("ai");
   const [pinned, setPinned] = useState(false);
   const [autoTranslate, setAutoTranslate] = useState(false);
+  const [unwrapPdf, setUnwrapPdf] = useState(true);
+  const [showSourcePreview, setShowSourcePreview] = useState(false);
   const [selectionPending, setSelectionPending] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<false | "plain" | "source">(false);
+  const [savedWord, setSavedWord] = useState(false);
+  const [savingWord, setSavingWord] = useState(false);
+  const [fromCache, setFromCache] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pillShownCount, setPillShownCount] = useState(0);
+
   const revision = useRef(0);
   const request = useRef<ReturnType<typeof startTranslation> | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   const autoTranslateRef = useRef(false);
   const targetRef = useRef<"zh" | "en">("zh");
-  const reset = ({ keepPinned = false, keepAutoTranslate = false, keepTarget = false } = {}) => {
+  const engineRef = useRef<"ai" | "fast">("ai");
+  const unwrapPdfRef = useRef(true);
+
+  const displaySource = useMemo(
+    () => (rawSource ? (unwrapPdf ? unwrapPdfText(rawSource) : rawSource) : ""),
+    [rawSource, unwrapPdf],
+  );
+  const hasMultiline = rawSource.includes("\n");
+  const expanded = Boolean(rawSource || error);
+
+  const reset = ({
+    keepPinned = false,
+    keepAutoTranslate = false,
+    keepTarget = false,
+    keepUnwrap = true,
+  } = {}) => {
     revision.current++;
-    void request.current?.cancel().catch(() => {}); request.current = null;
-    setSource(""); setOutput(""); setError(""); setBusy(false); setCopied(false); setSelectionPending(false); setPinned(keepPinned);
-    if (!keepAutoTranslate) { autoTranslateRef.current = false; setAutoTranslate(false); }
-    if (!keepTarget) { targetRef.current = "zh"; setTarget("zh"); }
+    void request.current?.cancel().catch(() => {});
+    request.current = null;
+    setRawSource("");
+    setOutput("");
+    setError("");
+    setBusy(false);
+    setCopied(false);
+    setSavedWord(false);
+    setSavingWord(false);
+    setFromCache(false);
+    setShowSourcePreview(false);
+    setSelectionPending(false);
+    setPinned(keepPinned);
+    if (!keepAutoTranslate) {
+      autoTranslateRef.current = false;
+      setAutoTranslate(false);
+    }
+    if (!keepTarget) {
+      targetRef.current = "zh";
+      setTarget("zh");
+    }
+    if (!keepUnwrap) {
+      unwrapPdfRef.current = true;
+      setUnwrapPdf(true);
+    }
   };
-  const runTranslation = async (text: string, mode: "translate" | "dictionary", language: "zh" | "en", version: number) => {
-    setBusy(true); setSelectionPending(false); setDictionary(mode === "dictionary");
+
+  const cacheDictionaryOutput = (term: string, text: string, activeEngine: "ai" | "fast") => {
+    const key = `${wordKey(term)}::${activeEngine === "fast" ? "fast" : ""}`;
+    if (!key || !text.trim()) return;
+    const current = readResultCache();
+    const next = new Map<string, string>([[key, text]]);
+    for (const [existingKey, existingValue] of current.entries()) {
+      if (existingKey !== key && next.size < MAX_CACHED_RESULTS) next.set(existingKey, existingValue);
+    }
+    writeResultCache(next);
+  };
+
+  const runTranslation = async (
+    text: string,
+    mode: "translate" | "dictionary",
+    language: "zh" | "en",
+    version: number,
+    activeEngine: "ai" | "fast" = engineRef.current,
+  ) => {
+    setSelectionPending(false);
+    setDictionary(mode === "dictionary");
+    setOutput("");
+    setError("");
+    setCopied(false);
+    setSavedWord(false);
+    setFromCache(false);
+
+    if (mode === "dictionary") {
+      const cached = readResultCache().get(`${wordKey(text)}::${activeEngine === "fast" ? "fast" : ""}`);
+      if (cached) {
+        if (version === revision.current) {
+          setOutput(cached);
+          setFromCache(true);
+        }
+        return;
+      }
+    }
+
+    setBusy(true);
     try {
-      const active = startTranslation(text, mode === "dictionary" ? "zh" : language, (delta) => { if (version === revision.current) setOutput((value) => value + delta); }, undefined, mode === "dictionary" ? "" : undefined);
+      const onDelta = (delta: string) => {
+        if (version === revision.current) setOutput((value) => value + delta);
+      };
+      const active = activeEngine === "fast"
+        ? startTranslation(
+          text,
+          mode === "dictionary" ? "zh" : language,
+          onDelta,
+          undefined,
+          mode === "dictionary" ? "" : undefined,
+          "fast",
+        )
+        : startTranslation(
+          text,
+          mode === "dictionary" ? "zh" : language,
+          onDelta,
+          undefined,
+          mode === "dictionary" ? "" : undefined,
+        );
       request.current = active;
       const result = await active.result;
-      if (version === revision.current) setOutput(result);
-    } catch (e) { if (version === revision.current) setError(String(e)); }
-    finally { if (version === revision.current) { setBusy(false); request.current = null; } }
+      if (version === revision.current) {
+        setOutput(result);
+        if (mode === "dictionary") cacheDictionaryOutput(text, result, activeEngine);
+      }
+    } catch (e) {
+      if (version === revision.current) setError(String(e));
+    } finally {
+      if (version === revision.current) {
+        setBusy(false);
+        request.current = null;
+      }
+    }
   };
-  const loadPinnedSelection = async () => {
-    reset({ keepPinned: true, keepAutoTranslate: true, keepTarget: true });
+
+  const estimateHeight = (text: string, mode: "translate" | "dictionary") =>
+    mode === "dictionary"
+      ? Math.min(520, Math.max(230, 230 + Math.ceil(text.length / 80) * 24))
+      : Math.min(480, Math.max(210, 190 + Math.ceil(text.length / 90) * 26));
+
+  const loadPinnedSelection = async (instant = false) => {
+    reset({ keepPinned: true, keepAutoTranslate: true, keepTarget: true, keepUnwrap: true });
     const version = revision.current;
     setDictionary(false);
     try {
-      const text = await invoke<string>("selection_bar_action", { action: "translate" });
+      const raw = await invoke<string>("selection_bar_action", { action: "translate" });
       if (version !== revision.current) return;
-      setSource(text);
-      if (autoTranslateRef.current) void runTranslation(text, "translate", targetRef.current, version);
-      else setSelectionPending(true);
-    } catch (e) { if (version === revision.current) setError(String(e)); }
+      setRawSource(raw);
+      const processed = unwrapPdfRef.current ? unwrapPdfText(raw) : raw;
+      if (autoTranslateRef.current || instant) {
+        const mode = isDictionaryCandidate(processed) ? "dictionary" : "translate";
+        void runTranslation(processed, mode, targetRef.current, version);
+      } else {
+        setSelectionPending(true);
+      }
+    } catch (e) {
+      if (version === revision.current) setError(String(e));
+    }
   };
-  useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen<boolean>("selection-bar-reset", (event) => {
-      if (event.payload) void loadPinnedSelection();
-      else reset();
-    }).then((off) => { if (disposed) off(); else unlisten = off; }).catch((e) => setError(String(e)));
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { reset(); void invoke("selection_bar_action", { action: "dismiss" }); } };
-    window.addEventListener("keydown", escape);
-    return () => { disposed = true; unlisten?.(); revision.current++; void request.current?.cancel().catch(() => {}); window.removeEventListener("keydown", escape); };
-  }, []);
-  const action = async (action: "translate" | "dictionary" | "dismiss") => {
-    if (action === "dismiss") { reset(); await invoke("selection_bar_action", { action }); return; }
-    reset({ keepPinned: pinned, keepAutoTranslate: pinned, keepTarget: pinned }); const version = revision.current;
-    setDictionary(action === "dictionary");
+
+  const runInstantSelection = async () => {
+    reset({ keepPinned: false, keepAutoTranslate: false, keepTarget: true, keepUnwrap: true });
+    const version = revision.current;
     try {
-      const text = await invoke<string>("selection_bar_action", { action });
+      const raw = await invoke<string>("selection_bar_action", { action: "auto" });
       if (version !== revision.current) return;
-      setSource(text);
-      const estimatedHeight = action === "dictionary"
-        ? Math.min(560, Math.max(180, 180 + Math.ceil(text.length / 80) * 24))
-        : 180;
-      if (!pinned) void invoke("selection_bar_resize", { height: estimatedHeight });
-      await runTranslation(text, action, targetRef.current, version);
-    } catch (e) { if (version === revision.current) setError(String(e)); }
+      setRawSource(raw);
+      const processed = unwrapPdfRef.current ? unwrapPdfText(raw) : raw;
+      const mode = isDictionaryCandidate(processed) ? "dictionary" : "translate";
+      void invoke("selection_bar_resize", { height: estimateHeight(processed, mode) }).catch(() => {});
+      await runTranslation(processed, mode, targetRef.current, version);
+    } catch (e) {
+      if (version === revision.current) setError(String(e));
+    }
   };
+
+  useEffect(() => {
+    document.documentElement.classList.add("selection-bar-html");
+    let disposed = false;
+    let receivedEvent = false;
+    let unlisten: (() => void) | undefined;
+    const applyPayload = (rawPayload: boolean | SelectionBarResetPayload) => {
+      const payload: SelectionBarResetPayload =
+        typeof rawPayload === "boolean"
+          ? { pinned: rawPayload, instant: false }
+          : (rawPayload ?? {});
+      if (typeof payload.unwrapPdf === "boolean") {
+        unwrapPdfRef.current = payload.unwrapPdf;
+        setUnwrapPdf(payload.unwrapPdf);
+      }
+      if (payload.engine === "fast" || payload.engine === "ai") {
+        engineRef.current = payload.engine;
+        setEngine(payload.engine);
+      }
+      if (payload.error) {
+        reset({ keepPinned: Boolean(payload.pinned), keepAutoTranslate: Boolean(payload.pinned), keepTarget: true, keepUnwrap: true });
+        setError(payload.error);
+        return;
+      }
+      if (payload.pinned) void loadPinnedSelection(Boolean(payload.instant));
+      else if (payload.instant) void runInstantSelection();
+      else {
+        reset({ keepUnwrap: true });
+        setPillShownCount((count) => count + 1);
+      }
+    };
+
+    void listen<boolean | SelectionBarResetPayload>("selection-bar-reset", (event) => {
+      receivedEvent = true;
+      applyPayload(event.payload);
+    })
+      .then((off) => {
+        if (disposed) {
+          off();
+          return;
+        }
+        unlisten = off;
+        if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+          void invoke<SelectionBarResetPayload | null>("get_selection_bar_state")
+            .then((initial) => {
+              if (!disposed && !receivedEvent && initial) applyPayload(initial);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((e) => setError(String(e)));
+
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        reset();
+        void invoke("selection_bar_action", { action: "dismiss" });
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => {
+      document.documentElement.classList.remove("selection-bar-html");
+      disposed = true;
+      unlisten?.();
+      revision.current++;
+      void request.current?.cancel().catch(() => {});
+      window.removeEventListener("keydown", escape);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (expanded || pinned || hovered || pillShownCount === 0) return;
+    const timer = window.setTimeout(() => {
+      reset();
+      void invoke("selection_bar_action", { action: "dismiss" }).catch(() => {});
+    }, 5500);
+    return () => window.clearTimeout(timer);
+  }, [expanded, hovered, pillShownCount, pinned]);
+
+  const runPastedText = async (pasted: string, mode: "translate" | "dictionary" | "auto") => {
+    const clean = pasted.trim();
+    if (!clean) {
+      setError("剪贴板暂无可翻译的文本，请先在网页或 PDF 中按 ⌘C 复制。");
+      return;
+    }
+    reset({ keepPinned: pinned, keepAutoTranslate: pinned, keepTarget: true, keepUnwrap: true });
+    const version = revision.current;
+    setRawSource(clean);
+    const processed = unwrapPdfRef.current ? unwrapPdfText(clean) : clean;
+    const resolvedMode = mode === "auto" ? (isDictionaryCandidate(processed) ? "dictionary" : "translate") : mode;
+    if (!pinned) {
+      void invoke("selection_bar_resize", { height: estimateHeight(processed, resolvedMode) }).catch(() => {});
+    }
+    await runTranslation(processed, resolvedMode, targetRef.current, version);
+  };
+
+  const pasteClipboardAndRun = async (mode: "translate" | "dictionary") => {
+    try {
+      const pasted = await navigator.clipboard.readText();
+      await runPastedText(pasted, mode);
+    } catch {
+      setError("无法读取剪贴板，请直接在此卡片内按 ⌘V 粘贴。");
+    }
+  };
+
+  const action = async (nextAction: "translate" | "dictionary" | "dismiss" | "open_studio") => {
+    if (nextAction === "dismiss") {
+      reset();
+      await invoke("selection_bar_action", { action: nextAction });
+      return;
+    }
+    if (nextAction === "open_studio") {
+      try {
+        await invoke("selection_bar_action", { action: "open_studio" });
+        if (!pinned) reset();
+      } catch (e) {
+        setError(String(e));
+      }
+      return;
+    }
+    reset({ keepPinned: pinned, keepAutoTranslate: pinned, keepTarget: pinned, keepUnwrap: true });
+    const version = revision.current;
+    setDictionary(nextAction === "dictionary");
+    try {
+      const raw = await invoke<string>("selection_bar_action", { action: nextAction });
+      if (version !== revision.current) return;
+      setRawSource(raw);
+      const processed = unwrapPdfRef.current ? unwrapPdfText(raw) : raw;
+      if (!pinned) {
+        void invoke("selection_bar_resize", { height: estimateHeight(processed, nextAction) });
+      }
+      await runTranslation(processed, nextAction, targetRef.current, version);
+    } catch (e) {
+      if (version === revision.current) setError(String(e));
+    }
+  };
+
   const changeTarget = async (language: "zh" | "en") => {
-    targetRef.current = language; setTarget(language); setOutput(""); setError(""); setSelectionPending(false);
-    if (!source || dictionary) return;
+    targetRef.current = language;
+    setTarget(language);
+    setOutput("");
+    setError("");
+    setSelectionPending(false);
+    if (!displaySource || dictionary) return;
     revision.current++;
     const version = revision.current;
     void request.current?.cancel().catch(() => {});
-    setBusy(true);
-    try {
-      const active = startTranslation(source, language, (delta) => { if (version === revision.current) setOutput((value) => value + delta); });
-      request.current = active;
-      const result = await active.result;
-      if (version === revision.current) setOutput(result);
-    } catch (e) { if (version === revision.current) setError(String(e)); }
-    finally { if (version === revision.current) { setBusy(false); request.current = null; } }
+    await runTranslation(displaySource, "translate", language, version);
   };
+
+  const switchEngine = (nextEngine: "ai" | "fast") => {
+    if (nextEngine === engineRef.current && !error) return;
+    engineRef.current = nextEngine;
+    setEngine(nextEngine);
+    void invoke("set_selection_bar_engine", { engine: nextEngine }).catch(() => {});
+    if (!displaySource || selectionPending) return;
+    revision.current++;
+    const version = revision.current;
+    void request.current?.cancel().catch(() => {});
+    void runTranslation(displaySource, dictionary ? "dictionary" : "translate", targetRef.current, version, nextEngine);
+  };
+
+  const toggleUnwrapPdf = () => {
+    const next = !unwrapPdf;
+    unwrapPdfRef.current = next;
+    setUnwrapPdf(next);
+    if (!rawSource || selectionPending) return;
+    revision.current++;
+    const version = revision.current;
+    void request.current?.cancel().catch(() => {});
+    const processed = next ? unwrapPdfText(rawSource) : rawSource;
+    void runTranslation(processed, dictionary ? "dictionary" : "translate", targetRef.current, version);
+  };
+
   const togglePinned = async () => {
     try {
       const next = await invoke<boolean>("set_selection_bar_pinned", { pinned: !pinned });
       setPinned(next);
-      if (!next) { autoTranslateRef.current = false; setAutoTranslate(false); }
+      if (!next) {
+        autoTranslateRef.current = false;
+        setAutoTranslate(false);
+      }
+    } catch (e) {
+      setError(String(e));
     }
-    catch (e) { setError(String(e)); }
   };
+
   const toggleAutoTranslate = () => {
     const next = !autoTranslate;
     autoTranslateRef.current = next;
     setAutoTranslate(next);
   };
+
+  const saveToVocabulary = async () => {
+    if (!displaySource || !output || savingWord) return;
+    setSavingWord(true);
+    setError("");
+    try {
+      await invoke("save_selection_vocabulary", {
+        term: displaySource,
+        definition: output,
+        context: "",
+      });
+      setSavedWord(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSavingWord(false);
+    }
+  };
+
+  const copyResult = async (plain: boolean) => {
+    try {
+      const textToCopy = plain && resultRef.current ? renderedTranslationText(resultRef.current) : output;
+      await navigator.clipboard.writeText(textToCopy);
+      setCopied(plain ? "plain" : "source");
+    } catch {
+      setError("复制失败");
+    }
+  };
+
   const startDragging = () => {
     void getCurrentWindow().startDragging().catch((e) => setError(`无法移动浮窗：${String(e)}`));
   };
   const startResizing = () => {
     void getCurrentWindow().startResizeDragging("SouthEast").catch((e) => setError(`无法调整浮窗大小：${String(e)}`));
   };
-  return <section className={`selection-shell${source ? " expanded" : ""}`} aria-label="划词操作">
-    <div className="selection-bar">
-      <button title="翻译所选文字" aria-label="翻译" disabled={busy} onClick={() => void action("translate")}><Languages size={16} /></button>
-      <button title="查询单词或短语释义" aria-label="查词" disabled={busy} onClick={() => void action("dictionary")}><BookOpen size={15} /></button>
-      {source && <span className="selection-drag-region" title="按住拖动浮窗" onMouseDown={(event) => { if (event.button === 0) startDragging(); }}>{dictionary ? "词语释义" : `译为 ${target === "en" ? "English" : "简体中文"}`}</span>}
-      {source && pinned && <button className={autoTranslate ? "is-active" : ""} title={autoTranslate ? "关闭自动翻译，新选区需手动点击翻译" : "开启自动翻译，新选区将直接翻译"} aria-label={autoTranslate ? "关闭自动翻译" : "开启自动翻译"} aria-pressed={autoTranslate} onClick={toggleAutoTranslate}><Zap size={15} /></button>}
-      {source && <button className={pinned ? "is-active" : ""} title={pinned ? "取消固定，点击别处将收起" : "固定浮窗，点击别处也不收起"} aria-label={pinned ? "取消固定浮窗" : "固定浮窗"} aria-pressed={pinned} onClick={() => void togglePinned()}>{pinned ? <PinOff size={15} /> : <Pin size={15} />}</button>}
-      <button title="关闭浮条（Esc）" aria-label="关闭浮条" onClick={() => void action("dismiss").catch((e) => setError(String(e)))}><X size={15} /></button>
-    </div>
-    {source && <div className="selection-result">
-      {!dictionary && <label className="selection-target">原文自动识别 · 译为 <select aria-label="目标语言" value={target} disabled={busy} onChange={(event) => void changeTarget(event.target.value as "zh" | "en")}><option value="en">English</option><option value="zh">简体中文</option></select></label>}
-      {dictionary && <p className="selection-source" title={source}>{source}</p>}
-      <div aria-label="划词结果" aria-busy={busy}>{selectionPending
-        ? <div className="selection-pending"><strong>已获取新选区</strong><span>点击左上角翻译或查词；也可开启自动翻译。</span></div>
-        : <TranslationResult text={output} busy={busy} dictionary={dictionary} />}</div>
-      {busy && <p role="status">正在{dictionary ? "查词" : "翻译"}…</p>}
-      {output && <button className="selection-copy" onClick={() => void navigator.clipboard.writeText(output).then(() => setCopied(true)).catch(() => setError("复制失败"))}><Copy size={13} />{copied ? "已复制" : "复制源码"}</button>}
-    </div>}
-    {error && <p className="selection-error" role="alert" title={error}>{error}</p>}
-    {source && <button className="selection-resize-handle" title="拖动调整浮窗大小" aria-label="调整浮窗大小" onMouseDown={(event) => { if (event.button === 0) startResizing(); }}><MoveDiagonal2 size={13} /></button>}
-  </section>;
+
+  const parsedDictionary = useMemo(
+    () => (dictionary ? splitPhonetics(output) : { phonetics: "", body: output }),
+    [dictionary, output],
+  );
+
+  return (
+    <section
+      className={`selection-shell${expanded ? " expanded" : " collapsed"}`}
+      aria-label="划词操作"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onPaste={(event) => {
+        if (!expanded) return;
+        const pasted = event.clipboardData.getData("text/plain");
+        if (pasted.trim()) {
+          event.preventDefault();
+          void runPastedText(pasted, "auto");
+        }
+      }}
+    >
+      <div className="selection-bar">
+        <div className="selection-mode-group">
+          <button
+            type="button"
+            className={`selection-mode-btn translate-btn${expanded && !dictionary ? " is-active" : ""}`}
+            title="翻译所选文字"
+            aria-label="翻译"
+            disabled={busy}
+            onClick={() => void action("translate")}
+          >
+            <Languages aria-hidden="true" size={14} />
+            <span>译</span>
+          </button>
+          {!expanded && <span className="selection-pill-divider" aria-hidden="true" />}
+          <button
+            type="button"
+            className={`selection-mode-btn dict-btn${expanded && dictionary ? " is-active" : ""}`}
+            title="查询单词或短语释义"
+            aria-label="查词"
+            disabled={busy}
+            onClick={() => void action("dictionary")}
+          >
+            <BookOpen aria-hidden="true" size={14} />
+            <span>词</span>
+          </button>
+        </div>
+
+        {expanded && (
+          <span
+            className="selection-drag-region"
+            title="按住拖动浮窗"
+            onMouseDown={(event) => {
+              if (event.button === 0) startDragging();
+            }}
+          >
+            {dictionary
+              ? fromCache ? "词典 · 秒开缓存" : engine === "fast" ? "词典 · 极速" : "词典释义"
+              : engine === "fast"
+                ? "极速秒译"
+                : hasMultiline && unwrapPdf
+                  ? "PDF 断行已合并"
+                  : `译为 ${target === "en" ? "English" : "简体中文"}`}
+          </span>
+        )}
+
+        <div className="selection-bar-tools">
+          {expanded && hasMultiline && (
+            <button
+              type="button"
+              className={`selection-icon-btn${unwrapPdf ? " is-active" : ""}`}
+              title={unwrapPdf ? "已自动合并 PDF 断行，点击恢复原始换行" : "点击合并 PDF 断行与连字符"}
+              aria-label={unwrapPdf ? "关闭合并断行" : "开启合并断行"}
+              aria-pressed={unwrapPdf}
+              onClick={toggleUnwrapPdf}
+            >
+              <WrapText aria-hidden="true" size={14} />
+            </button>
+          )}
+          {rawSource && pinned && (
+            <button
+              type="button"
+              className={`selection-icon-btn${autoTranslate ? " is-active" : ""}`}
+              title={autoTranslate ? "关闭自动翻译，新选区需手动点击翻译" : "开启自动翻译，新选区将直接翻译"}
+              aria-label={autoTranslate ? "关闭自动翻译" : "开启自动翻译"}
+              aria-pressed={autoTranslate}
+              onClick={toggleAutoTranslate}
+            >
+              <Zap aria-hidden="true" size={14} />
+            </button>
+          )}
+          {expanded && (
+            <button
+              type="button"
+              className={`selection-icon-btn${pinned ? " is-active" : ""}`}
+              title={pinned ? "取消固定，点击别处将收起" : "固定浮窗，对照论文连读不收起"}
+              aria-label={pinned ? "取消固定浮窗" : "固定浮窗"}
+              aria-pressed={pinned}
+              onClick={() => void togglePinned()}
+            >
+              {pinned ? <PinOff aria-hidden="true" size={14} /> : <Pin aria-hidden="true" size={14} />}
+            </button>
+          )}
+          {expanded && (
+            <button
+              type="button"
+              className="selection-icon-btn"
+              title="在双栏大浮窗中打开"
+              aria-label="在大浮窗打开"
+              onClick={() => void action("open_studio")}
+            >
+              <Maximize2 aria-hidden="true" size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="selection-icon-btn"
+            title="关闭浮条（Esc）"
+            aria-label="关闭浮条"
+            onClick={() => void action("dismiss").catch((e) => setError(String(e)))}
+          >
+            <X aria-hidden="true" size={14} />
+          </button>
+        </div>
+      </div>
+
+      {rawSource && (
+        <div className="selection-result">
+          {!dictionary ? (
+            <div className="selection-subbar">
+              <label className="selection-target">
+                译为{" "}
+                <select
+                  aria-label="目标语言"
+                  value={target}
+                  disabled={busy}
+                  onChange={(event) => void changeTarget(event.target.value as "zh" | "en")}
+                >
+                  <option value="en">English</option>
+                  <option value="zh">简体中文</option>
+                </select>
+              </label>
+              <div className="selection-subbar-right">
+                <div className="selection-engine-switch" role="group" aria-label="翻译引擎">
+                  <button
+                    type="button"
+                    aria-pressed={engine === "fast"}
+                    className={engine === "fast" ? "is-active" : ""}
+                    title="内置极速直连翻译（免配置，毫秒级返回）"
+                    onClick={() => switchEngine("fast")}
+                  >
+                    ⚡ 极速
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={engine === "ai"}
+                    className={engine === "ai" ? "is-active" : ""}
+                    title="使用已配置的 AI 模型（支持 LaTeX 公式还原与学术术语）"
+                    onClick={() => switchEngine("ai")}
+                  >
+                    ✨ AI
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="selection-source-toggle"
+                  onClick={() => setShowSourcePreview((current) => !current)}
+                >
+                  {showSourcePreview ? <EyeOff aria-hidden="true" size={12} /> : <Eye aria-hidden="true" size={12} />}
+                  <span>{showSourcePreview ? "收起原文" : "原文"}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="selection-dict-header">
+              <div className="selection-dict-headword">
+                <strong className="selection-dict-word" title={displaySource}>{displaySource}</strong>
+                <button
+                  type="button"
+                  className="selection-speak-btn"
+                  aria-label="朗读单词"
+                  title="朗读发音"
+                  onClick={() => speakTerm(displaySource)}
+                >
+                  <Volume2 aria-hidden="true" size={14} />
+                </button>
+              </div>
+              <div className="selection-dict-actions">
+                <div className="selection-engine-switch" role="group" aria-label="翻译引擎">
+                  <button
+                    type="button"
+                    aria-pressed={engine === "fast"}
+                    className={engine === "fast" ? "is-active" : ""}
+                    title="极速词典（毫秒级音标与常用释义）"
+                    onClick={() => switchEngine("fast")}
+                  >
+                    ⚡ 极速
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={engine === "ai"}
+                    className={engine === "ai" ? "is-active" : ""}
+                    title="AI 学术词典"
+                    onClick={() => switchEngine("ai")}
+                  >
+                    ✨ AI
+                  </button>
+                </div>
+                {output && !busy && (
+                  <button
+                    type="button"
+                    className={`selection-save-word${savedWord ? " saved" : ""}`}
+                    aria-label="收藏到单词本"
+                    disabled={savingWord}
+                    onClick={() => void saveToVocabulary()}
+                  >
+                    {savedWord ? <Check aria-hidden="true" size={13} /> : <Bookmark aria-hidden="true" size={13} />}
+                    <span>{savedWord ? "已收藏" : "收藏生词"}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!dictionary && showSourcePreview && (
+            <p className="selection-source" title={displaySource}>{displaySource}</p>
+          )}
+
+          {dictionary && parsedDictionary.phonetics && (
+            <div className="selection-phonetics">{parsedDictionary.phonetics}</div>
+          )}
+
+          <div ref={resultRef} aria-label="划词结果" aria-busy={busy}>
+            {selectionPending ? (
+              <div className="selection-pending">
+                <strong>已获取新选区</strong>
+                <span>点击左上角「译」或「词」；也可点上方闪电图标开启自动连读。</span>
+              </div>
+            ) : (
+              <TranslationResult
+                text={dictionary ? parsedDictionary.body : output}
+                busy={busy}
+                dictionary={dictionary}
+              />
+            )}
+          </div>
+
+          <div className="selection-footer">
+            <span className="selection-status" role="status">
+              {busy ? `正在${dictionary ? "查词" : "翻译"}…` : ""}
+            </span>
+            {output && (
+              <div className="selection-copy-group">
+                {!dictionary && (
+                  <button
+                    type="button"
+                    className="selection-copy"
+                    onClick={() => void copyResult(true)}
+                  >
+                    {copied === "plain" ? <Check aria-hidden="true" size={12} /> : <Copy aria-hidden="true" size={12} />}
+                    <span>{copied === "plain" ? "纯文本已复制" : "复制译文"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="selection-copy"
+                  onClick={() => void copyResult(false)}
+                >
+                  {copied === "source" ? <Check aria-hidden="true" size={12} /> : <Copy aria-hidden="true" size={12} />}
+                  <span>{copied === "source" ? "已复制" : "复制源码"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="selection-error-box">
+          <p className="selection-error" role="alert" title={error}>
+            {error}
+          </p>
+          {!rawSource && (
+            <div className="selection-fallback-actions">
+              <button type="button" className="selection-fallback-btn primary" onClick={() => void pasteClipboardAndRun("translate")}>
+                <ClipboardPaste aria-hidden="true" size={13} />
+                <span>粘贴并翻译</span>
+              </button>
+              <button type="button" className="selection-fallback-btn" onClick={() => void pasteClipboardAndRun("dictionary")}>
+                <BookOpen aria-hidden="true" size={13} />
+                <span>粘贴并查词</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {expanded && (
+        <button
+          type="button"
+          className="selection-resize-handle"
+          title="拖动调整浮窗大小"
+          aria-label="调整浮窗大小"
+          onMouseDown={(event) => {
+            if (event.button === 0) startResizing();
+          }}
+        >
+          <MoveDiagonal2 aria-hidden="true" size={13} />
+        </button>
+      )}
+    </section>
+  );
 }

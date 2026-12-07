@@ -13,7 +13,9 @@ vi.mock("./translationService", () => ({ startTranslation: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ startDragging, startResizeDragging }) }));
 beforeEach(() => {
-  vi.resetAllMocks(); vi.mocked(invoke).mockResolvedValue("quadrotor");
+  vi.resetAllMocks();
+  try { window.localStorage.clear(); } catch { /* ignore */ }
+  vi.mocked(invoke).mockResolvedValue("quadrotor");
   startDragging.mockResolvedValue(undefined); startResizeDragging.mockResolvedValue(undefined);
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("四旋翼飞行器"), cancel: vi.fn().mockResolvedValue(undefined) });
@@ -128,4 +130,142 @@ it("cancels a dismissed result and ignores late output", async () => {
   await act(async () => { finish("不应显示的旧结果"); });
   expect(cancel).toHaveBeenCalledOnce();
   expect(screen.queryByText("不应显示的旧结果")).not.toBeInTheDocument();
+});
+
+it("auto-routes instant selections to dictionary for single words and unwraps PDF sentences", async () => {
+  let resetListener: ((event: { payload: unknown }) => void) | undefined;
+  vi.mocked(listen).mockImplementation(async (_event, handler) => {
+    resetListener = handler as (event: { payload: unknown }) => void;
+    return () => undefined;
+  });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "selection_bar_action") return "visuomo-\ntor whole-\nbody control.";
+    return undefined;
+  });
+  vi.mocked(startTranslation).mockReturnValue({
+    result: Promise.resolve("视觉运动全身控制。"),
+    cancel: vi.fn().mockResolvedValue(undefined),
+  });
+
+  render(<SelectionBar />);
+  act(() => {
+    resetListener?.({ payload: { pinned: false, instant: true, unwrapPdf: true, error: "" } });
+  });
+
+  await waitFor(() =>
+    expect(startTranslation).toHaveBeenCalledWith(
+      "visuomotor whole-body control.",
+      "zh",
+      expect.any(Function),
+      undefined,
+      undefined,
+    ),
+  );
+  expect(await screen.findByText("视觉运动全身控制。")).toBeInTheDocument();
+
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "selection_bar_action") return "proprioception";
+    return undefined;
+  });
+  vi.mocked(startTranslation).mockReturnValue({
+    result: Promise.resolve("音标：英 /ˌprəʊ.pri.əʊˈsep.ʃən/\n\n- 名词：本体感受"),
+    cancel: vi.fn().mockResolvedValue(undefined),
+  });
+
+  act(() => {
+    resetListener?.({ payload: { pinned: false, instant: true, unwrapPdf: true, error: "" } });
+  });
+
+  await waitFor(() =>
+    expect(startTranslation).toHaveBeenLastCalledWith(
+      "proprioception",
+      "zh",
+      expect.any(Function),
+      undefined,
+      "",
+    ),
+  );
+  expect(await screen.findByText("英 /ˌprəʊ.pri.əʊˈsep.ʃən/")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "收藏到单词本" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("save_selection_vocabulary", {
+      term: "proprioception",
+      definition: "音标：英 /ˌprəʊ.pri.əʊˈsep.ʃən/\n\n- 名词：本体感受",
+      context: "",
+    }),
+  );
+  expect(await screen.findByText("已收藏")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "在大浮窗打开" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("selection_bar_action", { action: "open_studio" }));
+});
+
+it("offers an explicit paste-and-translate fallback when Chrome PDF or canvas blocks AX selection", async () => {
+  let resetListener: ((event: { payload: unknown }) => void) | undefined;
+  vi.mocked(listen).mockImplementation(async (_event, handler) => {
+    resetListener = handler as (event: { payload: unknown }) => void;
+    return () => undefined;
+  });
+  const readText = vi.fn().mockResolvedValue("We optimize tra-\njectory tracking.");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  vi.mocked(startTranslation).mockReturnValue({
+    result: Promise.resolve("我们优化轨迹跟踪。"),
+    cancel: vi.fn().mockResolvedValue(undefined),
+  });
+
+  render(<SelectionBar />);
+  act(() => {
+    resetListener?.({
+      payload: {
+        pinned: false,
+        instant: true,
+        unwrapPdf: true,
+        error: "未读取到选中文字；若在浏览器内置 PDF 或画布中，请按 ⌘C 后点下方粘贴即译",
+      },
+    });
+  });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("浏览器内置 PDF");
+  expect(readText).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "粘贴并翻译" }));
+  await waitFor(() =>
+    expect(startTranslation).toHaveBeenCalledWith(
+      "We optimize trajectory tracking.",
+      "zh",
+      expect.any(Function),
+      undefined,
+      undefined,
+    ),
+  );
+  expect(await screen.findByText("我们优化轨迹跟踪。")).toBeInTheDocument();
+});
+
+it("switches between fast built-in engine and AI engine and persists the choice", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "selection_bar_action") return "Unified 4D latent space.";
+    if (command === "set_selection_bar_engine") return "fast";
+    return undefined;
+  });
+  vi.mocked(startTranslation)
+    .mockReturnValueOnce({ result: Promise.resolve("统一的 4D 潜空间。"), cancel: vi.fn().mockResolvedValue(undefined) })
+    .mockReturnValueOnce({ result: Promise.resolve("统一的4D潜在空间。"), cancel: vi.fn().mockResolvedValue(undefined) });
+
+  render(<SelectionBar />);
+  fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+  expect(await screen.findByText("统一的 4D 潜空间。")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "⚡ 极速" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_selection_bar_engine", { engine: "fast" }));
+  await waitFor(() =>
+    expect(startTranslation).toHaveBeenLastCalledWith(
+      "Unified 4D latent space.",
+      "zh",
+      expect.any(Function),
+      undefined,
+      undefined,
+      "fast",
+    ),
+  );
+  expect(await screen.findByText("统一的4D潜在空间。")).toBeInTheDocument();
 });

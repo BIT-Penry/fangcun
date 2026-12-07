@@ -7,6 +7,7 @@ import rehypeKatex from "rehype-katex";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { separateDictionaryExamples } from "./dictionaryExamples";
+import { normalizeMarkdownMath } from "./translationText";
 
 export function TranslationResult({ text, busy, dictionary = false }: { text: string; busy: boolean; dictionary?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
@@ -25,7 +26,7 @@ export function TranslationResult({ text, busy, dictionary = false }: { text: st
       <ReactMarkdown skipHtml remarkPlugins={dictionary ? [remarkGfm, remarkMath, remarkBreaks] : [remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { trust: false, strict: "ignore" }]]}
         components={{ img: ({ alt }) => <span>{alt}</span>, a: ({ children }) => <span>{children}</span> }}>
-        {dictionary ? separateDictionaryExamples(text) : text}
+        {normalizeMarkdownMath(dictionary ? separateDictionaryExamples(text) : text)}
       </ReactMarkdown>
     </div>
     {invalidMath && <p role="alert" className="translation-error">部分公式无法渲染，已保留源码；请核对原文或使用工具箱的公式截图识别。</p>}
