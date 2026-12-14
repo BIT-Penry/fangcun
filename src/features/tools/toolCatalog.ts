@@ -12,7 +12,7 @@ export const TOOLS = [
   { id: "markdown", name: "Markdown", group: "写作与开发", detail: "编辑、排版与公式预览", aliases: "md 语法 数学 LaTeX" },
   { id: "json", name: "JSON 工具", group: "写作与开发", detail: "校验、格式化与压缩", aliases: "代码 美化" },
   { id: "qr", name: "二维码", group: "日常工具", detail: "生成二维码或从图片识别", aliases: "qr code 扫码" },
-  { id: "color", name: "颜色工具", group: "日常工具", detail: "取色与 HEX、RGB 转换", aliases: "色彩 调色 color" },
+  { id: "color", name: "颜色工具", group: "日常工具", detail: "取色、HEX 与 RGB 转换、论文配色", access: "本机处理 · AI 推荐可选", aliases: "配色工作台 智能配色 图片取色 色板 色彩 调色 color palette" },
   { id: "time", name: "时间转换", group: "日常工具", detail: "时间戳、日期与时区换算", aliases: "timestamp unix time" },
   { id: "speed-test", name: "网速测量", group: "日常工具", detail: "测量网速与网络延迟", access: "联网 · 消耗流量", aliases: "测速 下载 上传 speed test" },
 ] as const satisfies readonly { id: string; name: string; group: Category; detail: string; access?: string; aliases: string }[];

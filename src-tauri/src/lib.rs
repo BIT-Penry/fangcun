@@ -51,6 +51,7 @@ pub fn run() {
             ai_service::format_skill_content,
             ai_service::generate_skill_description,
             ai_service::generate_skill_tags,
+            ai_service::palettes::generate_color_palettes,
             ai_service::recognize_formula,
             ai_service::translation::translate_text,
             ai_service::translation::cancel_translation,

@@ -1,0 +1,98 @@
+.palette-workbench { container-type: inline-size; font-size: 15px; }
+.palette-workbench button:not(:disabled), .palette-workbench select { cursor: pointer; }
+.palette-workbench :is(select, textarea, input:not([type])) {
+  min-height: 35px; min-width: 0; padding: 6px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); color: var(--text);
+}
+.palette-workbench select { font-size: 14px; }
+.palette-workbench [role=alert] { color: var(--danger); overflow-wrap: anywhere; }
+.palette-workbench [role=alert] a { text-decoration: underline; }
+.palette-workbench h2 { font-size: 17px; font-weight: 700; }
+.utility-heading:has(.palette-navigation) { flex-wrap: wrap; margin: 12px 0 16px; }
+.palette-navigation { margin-left: auto; flex-wrap: wrap; }
+.palette-navigation button { white-space: nowrap; }
+.palette-navigation button.active { color: var(--accent); }
+.palette-actions, .palette-row, .palette-gray, .palette-field, .palette-value {
+  display: flex; align-items: center; gap: 10px;
+}
+.palette-row { justify-content: space-between; flex-wrap: wrap; }
+.palette-actions { justify-content: flex-end; }
+.palette-toolbar, .palette-ai, .palette-workbench [role=status] { margin-bottom: 14px; }
+.palette-toolbar .view-toggle, .palette-row > .palette-muted { margin-right: auto; }
+.palette-toolbar i, .palette-paper i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+.palette-layout, .palette-saved, .palette-options { display: grid; gap: var(--tool-gap); }
+.palette-layout { grid-template-columns: clamp(245px, 30%, 310px) minmax(0, 1fr); }
+.palette-panel {
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface); min-width: 0;
+  padding: clamp(14px, 1.5vw, 20px); box-shadow: 0 2px 4px rgb(76 51 30 / 3%);
+}
+.palette-muted { font-size: 14px; color: var(--text-muted); overflow-wrap: anywhere; }
+.palette-editor, .palette-chart, .palette-ai, .palette-empty { display: flex; flex-direction: column; gap: 13px; }
+.palette-editor header { margin-bottom: 4px; }
+.palette-editor .button-secondary { margin-top: auto; }
+.palette-field { cursor: pointer; font-weight: 600; }
+.palette-field span, .palette-sample {
+  display: block; position: relative; width: 50px; height: 36px; border-radius: 8px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+}
+.palette-field span:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.palette-field input { opacity: 0; width: 100%; height: 100%; position: absolute; inset: 0; cursor: pointer; }
+.palette-value { border-radius: 6px; padding: 4px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.palette-value:hover { background: var(--surface-muted); color: var(--accent); }
+.palette-sample { flex: 1; height: 29px; }
+.palette-workbench .picture-desk .palette-strip { height: 54px; }
+.palette-gray { cursor: pointer; font-size: 14px; gap: 7px; }
+.palette-gray input { appearance: none; cursor: pointer; width: 32px; height: 19px; background: var(--border); border-radius: 13px; padding: 2px; }
+.palette-gray input:checked { background: var(--accent); }
+.palette-gray input::before { content: ""; display: block; width: 15px; height: 15px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px #0002; }
+.palette-gray input:checked::before { transform: translateX(13px); }
+.palette-paper { background: white; color: #252829; padding: 9px; border-radius: 10px; margin: auto 0; }
+.palette-paper.grayscale { filter: grayscale(1); }
+.palette-paper svg { display: block; margin: auto; width: 100%; max-height: clamp(183px, 100dvh - 468px, 360px); }
+.palette-paper text { font-size: 22px; fill: currentColor; }
+.palette-paper text:not([text-anchor]) { text-anchor: middle; }
+.palette-paper table { width: 100%; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; border-block: 2px solid currentColor; }
+.palette-paper caption { margin: 9px auto 18px; font-size: 16px; font-weight: 700; }
+.palette-paper thead { border-bottom: 1px solid currentColor; }
+.palette-paper tbody tr:first-child { font-weight: bold; }
+.palette-paper :is(th, td) { padding: 8px 3px; }
+.palette-paper tbody th { text-align: left; }
+.palette-paper i { margin: 0 6px; }
+.palette-strip { display: flex; overflow: hidden; height: 29px; border-radius: 7px; box-shadow: 0 0 0 1px #8882; }
+.palette-strip span { flex: 1; }
+.palette-paper .palette-strip { margin-top: 15px; }
+.palette-chart footer { border-top: 1px solid var(--border); padding-top: 13px; }
+.palette-save { margin: 14px 0 0; }
+.palette-save input { flex: 1; }
+.palette-ai textarea { width: 100%; resize: vertical; }
+.palette-ai .palette-muted { flex: 1 1 230px; }
+.palette-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.palette-options button, .palette-restore { text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.palette-options button { padding: 6px; border: 1px solid var(--border); border-radius: 10px; }
+.palette-options button:is(:hover,[aria-pressed=true]) { border-color: var(--accent); }
+.palette-options svg { display: block; width: 100%; max-height: 72px; background: white; border-radius: 5px; }
+.palette-options .palette-strip { height: 14px; margin: 6px 0; }
+.palette-saved { grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); }
+.palette-restore { width: 100%; font-size: 17px; margin-bottom: 14px; }
+.palette-restore .palette-strip { height: 74px; margin-bottom: 11px; }
+.palette-restore:hover { color: var(--accent); }
+.palette-empty { align-items: center; padding: 64px 16px; }
+@container (max-width: 725px) {
+  .palette-layout { grid-template-columns: 1fr; }
+  .palette-editor { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px 22px; }
+  .palette-editor > :is(header, p, button) { grid-column: 1 / -1; }
+  .palette-paper text { font-size: 23px; }
+  .palette-workbench .view-toggle { flex: none; }
+  .palette-workbench .view-toggle button { flex: none; white-space: nowrap; }
+}
+@container (max-width: 490px) {
+  .palette-editor, .palette-options { grid-template-columns: 1fr; }
+}
+@media (max-height: 660px) {
+  .utility-heading:has(.palette-navigation) { margin: 8px 0 10px; }
+  .palette-workbench :is(.palette-chart, .palette-editor) { gap: 9px; padding: 11px; }
+  .palette-chart footer { padding-top: 9px; }
+  .palette-paper .palette-strip { height: 20px; margin-top: 8px; }
+  .palette-paper :is(th, td) { padding-block: 5px; }
+  .palette-paper text { font-size: 24px; }
+}

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { TOOLS, type ToolId } from "./toolCatalog";
 import "./tools.css";
 
-export function ToolPage({ id, note, children }: { id: ToolId; note?: string; children: ReactNode }) {
+export function ToolPage({ id, note, actions, children }: { id: ToolId; note?: string; actions?: ReactNode; children: ReactNode }) {
   const tool = TOOLS.find((item) => item.id === id)!;
   return (
     <section className="utility-page">
@@ -15,6 +15,7 @@ export function ToolPage({ id, note, children }: { id: ToolId; note?: string; ch
       <header className="utility-heading">
         <img width={50} height={50} src={`/tool-art/${id}.svg`} alt="" />
         <div><h1>{tool.name}</h1>{note && <p>{note}</p>}</div>
+        {actions}
       </header>
       {children}
     </section>

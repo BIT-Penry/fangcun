@@ -37,7 +37,7 @@ function validateImage({ type, size }: Pick<File, "type" | "size">) {
   if (size > MAX_INPUT_BYTES) throw new Error("请选择不超过 16 MB 的图片");
 }
 
-function usePicture() {
+export function usePicture(active = true) {
   const [picture, setPicture] = useState<Picture | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -71,6 +71,11 @@ function usePicture() {
   }, []);
 
   useEffect(() => {
+    if (!active) {
+      setLoading(false);
+      setDragging(false);
+      return;
+    }
     const paste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       const file = Array.from(event.clipboardData?.items ?? []).find(item => item.type.startsWith("image/"))?.getAsFile();
@@ -83,14 +88,14 @@ function usePicture() {
       version.current++;
       window.removeEventListener("paste", paste);
     };
-  }, [select]);
-  useDesktopImageDrop(select, setDragging);
+  }, [select, active]);
+  useDesktopImageDrop(select, setDragging, active);
   return { picture, loading, error, select, clear, dragging, setDragging };
 }
 
 type Source = ReturnType<typeof usePicture>;
 
-function ImageWell({ source, preview, kind }: { source: Source; preview?: string; kind: "image" | "ocr" | "qr" }) {
+export function ImageWell({ source, preview, kind }: { source: Source; preview?: string; kind: "image" | "ocr" | "qr" }) {
   const input = useRef<HTMLInputElement>(null);
   const { picture, loading, error, select, clear, dragging, setDragging } = source;
   const Icon = kind === "qr" ? QrCode : kind === "ocr" ? ScanText : ImagePlus;

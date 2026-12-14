@@ -63,6 +63,15 @@ export function generateSkillDescription(name: string, content: string): Promise
   return invoke<{ description: string }>("generate_skill_description", { name, content });
 }
 
+export interface ColorScheme {
+  name: string;
+  colors: string[];
+}
+
+export function generateColorPalettes(request: string, count: number, reference: string[]) {
+  return invoke<ColorScheme[]>("generate_color_palettes", { request, count, reference });
+}
+
 export interface SkillTagSuggestionInput {
   id: string;
   name: string;

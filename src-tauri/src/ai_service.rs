@@ -5,6 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub mod translation;
+pub mod palettes;
 
 const KEYCHAIN_SERVICE: &str = "com.fangcun.app";
 const KEYCHAIN_ACCOUNT: &str = "ai-service-config";

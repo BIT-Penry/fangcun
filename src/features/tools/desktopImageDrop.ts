@@ -12,9 +12,9 @@ export async function readDroppedImage(path: string, validate: (file: Pick<File,
 }
 
 // Tauri intercepts Finder drops before WebKit receives the DOM event.
-export function useDesktopImageDrop(select: (path: string) => void, setDragging: (value: boolean) => void) {
+export function useDesktopImageDrop(select: (path: string) => void, setDragging: (value: boolean) => void, activePage = true) {
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!activePage || !isTauri()) return;
     let active = true;
     const listener = getCurrentWebview().onDragDropEvent(({ payload }) => {
       if (!active || document.querySelector('[aria-modal="true"], dialog[open]')) return;
@@ -25,5 +25,5 @@ export function useDesktopImageDrop(select: (path: string) => void, setDragging:
       active = false;
       void listener.then(off => off?.());
     };
-  }, [select, setDragging]);
+  }, [select, setDragging, activePage]);
 }

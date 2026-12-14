@@ -8,6 +8,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { cleanText, dateFromTimestamp, detectTimestampUnit, formatJson, hexFromRgb, localDateTime, rgbFromHex, type TimestampUnit } from "./localConversions";
 import { ToolPage } from "./ToolPage";
+import { ColorWorkbench } from "./ColorWorkbench";
 import "./localTools.css";
 
 function CopyAction({ text, label }: { text: string; label: string }) {
@@ -262,7 +263,7 @@ export function ColorPage() {
     } finally { setPicking(false); }
   };
 
-  return <ToolPage id="color">
+  return <ColorWorkbench picked={valid ? color : null}>
     <div className="utility-palette">
       <div>
         <label className="utility-color-chip" title="打开系统调色板" style={{ backgroundColor: valid ? color! : "var(--surface-muted)" }}>
@@ -298,5 +299,5 @@ export function ColorPage() {
       {SWATCHES.map((value) => <button type="button" key={value} style={{ backgroundColor: value }} title={value}
         aria-label={`选择 ${value}`} aria-pressed={valid && color === value} onClick={() => select(value)} />)}
     </div>
-  </ToolPage>;
+  </ColorWorkbench>;
 }
