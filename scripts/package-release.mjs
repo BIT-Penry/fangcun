@@ -29,7 +29,7 @@ fs.symlinkSync("/Applications", path.join(stage, "Applications"));
 const prefix = `Fangcun_${version}_aarch64`;
 const zip = `${prefix}.app.zip`;
 const dmg = `${prefix}.dmg`;
-run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, path.join(output, zip)]);
+run("ditto", ["-c", "-k", "--norsrc", "--keepParent", app, path.join(output, zip)]);
 run("hdiutil", ["create", "-ov", "-volname", `方寸 ${version}`, "-srcfolder", stage, "-format", "UDZO", path.join(output, dmg)]);
 run("hdiutil", ["verify", path.join(output, dmg)]);
 const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");

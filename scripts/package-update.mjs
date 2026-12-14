@@ -6,7 +6,9 @@ import { execFileSync } from "node:child_process";
 export function packageUpdate(app, version, output, notes, publicKey) {
   const archive = `Fangcun_${version}_aarch64.app.tar.gz`;
   const file = path.join(output, archive);
-  execFileSync("tar", ["-czf", file, "-C", path.dirname(app), path.basename(app)], {
+  // Keep the build machine's account name out of the public archive headers.
+  execFileSync("tar", ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "wheel",
+    "--no-xattrs", "-czf", file, "-C", path.dirname(app), path.basename(app)], {
     env: { ...process.env, COPYFILE_DISABLE: "1" },
   });
   const key = process.env.TAURI_SIGNING_PRIVATE_KEY_PATH || path.join(os.homedir(), ".tauri/fangcun-updater.key");
