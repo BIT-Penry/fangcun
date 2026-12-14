@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod updates;
 mod ai_service;
 mod bookmark_metadata;
 mod database;
@@ -14,7 +16,12 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(updates::Pending::default())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .manage(translation_window::TranslationWindowState::default())
         .manage(selection_bar::SelectionBarState::default())
         .setup(|app| {
@@ -44,6 +51,14 @@ pub fn run() {
             bookmark_metadata::fetch_bookmark_metadata,
             bookmark_metadata::fetch_ai_bookmark_metadata,
             bookmark_metadata::fetch_import_bookmark_metadata,
+            #[cfg(target_os = "macos")]
+            updates::check_release,
+            #[cfg(target_os = "macos")]
+            updates::download_release,
+            #[cfg(target_os = "macos")]
+            updates::install_release,
+            ai_service::seek::bookmark_keywords,
+            ai_service::seek::seek_bookmarks,
             ai_service::get_ai_service_config,
             ai_service::list_ai_models,
             ai_service::save_ai_service_config,

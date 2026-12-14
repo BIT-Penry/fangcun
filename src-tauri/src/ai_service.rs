@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+pub mod seek;
 pub mod translation;
 pub mod palettes;
 pub mod papers;
@@ -66,14 +67,52 @@ struct SavedAiService {
     api_key: String,
 }
 
-#[derive(Default)]
-struct SavedAiServiceCache {
-    initialized: bool,
-    service: Option<SavedAiService>,
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Profiles {
+    active: Option<String>,
+    services: std::collections::BTreeMap<String, SavedAiService>,
 }
 
-// Keep the decrypted key only for this process so each AI request does not reopen Keychain.
-static SAVED_AI_SERVICE_CACHE: OnceLock<Mutex<SavedAiServiceCache>> = OnceLock::new();
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceSettings {
+    #[serde(flatten)]
+    config: AiServiceConfig,
+    profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profiles: Option<std::collections::BTreeMap<String, AiServiceConfig>>,
+}
+
+impl Profiles {
+    fn legacy(service: SavedAiService) -> Self {
+        Self {
+            active: Some("legacy".into()),
+            services: [("legacy".into(), service)].into(),
+        }
+    }
+
+    fn selected(&self, id: Option<&str>) -> Option<&SavedAiService> {
+        self.services.get(id.or(self.active.as_deref())?)
+    }
+
+    fn settings(&self, include: bool) -> ServiceSettings {
+        ServiceSettings {
+            config: self.selected(None).map(|s| public_config(s, true)).unwrap_or_else(default_public_config),
+            profile_id: self.active.clone(),
+            profiles: include.then(|| self.services.iter()
+                .map(|(id, service)| (id.clone(), public_config(service, true))).collect()),
+        }
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.services.remove(id);
+        if self.active.as_deref() == Some(id) {
+            self.active = None;
+        }
+    }
+}
+
+static SAVED_AI_SERVICE_CACHE: OnceLock<Mutex<Option<Profiles>>> = OnceLock::new();
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct GeneratedBookmarkMetadata {
@@ -155,18 +194,16 @@ struct ModelEntry {
 }
 
 #[tauri::command]
-pub fn get_ai_service_config() -> Result<AiServiceConfig, String> {
-    Ok(read_saved_service()?
-        .map(|service| public_config(&service, true))
-        .unwrap_or_else(default_public_config))
+pub fn get_ai_service_config(include_profiles: Option<bool>) -> Result<ServiceSettings, String> {
+    Ok(profiles()?.as_ref().unwrap().settings(include_profiles.unwrap_or(false)))
 }
 
 #[tauri::command]
-pub async fn list_ai_models(input: AiModelListInput) -> Result<Vec<String>, String> {
+pub async fn list_ai_models(input: AiModelListInput, profile_id: Option<String>) -> Result<Vec<String>, String> {
     let provider = input.provider.trim().to_ascii_lowercase();
     let (display_name, base_url) =
         service_endpoint(&provider, &input.display_name, &input.base_url)?;
-    let current = read_saved_service()?;
+    let current = profiles()?.as_ref().unwrap().selected(profile_id.as_deref()).cloned();
     let api_key = if input.api_key.trim().is_empty() {
         current
             .filter(|saved| saved.provider == provider && saved.base_url == base_url)
@@ -206,8 +243,10 @@ pub async fn list_ai_models(input: AiModelListInput) -> Result<Vec<String>, Stri
 }
 
 #[tauri::command]
-pub async fn save_ai_service_config(input: AiServiceInput) -> Result<(), String> {
-    let current = read_saved_service()?;
+pub async fn save_ai_service_config(
+    input: AiServiceInput, profile_id: Option<String>, activate: Option<bool>,
+) -> Result<ServiceSettings, String> {
+    let current = profiles()?.as_ref().unwrap().selected(profile_id.as_deref()).cloned();
     let (provider, display_name, base_url, model, translation_model) = normalize_service(&input)?;
     let api_key = if input.api_key.trim().is_empty() {
         current
@@ -226,16 +265,22 @@ pub async fn save_ai_service_config(input: AiServiceInput) -> Result<(), String>
         api_key,
     };
     verify_service(&service).await?;
-    write_saved_service(&service)?;
-    let _ = delete_password(LEGACY_DEEPSEEK_ACCOUNT);
-    Ok(())
+    change_profiles(|all| {
+        let id = profile_id.or_else(|| all.active.clone()).unwrap_or_else(|| "legacy".into());
+        if activate.unwrap_or(true) {
+            all.active = Some(id.clone());
+        }
+        all.services.insert(id, service);
+    })
 }
 
 #[tauri::command]
-pub fn delete_ai_service_config() -> Result<(), String> {
-    delete_password(KEYCHAIN_ACCOUNT)?;
-    update_saved_service_cache(None)?;
-    delete_password(LEGACY_DEEPSEEK_ACCOUNT)
+pub fn delete_ai_service_config(profile_id: Option<String>) -> Result<ServiceSettings, String> {
+    change_profiles(|all| {
+        if let Some(id) = profile_id.or_else(|| all.active.clone()) {
+            all.remove(&id);
+        }
+    })
 }
 
 pub async fn enhance_bookmark(
@@ -1252,60 +1297,78 @@ fn delete_password(_: &str) -> Result<(), String> {
     Err("当前平台暂不支持安全保存 AI 配置".to_string())
 }
 
-fn saved_service_cache() -> &'static Mutex<SavedAiServiceCache> {
-    SAVED_AI_SERVICE_CACHE.get_or_init(|| Mutex::new(SavedAiServiceCache::default()))
+fn profiles() -> Result<std::sync::MutexGuard<'static, Option<Profiles>>, String> {
+    let mut cache = SAVED_AI_SERVICE_CACHE.get_or_init(|| Mutex::new(None))
+        .lock().map_err(|_| "AI 服务缓存不可用".to_string())?;
+    if cache.is_none() {
+        let all = if let Some(raw) = read_password(KEYCHAIN_ACCOUNT)? {
+            decode_profiles(&raw)?
+        } else if let Some(api_key) = read_password(LEGACY_DEEPSEEK_ACCOUNT)? {
+            Profiles::legacy(SavedAiService {
+                provider: "deepseek".into(),
+                display_name: "DeepSeek".into(),
+                base_url: DEEPSEEK_BASE_URL.into(),
+                model: DEEPSEEK_MODEL.into(),
+                translation_model: String::new(),
+                api_key,
+            })
+        } else {
+            Profiles::default()
+        };
+        *cache = Some(all);
+    }
+    Ok(cache)
 }
 
-fn update_saved_service_cache(service: Option<SavedAiService>) -> Result<(), String> {
-    let mut cache = saved_service_cache()
-        .lock()
-        .map_err(|_| "AI 服务缓存不可用".to_string())?;
-    cache.initialized = true;
-    cache.service = service;
-    Ok(())
+fn decode_profiles(raw: &str) -> Result<Profiles, String> {
+    serde_json::from_str(raw).or_else(|_| serde_json::from_str(raw).map(Profiles::legacy))
+        .map_err(|_| "钥匙串中的 AI 配置格式无效".to_string())
 }
 
 fn read_saved_service() -> Result<Option<SavedAiService>, String> {
-    let mut cache = saved_service_cache()
-        .lock()
-        .map_err(|_| "AI 服务缓存不可用".to_string())?;
-    if cache.initialized {
-        return Ok(cache.service.clone());
-    }
-
-    let service = read_saved_service_from_keychain()?;
-    cache.initialized = true;
-    cache.service = service.clone();
-    Ok(service)
+    Ok(profiles()?.as_ref().unwrap().selected(None).cloned())
 }
 
-fn read_saved_service_from_keychain() -> Result<Option<SavedAiService>, String> {
-    if let Some(raw) = read_password(KEYCHAIN_ACCOUNT)? {
-        return serde_json::from_str(&raw)
-            .map(Some)
-            .map_err(|_| "钥匙串中的 AI 配置格式无效".to_string());
+// Commit the whole collection before publishing it to other windows.
+fn change_profiles(change: impl FnOnce(&mut Profiles)) -> Result<ServiceSettings, String> {
+    let mut cache = profiles()?;
+    let mut next = cache.as_ref().unwrap().clone();
+    change(&mut next);
+    if next.services.is_empty() {
+        delete_password(LEGACY_DEEPSEEK_ACCOUNT)?;
+        delete_password(KEYCHAIN_ACCOUNT)?;
+    } else {
+        let value = serde_json::to_string(&next).map_err(|_| "无法保存 AI 配置".to_string())?;
+        write_password(KEYCHAIN_ACCOUNT, &value)?;
+        let _ = delete_password(LEGACY_DEEPSEEK_ACCOUNT);
     }
-    Ok(
-        read_password(LEGACY_DEEPSEEK_ACCOUNT)?.map(|api_key| SavedAiService {
-            provider: "deepseek".to_string(),
-            display_name: "DeepSeek".to_string(),
-            base_url: DEEPSEEK_BASE_URL.to_string(),
-            model: DEEPSEEK_MODEL.to_string(),
-            translation_model: String::new(),
-            api_key,
-        }),
-    )
-}
-
-fn write_saved_service(service: &SavedAiService) -> Result<(), String> {
-    let value = serde_json::to_string(service).map_err(|_| "无法保存 AI 配置".to_string())?;
-    write_password(KEYCHAIN_ACCOUNT, &value)?;
-    update_saved_service_cache(Some(service.clone()))
+    let settings = next.settings(true);
+    *cache = Some(next);
+    Ok(settings)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrates_single_service_and_keeps_keys_private_across_switches() {
+        let mut all = decode_profiles(r#"{"provider":"custom","displayName":"Gateway","baseUrl":"https://example.org/v1","model":"first","apiKey":"first-test-key"}"#).unwrap();
+        let mut other = all.selected(None).unwrap().clone();
+        other.api_key = "other-test-key".into();
+        other.display_name = "Second".into();
+        all.services.insert("second".into(), other);
+        all.active = Some("second".into());
+        let mut loaded = decode_profiles(&serde_json::to_string(&all).unwrap()).unwrap();
+        assert_eq!(loaded.selected(None).unwrap().api_key, "other-test-key");
+        assert_eq!(loaded.selected(Some("legacy")).unwrap().api_key, "first-test-key");
+        let public = serde_json::to_string(&loaded.settings(true)).unwrap();
+        assert!(!public.contains("test-key") && !public.contains("apiKey"));
+        loaded.remove("second");
+        assert!(loaded.selected(None).is_none());
+        assert!(loaded.selected(Some("legacy")).is_some());
+        assert!(decode_profiles("{}").is_err());
+    }
 
     #[test]
     fn parses_and_cleans_generated_json() {

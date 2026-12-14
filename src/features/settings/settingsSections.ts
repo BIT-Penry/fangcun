@@ -2,7 +2,7 @@ import { Database, Info, Languages, SlidersHorizontal, Sparkles } from "lucide-r
 
 export const SECTIONS = [
   { id: "general", label: "通用", icon: SlidersHorizontal,
-    description: "外观主题、默认浏览器与书签导入", aliases: "浅色 深色 暗色 夜间模式 跟随系统 Safari Chrome Edge Firefox HTML" },
+    description: "外观主题、默认浏览器与书签导入", aliases: "新手引导 重看引导 每次启动 悬停提示 hover 浅色 深色 暗色 夜间模式 跟随系统 Safari Chrome Edge Firefox HTML" },
   { id: "language", label: "语言与权限", icon: Languages,
     description: "全局划词、翻译快捷键与辅助功能权限", aliases: "选区 划词即译 划词设置 剪贴板" },
   { id: "ai", label: "智能服务", icon: Sparkles,

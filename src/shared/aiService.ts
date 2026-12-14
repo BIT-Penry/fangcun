@@ -11,7 +11,14 @@ export interface AiServiceConfig {
   translationModel?: string;
 }
 
+export interface AiSettings extends AiServiceConfig {
+  profileId?: string | null;
+  profiles?: Record<string, AiServiceConfig>;
+}
+
 export interface AiServiceInput {
+  profileId: string;
+  activate: boolean;
   provider: AiProviderId;
   displayName: string;
   baseUrl: string;
@@ -21,6 +28,7 @@ export interface AiServiceInput {
 }
 
 export interface AiModelListInput {
+  profileId?: string;
   provider: AiProviderId;
   displayName: string;
   baseUrl: string;
@@ -35,20 +43,20 @@ export interface RecognizedFormula {
   latex: string;
 }
 
-export function getAiServiceConfig(): Promise<AiServiceConfig> {
-  return invoke<AiServiceConfig>("get_ai_service_config");
+export function getAiServiceConfig(includeProfiles = false): Promise<AiSettings> {
+  return invoke<AiSettings>("get_ai_service_config", { includeProfiles });
 }
 
-export function saveAiServiceConfig(input: AiServiceInput): Promise<void> {
-  return invoke("save_ai_service_config", { input });
+export function saveAiServiceConfig({ profileId, activate, ...input }: AiServiceInput): Promise<AiSettings> {
+  return invoke("save_ai_service_config", { input, profileId, activate });
 }
 
-export function listAiModels(input: AiModelListInput): Promise<string[]> {
-  return invoke<string[]>("list_ai_models", { input });
+export function listAiModels({ profileId, ...input }: AiModelListInput): Promise<string[]> {
+  return invoke<string[]>("list_ai_models", { input, profileId });
 }
 
-export function deleteAiServiceConfig(): Promise<void> {
-  return invoke("delete_ai_service_config");
+export function deleteAiServiceConfig(profileId: string): Promise<AiSettings> {
+  return invoke("delete_ai_service_config", { profileId });
 }
 
 export function formatPromptContent(content: string): Promise<FormattedPromptContent> {

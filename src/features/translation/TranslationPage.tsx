@@ -1,3 +1,4 @@
+import { tip } from "../guide/tips";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { AppWindow, ArrowLeft, ArrowLeftRight, BookOpenText, ChevronDown, ClipboardPaste, Copy, Globe, ImageUp, Info, Languages, MousePointer2, Pin, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
@@ -403,7 +404,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
           </div>
           <div className="language-studio-right">
             <button className="button-secondary" onClick={() => void openTranslationPopup().catch((e) => setError(messageOf(e)))}><AppWindow size={15} aria-hidden="true" />打开浮窗</button>
-            <button className="button-secondary" onClick={openShortcutSettings}><SlidersHorizontal size={15} aria-hidden="true" />划词设置</button>
+            <button className="button-secondary" {...tip("selection")} onClick={openShortcutSettings}><SlidersHorizontal size={15} aria-hidden="true" />划词设置</button>
           </div>
         </header>
       )}

@@ -86,6 +86,8 @@ node scripts/package-release.mjs
 
 These scripts currently target Apple Silicon macOS. The packager requires a clean committed checkout and creates ZIP/DMG, checksums, and build metadata in `output/release/`. The DMG uses a standard Applications shortcut, without Finder layout automation. A clean CI checkout should install with the frozen pnpm lockfile first.
 
+Starting with v0.4.0, packaging signs the updater archive with `~/.tauri/fangcun-updater.key` or the key specified by `TAURI_SIGNING_PRIVATE_KEY_PATH`. Set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for a protected key. Keep the key private. Include `latest.json`, the versioned `.app.tar.gz` and its `.sig` in the same GitHub release as the installers and checksums. Update signing is independent of Apple Developer ID signing and notarization.
+
 For first-launch testing without touching the daily database, run `node scripts/build-release-app.mjs --smoke`. This uses `com.fangcun.release-smoke`; Keychain service identifiers remain unchanged, so do not change AI credentials during that test. Rebuild without `--smoke` for distribution. Upstream notice supplements and their pinned sources are documented in `docs/third-party/`.
 
 - Commit the intended source version so the installer and release source match.

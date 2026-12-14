@@ -1,3 +1,6 @@
+import { Guide, HoverTips } from "../features/guide/Guide";
+import { tip } from "../features/guide/tips";
+import { UpdateNotice } from "../features/settings/Updates";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeft, Pin, Search, SquarePen, X } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
@@ -24,7 +27,7 @@ function NavigationLink({ item }: { item: NavigationItem }) {
     <NavLink
       to={item.path}
       aria-label={item.label}
-      title={item.label}
+      {...tip(item.path)}
       end={item.path === "/"}
       className={({ isActive }) => `nav-link${isActive ? " nav-link-active" : ""}`}
     >
@@ -173,11 +176,11 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
         </div>
         <nav aria-label="主导航" className="app-navigation">
           <div className="app-navigation-utilities">
-            <button type="button" className="nav-link nav-search-button" aria-label="搜索" title="搜索 ⌘K" onClick={showSearch}>
+            <button type="button" className="nav-link nav-search-button" aria-label="搜索" {...tip("search")} onClick={showSearch}>
               <span className="nav-icon" aria-hidden="true"><Search size={18} /></span><span>搜索</span><kbd>⌘K</kbd>
             </button>
             <button type="button" className="nav-link nav-search-button" aria-label="快速添加"
-              title={canQuickAdd ? "快速添加 ⌘N" : "当前页面不支持快速添加"} disabled={!canQuickAdd} onClick={quickAdd}>
+              {...(canQuickAdd ? tip("add") : { title: "当前页面不支持快速添加" })} disabled={!canQuickAdd} onClick={quickAdd}>
               <span className="nav-icon" aria-hidden="true"><SquarePen size={18} /></span><span>快速添加</span><kbd>⌘N</kbd>
             </button>
           </div>
@@ -219,6 +222,9 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
         </nav>
       </aside>
       <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
+      <Guide />
+      <HoverTips key={location.key} />
+      <UpdateNotice />
       {notice && <div role="status" className="app-notice">{notice}</div>}
       {!notice && skillImport && (
         <div className="app-notice library-saved-notice" role="status">

@@ -1,5 +1,7 @@
+import { tip } from "../guide/tips";
+import { BookmarkFinder } from "./BookmarkFinder";
 import { type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Layers3, LayoutGrid, List, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, Tag, Trash2, Upload, X } from "lucide-react";
+import { ArrowUpDown, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Layers3, LayoutGrid, List, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, Sparkles, Tag, Trash2, Upload, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
@@ -316,6 +318,7 @@ export function BookmarksPage() {
   const [folders, setFolders] = useState<BookmarkFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [finding, setFinding] = useState(false);
   const [search, setSearch] = useSessionState("fangcun:bookmarks:search", "");
   const [folderFilter, setFolderFilter] = useSessionState("fangcun:bookmarks:folder", "");
   const [tagFilter, setTagFilter] = useSessionState("fangcun:bookmarks:tag", "");
@@ -1018,7 +1021,7 @@ export function BookmarksPage() {
         <div className="bookmark-header-actions">
           <input ref={importInput} className="sr-only" type="file" accept=".html,text/html" disabled={enrichingImport}
             aria-label="选择 Bookmark HTML 文件" onChange={(event) => void chooseImportFile(event.target.files?.[0])} />
-          <button type="button" className="button-secondary" disabled={enrichingImport} onClick={() => importInput.current?.click()}>
+          <button type="button" className="button-secondary" {...tip("import")} disabled={enrichingImport} onClick={() => importInput.current?.click()}>
             <Upload aria-hidden="true" size={16} />{enrichingImport ? "正在补全…" : "导入 HTML"}
           </button>
           <button type="button" className="button-secondary" disabled={exporting || loading || (bookmarks.length === 0 && folders.length === 0)}
@@ -1038,6 +1041,9 @@ export function BookmarksPage() {
           <input type="search" value={search} placeholder="搜索书签" title="搜索标题、网址、简介或标签"
             onChange={(event) => setSearch(event.target.value)} />
         </label>
+        <button type="button" className="button-secondary" {...tip("finder")} aria-expanded={finding} onClick={() => setFinding(!finding)}>
+          <Sparkles size={15} />智能寻签
+        </button>
         <label className="filter-field">
           <Folder aria-hidden="true" size={16} />
           <span className="sr-only">按文件夹筛选</span>
@@ -1077,6 +1083,7 @@ export function BookmarksPage() {
           <button type="button" className={view === "folders" ? "active" : ""} aria-label="文件夹视图" aria-pressed={view === "folders"} onClick={() => { if (unfiled) syncFolderSelection(""); setView("folders"); }}><Layers3 size={15} /><span>文件夹</span></button>
         </div>
       </div>
+      {finding && <BookmarkFinder items={bookmarks} folders={folderPaths} initial={search} onOpen={openBookmark} />}
       {!editor && !feedback && filtering && createdBookmark && !visibleBookmarks.includes(createdBookmark) && <div role="status" className="app-notice library-saved-notice">
         已保存，当前筛选未显示
         <button type="button" onClick={() => { setEditor(createdBookmark); setCreatedUrl(""); }}>查看</button>

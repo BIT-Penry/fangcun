@@ -1,0 +1,16 @@
+.bookmark-finder { padding: 16px 18px; margin-bottom: 18px; border: 1px solid var(--border); background: var(--surface); border-radius: 14px; font-size: 15px; }
+.finder-line, .finder-open { display: flex; align-items: center; gap: 12px; }
+.finder-line + .finder-line, .bookmark-finder [role=status] { margin-top: 12px; }
+.finder-line > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.finder-line input { background: var(--canvas); border: 1px solid var(--border); padding: 9px 12px; border-radius: 9px; }
+.finder-line button, .finder-open strong { color: var(--text); cursor: pointer; }
+.finder-line .button-primary { color: white; }
+.finder-results { max-height: 42vh; overflow: auto; }
+.finder-results .finder-line { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+.finder-open { text-align: left; color: var(--text-muted) !important; }
+.finder-open img, .finder-open svg { width: 22px; height: 22px; flex: none; }
+.finder-open span span { display: block; margin-top: 4px; }
+.finder-open:hover strong, .bookmark-toolbar button[aria-expanded=true] { color: var(--accent); }
+.bookmark-toolbar { flex-wrap: wrap; }
+.bookmark-toolbar .search-field { min-width: 152px; }
+.bookmark-toolbar button[aria-expanded] + .filter-field { min-width: 128px; }

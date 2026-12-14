@@ -4,7 +4,7 @@
 
 方寸是一款免费开源的 Mac 本地工作台，无需注册。你可以在这里统一管理书签、追踪新论文、为图表配色。
 
-**[下载 v0.3.1 · Apple 芯片 Mac（DMG）](https://github.com/BIT-Penry/fangcun/releases/download/v0.3.1/Fangcun_0.3.1_aarch64.dmg)** · [安装与升级](#安装与升级) · [使用指南](docs/usage.md)
+**[下载 v0.4.0 · Apple 芯片 Mac（DMG）](https://github.com/BIT-Penry/fangcun/releases/download/v0.4.0/Fangcun_0.4.0_aarch64.dmg)** · [安装与升级](#安装与升级) · [使用指南](docs/usage.md)
 
 **明明收藏过，到底存在哪个浏览器里了？**
 
@@ -19,6 +19,8 @@
 演示使用示例论文和简报，译文、公式识别结果及 AI 回复均为预设内容。
 
 ## 书签与提示词
+
+**忘了网站叫什么？** 在「智能寻签」里输入「从图片提取配色的网站」。方寸先在本机查找，你可以补充线索，也可以核对候选后让 AI 精选。
 
 1. **把书签放在一起。** 从各个浏览器分别导出书签 HTML 文件，在「书签 → 导入 HTML」中逐个导入。方寸保留原来的文件夹层级，导入前可以查看重复和无效链接。
 2. **指定打开方式。** 在「设置 → 通用 → 默认浏览器」中选择跟随系统，或指定 Safari、Chrome、Edge、Firefox。这个选择对方寸里的所有书签生效。
@@ -148,11 +150,11 @@
 
 ## 安装与升级
 
-当前安装包仅适用于 **Apple 芯片 Mac**。已有用户请先在「设置 → 数据与恢复」创建备份，再退出方寸。
+当前安装包仅适用于 **Apple 芯片 Mac**。从旧版升级到 v0.4.0 需手动安装。请先在「设置 → 数据与恢复」创建备份，再退出方寸。后续可在「设置 → 关于」检查更新。
 
-1. 从 [GitHub 发布页](https://github.com/BIT-Penry/fangcun/releases/tag/v0.3.1) 下载 DMG，按[安装指南](docs/usage.md#安装与升级)核对文件。
+1. 从 [GitHub 发布页](https://github.com/BIT-Penry/fangcun/releases/tag/v0.4.0) 下载 DMG，按[安装指南](docs/usage.md#安装与升级)核对文件。
 2. 打开 DMG，将「方寸」拖入「应用程序」，再从那里启动。
 
-> v0.3.1 未经 Apple Developer ID 签名和公证。若 macOS 无法验证开发者，请查看[首次打开指引](docs/usage.md#首次打开时提示无法验证开发者)。若提示应用已损坏或含有恶意软件，请停止安装。
+> v0.4.0 未经 Apple Developer ID 签名和公证。若 macOS 无法验证开发者，请查看[首次打开指引](docs/usage.md#首次打开时提示无法验证开发者)。若提示应用已损坏或含有恶意软件，请停止安装。
 
 [常用快捷键](docs/usage.md#常用快捷键) · [反馈问题](https://github.com/BIT-Penry/fangcun/issues/new/choose) · [从源码运行](docs/usage.md#从源码运行) · [开发指南](docs/development.md) · [MIT 许可](LICENSE)

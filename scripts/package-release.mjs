@@ -1,4 +1,5 @@
 // Package only the final app; never copy a user's installed app or data directory.
+import { packageUpdate } from "./package-update.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -46,6 +47,9 @@ fs.writeFileSync(path.join(output, "BUILD_INFO.json"), JSON.stringify({
   executableSha256: crypto.createHash("sha256").update(executable).digest("hex"),
   validationScope: `See docs/releases/v${version}.md; packaging checks do not imply runtime or legal certification.`,
 }, null, 2) + "\n");
-const assets = [zip, dmg, "THIRD_PARTY_NOTICES.txt", "notice-review.json", "BUILD_INFO.json"];
+const config = JSON.parse(fs.readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+const notes = fs.readFileSync(path.join(root, "docs/releases/v" + version + ".md"), "utf8").split("\n\n")[1].trim();
+const updates = packageUpdate(app, version, output, notes, config.plugins.updater.pubkey);
+const assets = [zip, dmg, ...updates, "THIRD_PARTY_NOTICES.txt", "notice-review.json", "BUILD_INFO.json"];
 fs.writeFileSync(path.join(output, "SHA256SUMS.txt"), assets.map((name) => `${hash(path.join(output, name))}  ${name}`).join("\n") + "\n");
 console.log(`Created ${zip}, ${dmg}, checksums and build metadata. Staging directory retained: ${stage}`);

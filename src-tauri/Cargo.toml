@@ -1,6 +1,6 @@
 [package]
 name = "fangcun"
-version = "0.3.1"
+version = "0.4.0"
 license = "MIT"
 description = "A local-first personal desktop workspace"
 authors = ["Fangcun contributors"]
@@ -39,3 +39,5 @@ security-framework = "3.7"
 core-foundation = "0.10"
 tauri-plugin-global-shortcut = "=2.3.2"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "ef6e3090a6083c653955ca0b6e7f6c6ae1453d40" }
+semver = "1"
+tauri-plugin-updater = "2"

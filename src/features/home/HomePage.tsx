@@ -1,3 +1,4 @@
+import { tip } from "../guide/tips";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
@@ -478,7 +479,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
           </time>
         </h1>
         <div className="home-actions">
-          <button type="button" className="home-search-trigger" onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}>
+          <button type="button" className="home-search-trigger" {...tip("search")} onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}>
             <Search size={17} /><span>搜索资料、工具和设置</span><kbd>⌘ K</kbd>
           </button>
           <div className="home-quick" ref={quickRef} onKeyDown={(event) => {
@@ -487,7 +488,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
               quickRef.current?.querySelector("button")?.focus();
             }
           }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setQuickOpen(false); }}>
-            <button type="button" className="button-primary" aria-expanded={quickOpen} onClick={() => setQuickOpen(!quickOpen)}>
+            <button type="button" className="button-primary" {...tip("add")} aria-expanded={quickOpen} onClick={() => setQuickOpen(!quickOpen)}>
               <Plus size={16} />快速添加<ChevronDown size={14} />
             </button>
             {quickOpen && <div className="home-quick-actions">
@@ -544,11 +545,11 @@ export function HomePage({ repository }: { repository: HomeStore }) {
       {actionNote && <p role="status" className="app-notice">{actionNote}</p>}
       <div className="home-secondary-row" id="home-secondary">
         <div className="home-extras">
-          <button id="home-news-title" aria-expanded={options.news && !papersOpen} onClick={() => {
+          <button id="home-news-title" {...tip("news")} aria-expanded={options.news && !papersOpen} onClick={() => {
             if (papersOpen) setPapersOpen(false);
             if (!papersOpen || !options.news) toggleOption("news");
           }}><Rss size={15} />每日简报</button>
-          <button id="home-papers-title" aria-label="论文追踪" aria-expanded={!!papersOpen} onClick={() => {
+          <button id="home-papers-title" {...tip("papers")} aria-label="论文追踪" aria-expanded={!!papersOpen} onClick={() => {
             setPapersOpen(!papersOpen);
             if (!papersOpen) requestAnimationFrame(() => document.getElementById("home-secondary")?.scrollIntoView?.({ block: "start" }));
           }}><BookOpen size={15} />论文追踪{unread > 0 && <span className="paper-badge">{unread > 99 ? "99+" : unread}</span>}</button>

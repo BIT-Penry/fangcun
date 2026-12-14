@@ -1,0 +1,13 @@
+.selection-switch {
+  display: grid; place-items: center; width: 88px; height: 34px; border: 0; padding: 0; background: transparent;
+  border-radius: 9px; cursor: pointer;
+}
+.selection-switch::before, .selection-switch::after { content: ""; grid-area: 1 / 1; border-radius: 20px; }
+.selection-switch::before { width: 40px; height: 24px; background: color-mix(in srgb, var(--text-muted) 48%, var(--surface)); }
+.selection-switch::after { width: 20px; height: 20px; background: white; box-shadow: 0 1px 3px #0003; transform: translateX(-8px); }
+.selection-switch[aria-checked=true]::before { background: var(--accent); }
+.selection-switch[aria-checked=true]::after { transform: translateX(8px); }
+.selection-switch:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: no-preference) {
+  .selection-switch::after { transition: transform 140ms; }
+}

@@ -1,3 +1,4 @@
+import { tip } from "../guide/tips";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkPlus, BookOpen, Check, ChevronDown, ExternalLink, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
@@ -246,7 +247,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
           onClick={() => { setEditing(selected); setError(""); }}><Pencil size={16} /></button>}
         <button aria-label="刷新论文" title={selected ? "刷新当前订阅" : "刷新全部订阅"} disabled={!!refreshing}
           className="icon-button" onClick={() => void refresh(visible)}><RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /></button>
-        <button className="button-primary" disabled={!!refreshing} onClick={() => { setError(""); setEditing("new"); }}><Plus size={15} />新建订阅</button>
+        <button className="button-primary" {...tip("subscribe")} disabled={!!refreshing} onClick={() => { setError(""); setEditing("new"); }}><Plus size={15} />新建订阅</button>
       </div>
       {(!!refreshing || papers.length > 0 || showingRelated || partial.length > 0) && <div className="paper-row paper-count" role="status">
         {refreshing ? <span>正在检索 arXiv「{topics.find((t) => t.id === refreshing)?.name}」…{showingRelated && " · 相关论文"}</span>

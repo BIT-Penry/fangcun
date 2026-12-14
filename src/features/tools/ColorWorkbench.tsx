@@ -1,3 +1,4 @@
+import { tip } from "../guide/tips";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, Copy, Plus, Shuffle, Sparkles, Trash2 } from "lucide-react";
@@ -182,7 +183,7 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
           onChange={e => setColors(completePalette(colors, Number(e.target.value), family))}>
           {counts.map(n => <option key={n} value={n}>{n} 色</option>)}
         </select>
-        <button className="button-secondary" aria-expanded={ai === "open"}
+        <button className="button-secondary" {...tip("palette")} aria-expanded={ai === "open"}
           onClick={() => setAi(ai === "open" ? "closed" : "open")}>
           <Sparkles size={16} />AI 推荐
         </button>

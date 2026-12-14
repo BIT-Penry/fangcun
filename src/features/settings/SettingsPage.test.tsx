@@ -8,7 +8,7 @@ import { RESTORE_RECEIPT, type BackupService } from "./BackupService";
 import { SettingsPage } from "./SettingsPage";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
 import { getLegacyBackupName } from "../../shared/db/database";
-import { getAiServiceConfig, listAiModels, saveAiServiceConfig } from "../../shared/aiService";
+import { deleteAiServiceConfig, getAiServiceConfig, listAiModels, saveAiServiceConfig, type AiServiceInput } from "../../shared/aiService";
 
 vi.mock("../../shared/db/database", () => ({ getLegacyBackupName: vi.fn(() => null) }));
 
@@ -20,7 +20,10 @@ vi.mock("../../shared/aiService", () => ({
     baseUrl: "https://api.deepseek.com",
     model: "deepseek-v4-flash",
   }),
-  saveAiServiceConfig: vi.fn().mockResolvedValue(undefined),
+  saveAiServiceConfig: vi.fn(async ({ profileId, provider, model, displayName, baseUrl, translationModel }: AiServiceInput) => {
+    const config = { configured: true, provider, model, displayName, baseUrl, translationModel };
+    return { ...config, profileId, profiles: { [profileId]: config } };
+  }),
   listAiModels: vi.fn().mockResolvedValue([]),
   deleteAiServiceConfig: vi.fn().mockResolvedValue(undefined),
 }));
@@ -165,6 +168,7 @@ describe("SettingsPage", () => {
     await user.type(screen.getByLabelText("API Key"), "test-preset-key");
     await user.click(screen.getByRole("button", { name: "验证并启用" }));
     await waitFor(() => expect(saveAiServiceConfig).toHaveBeenCalledWith({
+      activate: true, profileId: expect.any(String),
       provider: "custom", displayName: name, baseUrl, model: "account-model", apiKey: "test-preset-key",
     }));
   });
@@ -184,17 +188,74 @@ describe("SettingsPage", () => {
   });
 
   it("preserves an existing custom gateway when switching back from a preset", async () => {
-    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ configured: true, provider: "custom", displayName: "ZGCA", baseUrl: "https://gateway.example/v1", model: "saved-model" });
+    const gateway = { configured: true, provider: "custom" as const, displayName: "ZGCA", baseUrl: "https://gateway.example/v1", model: "saved-model" };
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ ...gateway, profileId: "legacy", profiles: { legacy: gateway } });
     const user = userEvent.setup();
     renderAiSettings();
     await screen.findByText("已启用 ZGCA");
     await user.click(screen.getByRole("radio", { name: "Qwen" }));
     expect(screen.getByRole("button", { name: "获取模型" })).toBeDisabled();
-    await user.click(screen.getByRole("radio", { name: "自定义" }));
+    await user.click(screen.getByRole("radio", { name: "ZGCA" }));
     expect(screen.getByLabelText("服务名称")).toHaveValue("ZGCA");
     expect(screen.getByLabelText("Base URL")).toHaveValue("https://gateway.example/v1");
     expect(screen.getByLabelText("模型")).toHaveValue("saved-model");
     expect(screen.getByRole("button", { name: "获取模型" })).toBeEnabled();
+  });
+
+  it("previews initials and remembers a background per gateway without verifying again", async () => {
+    vi.stubGlobal("localStorage", window.sessionStorage);
+    try {
+      const one = { configured: true, provider: "custom" as const, displayName: "zgca", baseUrl: "https://example.org/v1", model: "main" };
+      const two = { ...one, displayName: "星河" };
+      vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ ...one, profileId: "one", profiles: { one, two } });
+      const user = userEvent.setup();
+      renderAiSettings();
+      await screen.findByText("已启用 zgca");
+      expect(screen.getAllByText("Z")).toHaveLength(2);
+      await user.click(screen.getByRole("button", { name: "松青" }));
+      await user.click(screen.getByRole("radio", { name: "星河" }));
+      expect(screen.getAllByText("星")).toHaveLength(2);
+      expect(screen.getByRole("button", { name: "朱砂" })).toHaveAttribute("aria-pressed", "true");
+      await user.click(screen.getByRole("radio", { name: "zgca" }));
+      expect(screen.getByRole("button", { name: "松青" })).toHaveAttribute("aria-pressed", "true");
+      await user.click(screen.getByRole("radio", { name: "自定义" }));
+      await user.type(screen.getByLabelText("服务名称"), "  方寸");
+      expect(screen.getByText("方")).toBeVisible();
+      expect(saveAiServiceConfig).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("saves a separate gateway, recalls its model and deletes only that card", async () => {
+    const mini = { configured: true, provider: "custom" as const, displayName: "MiniMax", baseUrl: "https://api.minimaxi.com/v1", model: "mini" };
+    const active = { ...mini, profileId: "legacy", profiles: { legacy: mini } };
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce(active);
+    vi.mocked(saveAiServiceConfig).mockImplementationOnce(async ({ profileId, displayName, model, baseUrl }) =>
+      ({ ...active, profiles: { legacy: mini, [profileId]: { ...mini, displayName, model, baseUrl } } }));
+    const user = userEvent.setup();
+    renderAiSettings();
+    await user.click(await screen.findByRole("radio", { name: "自定义" }));
+    await user.type(screen.getByLabelText("服务名称"), "ZGCA");
+    await user.type(screen.getByLabelText("Base URL"), "https://gateway.example/v1");
+    await user.type(screen.getByLabelText("模型"), "gateway-model");
+    await user.type(screen.getByLabelText("API Key"), "test-key");
+    await user.click(screen.getByRole("button", { name: "仅保存" }));
+    const { profileId, activate } = vi.mocked(saveAiServiceConfig).mock.calls[0][0];
+    expect(activate).toBe(false);
+    expect(profileId).not.toBe("legacy");
+    await user.click(screen.getByRole("radio", { name: "MiniMax" }));
+    await user.click(screen.getByRole("radio", { name: "ZGCA" }));
+    expect(screen.getByLabelText("模型")).toHaveValue("gateway-model");
+    expect(screen.getByLabelText("API Key")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "验证并启用" })).toBeEnabled();
+    await user.type(screen.getByLabelText("Base URL"), "/changed");
+    expect(screen.getByRole("button", { name: "验证并启用" })).toBeDisabled();
+    vi.mocked(deleteAiServiceConfig).mockResolvedValueOnce(active);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "删除 AI 服务配置" }));
+    confirm.mockRestore();
+    expect(deleteAiServiceConfig).toHaveBeenCalledWith(profileId);
+    expect(screen.queryByRole("radio", { name: "ZGCA" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "MiniMax" })).toBeChecked();
   });
 
   it("disables theme choices while persisting a selection", async () => {
@@ -320,7 +381,6 @@ describe("SettingsPage", () => {
       baseUrl: "https://api.deepseek.com",
       model: "deepseek-v4-flash",
     });
-    vi.mocked(saveAiServiceConfig).mockResolvedValueOnce(undefined);
     renderAiSettings();
 
     expect(await screen.findByText("尚未配置 AI 服务")).toBeInTheDocument();
@@ -333,6 +393,7 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "验证并启用" }));
 
     await waitFor(() => expect(saveAiServiceConfig).toHaveBeenCalledWith({
+      activate: true, profileId: expect.any(String),
       provider: "kimi",
       displayName: "Kimi",
       baseUrl: "https://api.moonshot.cn/v1",
@@ -343,9 +404,8 @@ describe("SettingsPage", () => {
   });
 
   it("lets Kimi explicitly follow the main model and switch back to the legacy fast default", async () => {
-    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({
-      configured: true, provider: "kimi", displayName: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k3",
-    });
+    const kimi = { configured: true, provider: "kimi" as const, displayName: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k3" };
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ ...kimi, profileId: "kimi", profiles: { kimi } });
     const user = userEvent.setup();
     renderAiSettings();
     expect(await screen.findByRole("radio", { name: "快速模型" })).toBeChecked();
@@ -362,9 +422,8 @@ describe("SettingsPage", () => {
   });
 
   it("preserves old Kimi non-default primary models and requires an ID for a custom translation model", async () => {
-    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({
-      configured: true, provider: "kimi", displayName: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "other-model",
-    });
+    const kimi = { configured: true, provider: "kimi" as const, displayName: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "other-model" };
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ ...kimi, profileId: "kimi", profiles: { kimi } });
     const user = userEvent.setup();
     renderAiSettings();
     expect(await screen.findByRole("radio", { name: "跟随主模型" })).toBeChecked();
@@ -393,6 +452,7 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "验证并启用" }));
 
     await waitFor(() => expect(saveAiServiceConfig).toHaveBeenCalledWith({
+      activate: true, profileId: expect.any(String),
       provider: "custom",
       displayName: "本地网关",
       baseUrl: "http://127.0.0.1:11434/v1",
@@ -440,6 +500,7 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "验证并启用" }));
 
     await waitFor(() => expect(saveAiServiceConfig).toHaveBeenCalledWith({
+      activate: true, profileId: expect.any(String),
       provider: "custom",
       displayName: "ZCGA",
       baseUrl: "https://zcga.example/v1",

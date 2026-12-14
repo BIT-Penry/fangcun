@@ -23,7 +23,7 @@
 .preferences-nav a:hover { color: var(--text); }
 .preferences-nav a[aria-current] { border-color: currentColor; color: var(--accent); font-weight: 650; }
 .preferences-body { max-width: 880px; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
-.preferences-body:not(#ai) {
+.preferences-body:not(#ai, #about) {
   margin-top: 18px;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -48,7 +48,7 @@
 .preference-help[open] { padding-bottom: 16px; }
 .preferences-body .preference-help p { max-width: none; text-wrap: pretty; }
 .preference-help > .preferences-coverage { margin-top: 0; }
-.preferences-body > * + * { border-top: 1px solid var(--border); }
+.preferences-body:not(#about) > * + * { border-top: 1px solid var(--border); }
 .preference-row { display: flex; align-items: center; justify-content: space-between; gap: 14px 24px; }
 .preference-row > :first-child { min-width: 0; }
 .preference-row > :nth-child(2) { flex-shrink: 0; }
@@ -61,7 +61,7 @@
 .preferences-body :is(.button-primary, .button-secondary) { min-height: 36px; padding-inline: 12px; text-decoration: none; white-space: nowrap; }
 .preferences-actions, .preferences-path, .preferences-product { display: flex; align-items: center; gap: 10px; }
 .preference-block > .preferences-actions, .preferences-path { margin: 14px 0 10px; }
-.preferences-body :is(select, input:not([type="radio"])) {
+.preferences-body :is(select, input:not([type="radio"], [type="checkbox"])) {
   min-width: 0;
   width: 100%;
   min-height: 36px;
@@ -145,10 +145,53 @@
 .preferences-body p.success { user-select: text; }
 .preferences-path code { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-muted); }
 .preferences-body .preferences-legacy { color: var(--text); }
-.preferences-product { gap: 14px; }
-.preferences-product img { width: 60px; height: 60px; }
+#about { margin-top: 18px; display: grid; gap: 16px; }
+#about > :is(.preferences-product, .about-updates, .about-links) {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+}
+.preferences-product { position: relative; isolation: isolate; gap: 16px; padding: 22px; min-height: 126px; }
+.preferences-product::before {
+  content: ""; position: absolute; z-index: -1; inset: 0 0 0 42%; border-radius: inherit;
+  background: url("/home-river.svg") right center / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 38%);
+}
+:root[data-theme="dark"] .preferences-product::before { opacity: .78; }
+.preferences-product img { width: 72px; height: 72px; }
+.preferences-product > div { max-width: 45%; }
+.preferences-product h2 { font-size: 22px; }
+.about-version, .about-version button, .about-option, .about-links a { display: flex; align-items: center; }
+.about-version { gap: 0 12px; margin-top: 3px; color: var(--text-muted); flex-wrap: wrap; }
+.about-version button { gap: 6px; color: var(--accent); font-weight: 600; min-height: 30px; cursor: pointer; }
+.about-version button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.about-version button:disabled { cursor: wait; opacity: .6; }
+.about-updates { padding: 0 22px; }
+.about-updates > * + * { border-top: 1px solid var(--border); }
+.about-update-status, .about-updates > .error { padding-block: 14px; }
+.about-update-status p { white-space: pre-wrap; max-width: none; }
+.about-update-status p:first-child { margin: 0; }
+.about-option { gap: 12px; min-height: 62px; font-size: 15px; font-weight: 550; cursor: pointer; }
+.about-option svg, .about-links svg { color: var(--text-muted); }
+.about-option span:first-of-type { margin-right: auto; }
+.about-frequency { color: var(--text-muted); font-size: 14px; font-weight: 400; }
+.about-option .selection-switch { width: 40px; }
+.about-links { display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px 0; }
+.about-links a { justify-content: center; gap: 8px; min-height: 34px; font-size: 15px; }
+.about-links a + a { border-left: 1px solid var(--border); }
+.about-links a:hover, .about-links a:hover svg, .about-option:hover svg { color: var(--accent); }
+#feedback-privacy { margin: -8px 0 0; justify-self: end; visibility: hidden; }
+.about-links:has(a[aria-describedby]:is(:focus, :hover)) + #feedback-privacy { visibility: visible; }
 @media (max-width: 800px) {
   .preferences-nav svg { display: none; }
   .preference-row, .preferences-actions { flex-wrap: wrap; }
   .preferences-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.provider-logo-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.provider-logo-editor label:focus-within { outline: 2px solid var(--accent); }
+.provider-grid label > span:nth-of-type(2) { overflow: hidden; text-overflow: ellipsis; }
+
+.provider-initial { font-size: 20px; font-weight: 700; line-height: 1; }
+.provider-colors { display: flex; gap: 8px; margin-inline: 4px 8px; }
+.provider-colors button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgb(0 0 0 / 7%); cursor: pointer; }
+.provider-colors button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px currentColor; }
+.provider-colors button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }

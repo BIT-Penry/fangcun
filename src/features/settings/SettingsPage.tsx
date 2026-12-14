@@ -1,7 +1,9 @@
+import { tip } from "../guide/tips";
+import { Guide } from "../guide/Guide";
+import { UpdateSettings } from "./Updates";
 import { useEffect, useState } from "react";
-import { Archive, Check, ChevronDown, ChevronRight, Clipboard, ExternalLink, FileInput, ListRestart, Monitor, Moon, RotateCcw, SlidersVertical, Sun, Trash2 } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, Clipboard, Code2, FileInput, FileText, MessageSquare, ListRestart, Monitor, Moon, RotateCcw, SlidersVertical, Sun, Trash2 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
-import appIcon from "../../../src-tauri/icons/128x128.png";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { useTheme } from "../../app/theme/ThemeProvider";
 import type { ThemePreference } from "../../app/theme/theme";
@@ -11,10 +13,25 @@ import { BackupCoverage, RestoreDialog } from "./BackupDetails";
 import { getLegacyBackupName } from "../../shared/db/database";
 import { openExternalUrl } from "../../shared/openExternal";
 import type { BrowserPreference } from "../../shared/openExternal";
-import { deleteAiServiceConfig, getAiServiceConfig, listAiModels, saveAiServiceConfig, type AiProviderId, type AiServiceConfig } from "../../shared/aiService";
+import { deleteAiServiceConfig, getAiServiceConfig, listAiModels, saveAiServiceConfig, type AiProviderId, type AiServiceConfig, type AiSettings } from "../../shared/aiService";
 import { AI_PRESETS, KIMI_FAST_MODEL, KIMI_MAIN_MODEL, presetForConfig, textModelMode, type TextModelMode } from "./aiPresets";
 import { SECTIONS } from "./settingsSections";
+import { iconColors, providerLogo, readIconColor, readLogo, storeIconColor, storeLogo } from "./providerLogo";
 import "./settings.css";
+
+function ServiceInitial({ name, tone }: { name: string; tone: typeof iconColors[number] }) {
+  const initial = Array.from(name.trim())[0]?.toUpperCase();
+  return <span className="provider-symbol provider-initial" aria-hidden="true"
+    style={{ backgroundColor: tone.background, color: tone.color }}>
+    {initial || <SlidersVertical size={20} />}
+  </span>;
+}
+
+function cardId(id: string, config: AiServiceConfig) {
+  if (id !== "legacy") return id;
+  const preset = presetForConfig(config);
+  return preset === "custom" ? id : preset;
+}
 
 const PROJECT_URL = "https://github.com/BIT-Penry/fangcun";
 const SAVE_LABEL = { idle: "", saving: "保存中…", saved: "已保存", error: "保存失败" };
@@ -56,7 +73,18 @@ export function SettingsPage() {
   const [aiTranslationModel, setAiTranslationModel] = useState("");
   const [kimiMode, setKimiMode] = useState<TextModelMode>("fast");
   const [aiKey, setAiKey] = useState("");
-  const [savedAiConfig, setSavedAiConfig] = useState<AiServiceConfig | null>(null);
+  const [savedAiConfig, setSavedAiConfig] = useState<AiSettings | null>(null);
+  const [tone, setTone] = useState(iconColors[0]);
+  const [logo, setLogo] = useState("");
+  const [loadingLogo, setLoadingLogo] = useState(false);
+  const profiles = Object.entries(savedAiConfig?.profiles ?? {}).map(([id, config]) =>
+    ({ id, config, card: cardId(id, config) }));
+  const selected = profiles.find((entry) => entry.card === aiPreset);
+  const customCards = profiles.filter(({ card }) => !AI_PRESETS.some((preset) => preset.id === card));
+  const options: (typeof AI_PRESETS[number] & { logo?: string; tone?: typeof iconColors[number] })[] = [...AI_PRESETS.filter((preset) => preset.id !== "custom"),
+    ...customCards.map(({ id, card, config }) => ({
+      id: card, label: config.displayName, domain: config.baseUrl, icon: "", logo: readLogo(id), tone: readIconColor(id), ...config,
+    })), AI_PRESETS.find((preset) => preset.id === "custom")!];
   const [aiStatus, setAiStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
   const [aiMessage, setAiMessage] = useState("正在检查钥匙串…");
   const [aiModels, setAiModels] = useState<string[]>([]);
@@ -94,12 +122,15 @@ export function SettingsPage() {
     let active = true;
     setAiStatus("loading");
     setAiMessage("正在检查钥匙串…");
-    void getAiServiceConfig()
+    void getAiServiceConfig(true)
       .then((config) => {
         if (!active) return;
         setSavedAiConfig(config);
         setAiProvider(config.provider);
-        setAiPreset(presetForConfig(config));
+        const card = config.profileId ? cardId(config.profileId, config) : presetForConfig(config);
+        setAiPreset(card);
+        setTone(readIconColor(config.profileId));
+        setLogo(config.profileId ? readLogo(config.profileId) : "");
         setAiDisplayName(config.displayName);
         setAiBaseUrl(config.baseUrl);
         setAiModel(config.model);
@@ -123,8 +154,11 @@ export function SettingsPage() {
 
   const selectAiProvider = (id: string) => {
     if (id === aiPreset) return;
-    const option = AI_PRESETS.find((candidate) => candidate.id === id)!;
-    const saved = savedAiConfig?.configured && presetForConfig(savedAiConfig) === id ? savedAiConfig : null;
+    const option = options.find((candidate) => candidate.id === id)!;
+    const profile = profiles.find((entry) => entry.card === id);
+    const saved = profile?.config;
+    setTone(readIconColor(profile?.id));
+    setLogo(profile ? readLogo(profile.id) : "");
     setAiPreset(id);
     setAiProvider(saved?.provider ?? option.provider);
     setAiDisplayName(saved?.displayName ?? (id === "custom" ? "" : option.label));
@@ -144,7 +178,7 @@ export function SettingsPage() {
     setAiStatus("idle");
     setAiMessage(`正在读取${aiDisplayName || "自定义服务"}的模型…`);
     try {
-      const models = await listAiModels({ provider: aiProvider, displayName: aiDisplayName, baseUrl: aiBaseUrl, apiKey: aiKey });
+      const models = await listAiModels({ profileId: selected?.id, provider: aiProvider, displayName: aiDisplayName, baseUrl: aiBaseUrl, apiKey: aiKey });
       setAiModels(models);
       if (!models.includes(aiModel.trim())) setAiModel(models[0]);
       setAiMessage(`已读取 ${models.length} 个可用模型`);
@@ -161,13 +195,15 @@ export function SettingsPage() {
   const textModel = aiProvider === "kimi" && kimiMode === "fast" ? KIMI_FAST_MODEL
     : aiProvider === "kimi" && kimiMode === "main" ? mainModel : aiTranslationModel.trim();
 
-  const saveAiService = async () => {
+  const saveAiService = async (activate = true) => {
     setAiStatus("saving");
     setAiMessage(`正在验证${aiDisplayName || "自定义服务"}连接…`);
     try {
       const translationModel = aiProvider === "kimi" && kimiMode === "fast" && mainModel === KIMI_MAIN_MODEL
         ? "" : textModel;
+      const profileId = selected?.id ?? (aiPreset === "custom" ? crypto.randomUUID() : aiPreset);
       const payload = {
+        profileId, activate,
         provider: aiProvider,
         displayName: aiDisplayName,
         baseUrl: aiBaseUrl,
@@ -175,20 +211,19 @@ export function SettingsPage() {
         apiKey: aiKey,
         ...(translationModel || savedAiConfig?.translationModel ? { translationModel } : {}),
       };
-      await saveAiServiceConfig(payload);
-      const displayName = aiDisplayName.trim();
-      const config: AiServiceConfig = {
-        configured: true,
-        provider: aiProvider,
-        displayName,
-        baseUrl: aiBaseUrl.trim().replace(/\/$/, ""),
-        model: mainModel,
-        ...(translationModel ? { translationModel } : {}),
-      };
-      setSavedAiConfig(config);
+      const updated = await saveAiServiceConfig(payload);
+      const config = updated.profiles?.[profileId];
+      if (!config) throw new Error("未能读取保存的服务，请重新打开设置");
+      setSavedAiConfig(updated);
+      setAiPreset(cardId(profileId, config));
+      setAiBaseUrl(config.baseUrl);
+      setAiDisplayName(config.displayName);
       setAiKey("");
-      setAiStatus("saved");
-      setAiMessage(`连接成功，已启用 ${displayName}`);
+      const logoSaved = readLogo(profileId) === logo || storeLogo(profileId, logo);
+      const ok = logoSaved && (readIconColor(profileId) === tone || storeIconColor(profileId, tone));
+      setAiStatus(ok ? "saved" : "error");
+      setAiMessage(!ok ? "配置已保存，图标保存失败" : activate
+        ? `连接成功，已启用 ${config.displayName}` : `已保存 ${config.displayName}`);
     } catch (error) {
       setAiStatus("error");
       setAiMessage(error instanceof Error ? error.message : String(error));
@@ -196,15 +231,25 @@ export function SettingsPage() {
   };
 
   const removeAiService = async () => {
-    if (!window.confirm(`删除已保存的 ${savedAiConfig?.displayName} 配置和 API Key？之后将无法使用智能整理和公式识别。`)) return;
+    if (!selected || !window.confirm(`删除「${selected.config.displayName}」及其 API Key？${selected.id === savedAiConfig?.profileId ? "当前智能服务将停用。" : ""}`)) return;
     setAiStatus("saving");
-    setAiMessage("正在删除 AI 配置…");
     try {
-      await deleteAiServiceConfig();
+      const updated = await deleteAiServiceConfig(selected.id);
+      storeLogo(selected.id, "");
+      storeIconColor(selected.id);
+      setSavedAiConfig(updated);
+      setAiPreset(updated.profileId ? cardId(updated.profileId, updated) : presetForConfig(updated));
+      setTone(readIconColor(updated.profileId));
+      setLogo(updated.profileId ? readLogo(updated.profileId) : "");
+      setAiProvider(updated.provider);
+      setAiDisplayName(updated.displayName);
+      setAiBaseUrl(updated.baseUrl);
+      setAiModel(updated.model);
+      loadTextModel(updated);
+      setAiModels([]);
       setAiKey("");
-      setSavedAiConfig((current) => current ? { ...current, configured: false } : null);
       setAiStatus("idle");
-      setAiMessage("已从 macOS 钥匙串删除 AI 配置");
+      setAiMessage(`已删除 ${selected.config.displayName}`);
     } catch (error) {
       setAiStatus("error");
       setAiMessage(error instanceof Error ? error.message : String(error));
@@ -269,9 +314,8 @@ export function SettingsPage() {
 
   const normalizedAiBaseUrl = aiBaseUrl.trim().replace(/\/$/, "");
   const canReuseAiKey = Boolean(
-    savedAiConfig?.configured
-    && savedAiConfig.provider === aiProvider
-    && savedAiConfig.baseUrl === normalizedAiBaseUrl,
+    selected && selected.config.provider === aiProvider
+    && selected.config.baseUrl === normalizedAiBaseUrl,
   );
   const aiFormComplete = Boolean(
     mainModel
@@ -284,7 +328,7 @@ export function SettingsPage() {
     && (aiKey.trim() || canReuseAiKey),
   );
 
-  const aiBusy = aiStatus === "loading" || aiStatus === "saving" || aiModelsLoading;
+  const aiBusy = loadingLogo || aiStatus === "loading" || aiStatus === "saving" || aiModelsLoading;
   const retryInfo = infoFailed && <button type="button" className="button-secondary" onClick={readAppInfo}>重新读取</button>;
 
   return (
@@ -292,7 +336,7 @@ export function SettingsPage() {
       <header className="bookmarks-header"><h1>设置</h1></header>
       <nav className="preferences-nav" aria-label="设置分类">
         {SECTIONS.map(({ id, label, icon: Icon }) => (
-          <Link key={id} to={`/settings#${id}`} aria-current={id === section.id ? "page" : undefined}>
+          <Link key={id} {...(id === "ai" ? tip("ai") : {})} to={`/settings#${id}`} aria-current={id === section.id ? "page" : undefined}>
             <Icon size={16} aria-hidden="true" />{label}
           </Link>
         ))}
@@ -325,6 +369,7 @@ export function SettingsPage() {
               {BROWSER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </div>
+          <Guide manual />
           <div className="preference-row">
             <h2>浏览器书签</h2>
             <Link className="button-secondary" to="/bookmarks?import=1" title="导入 HTML 文件，检查重复和无效链接"><FileInput aria-hidden="true" size={15} />导入书签</Link>
@@ -355,15 +400,19 @@ export function SettingsPage() {
             </div>
             <fieldset className="provider-grid" disabled={aiBusy || !savedAiConfig}>
               <legend className="sr-only">服务商</legend>
-              {AI_PRESETS.map((option) => (
+              {options.map((option) => (
                 <label key={option.id} title={option.domain}>
                   <input className="sr-only" type="radio" name="ai-provider" value={option.id}
                     checked={aiPreset === option.id} onChange={() => selectAiProvider(option.id)} />
-                  <span className="provider-symbol">
-                    {option.icon
+                  {option.tone && !option.logo
+                    ? <ServiceInitial name={option.label} tone={option.tone} />
+                    : <span className="provider-symbol">
+                    {option.logo
+                      ? <img src={option.logo} alt="" />
+                      : option.icon
                       ? <img src={`/provider-icons/${option.icon}.svg`} alt="" />
                       : <SlidersVertical size={21} aria-hidden="true" />}
-                  </span>
+                  </span>}
                   <span>{option.label}</span>
                   <Check className="provider-check" size={13} strokeWidth={2.6} aria-hidden="true" />
                 </label>
@@ -373,15 +422,49 @@ export function SettingsPage() {
           {savedAiConfig && (
             <div className="preference-block provider-connection">
               <div className="provider-heading">
-                <h2>{AI_PRESETS.find((item) => item.id === aiPreset)?.label} 连接配置</h2>
+                <h2>{options.find((item) => item.id === aiPreset)?.label} 连接配置</h2>
                 {aiProvider === "custom" ? <span>OpenAI 兼容接口</span> : <code>{aiBaseUrl}</code>}
               </div>
+              {(aiPreset === "custom" || customCards.some((entry) => entry.card === aiPreset)) &&
+                <div className="provider-logo-editor">
+                  {logo ? <span className="provider-symbol"><img src={logo} alt="服务图标" /></span> : <>
+                    <ServiceInitial name={aiDisplayName} tone={tone} />
+                    <div className="provider-colors" role="group" aria-label="图标底色">
+                      {iconColors.map((item) => <button key={item.name} type="button" disabled={aiBusy}
+                        aria-label={item.name} title={item.name} aria-pressed={tone === item}
+                        style={{ backgroundColor: item.background, color: item.color }}
+                        onClick={() => {
+                          if (selected && !storeIconColor(selected.id, item)) {
+                            setAiStatus("error");
+                            setAiMessage("无法保存图标底色");
+                            return;
+                          }
+                          setTone(item);
+                        }}>
+                        {tone === item && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
+                      </button>)}
+                    </div>
+                  </>}
+                  <label className="button-secondary">{logo ? "更换图标" : "上传图标"}
+                    <input type="file" className="sr-only" accept="image/png,image/jpeg,image/webp" disabled={aiBusy}
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        setLoadingLogo(true);
+                        try { setLogo(await providerLogo(file)); setAiStatus("idle"); setAiMessage("图标待保存"); }
+                        catch (error) { setAiStatus("error"); setAiMessage(String(error)); }
+                        finally { setLoadingLogo(false); }
+                      }} />
+                  </label>
+                  {logo && <button disabled={aiBusy} className="button-secondary" onClick={() => { setLogo(""); setAiStatus("idle"); setAiMessage("图标待保存"); }}>移除图标</button>}
+                </div>}
               <fieldset className="preferences-fields" disabled={aiBusy}>
                 {aiProvider === "custom" ? <>
                   <label>服务名称<input value={aiDisplayName} placeholder="我的模型网关"
                     onChange={(event) => setAiDisplayName(event.target.value)} /></label>
                   <label>Base URL<input value={aiBaseUrl} placeholder="https://example.com/v1" spellCheck={false}
-                    onChange={(event) => { setAiBaseUrl(event.target.value); setAiModels([]); }} /></label>
+                    onChange={(event) => { setAiBaseUrl(event.target.value); setAiModels([]); setAiKey(""); }} /></label>
                 </> : null}
                 <label>API Key
                   <input type="password" autoComplete="new-password" value={aiKey}
@@ -442,13 +525,15 @@ export function SettingsPage() {
           <div className="preference-row provider-save">
             <div>
               <span className={aiStatus} role={aiStatus === "error" ? "alert" : "status"}>{aiMessage}</span>
-              {savedAiConfig?.configured && aiStatus !== "saved" && <p>验证成功后将替换原配置。</p>}
             </div>
             <div className="preferences-actions">
               {!savedAiConfig && aiStatus === "error" &&
                 <button type="button" className="button-secondary" onClick={() => setAiAttempt((value) => value + 1)}>重新读取</button>}
-              {savedAiConfig?.configured && <button type="button" className="icon-button danger" aria-label="删除 AI 服务配置" title={`删除已启用的 ${savedAiConfig.displayName}`}
+              {selected && <button type="button" className="icon-button danger" aria-label="删除 AI 服务配置" title={`删除 ${selected.config.displayName}`}
                 disabled={aiBusy} onClick={() => void removeAiService()}><Trash2 aria-hidden="true" size={16} /></button>}
+              {savedAiConfig && (!selected || selected.id !== savedAiConfig.profileId) &&
+                <button type="button" className="button-secondary" disabled={!aiFormComplete || aiBusy}
+                  title="验证并保存，不切换当前服务" onClick={() => void saveAiService(false)}>仅保存</button>}
               {savedAiConfig && <button type="button" className="button-primary" disabled={!aiFormComplete || aiBusy}
                 onClick={() => void saveAiService()}>{aiStatus === "saving" ? "处理中…" : "验证并启用"}</button>}
             </div>
@@ -491,30 +576,25 @@ export function SettingsPage() {
         </>}
 
         {section.id === "about" && <>
-          <div className="preference-row">
-            <div className="preferences-product">
-              <img src={appIcon} alt="" />
-              <div>
-                <h2>方寸 Fangcun</h2>
-                <p>{appInfo ? `版本 ${appInfo.version}` : infoFailed ? "无法读取版本信息" : "正在读取版本信息…"}</p>
-              </div>
-            </div>
-            {retryInfo}
-          </div>
-          <div className="preference-block">
-            <h2>项目与反馈</h2>
-            <p>反馈前请隐去个人信息、敏感网址和 API Key。</p>
-            <div className="preferences-actions">
-              {[[`${PROJECT_URL}/releases`, "版本说明与下载"], [PROJECT_URL, "查看源码"], [`${PROJECT_URL}/issues/new/choose`, "反馈问题"]].map(([href, title]) => (
-                <a className="button-secondary" key={href} href={href} onClick={(event) => {
+          <UpdateSettings version={appInfo?.version} onRetry={infoFailed ? readAppInfo : undefined} />
+          <nav className="about-links" aria-label="项目与反馈">
+            {([
+              [`${PROJECT_URL}/releases`, "版本说明与下载", FileText],
+              [PROJECT_URL, "查看源码", Code2],
+              [`${PROJECT_URL}/issues/new/choose`, "反馈问题", MessageSquare],
+            ] as const).map(([href, title, Icon]) => (
+              <a key={href} href={href} aria-describedby={title === "反馈问题" ? "feedback-privacy" : undefined}
+                onClick={(event) => {
                   event.preventDefault();
                   setLinkError("");
                   void openExternalUrl(href).catch(() => setLinkError(`无法打开链接，请在浏览器中访问 ${href}`));
-                }}>{title}<ExternalLink aria-hidden="true" size={14} /></a>
-              ))}
-            </div>
-            {linkError && <p role="alert" className="error">{linkError}</p>}
-          </div>
+                }}>
+                <Icon aria-hidden="true" size={17} />{title}
+              </a>
+            ))}
+          </nav>
+          <p id="feedback-privacy">反馈前请隐去个人信息、敏感网址和 API Key。</p>
+          {linkError && <p role="alert" className="error">{linkError}</p>}
         </>}
       </section>
     </section>
