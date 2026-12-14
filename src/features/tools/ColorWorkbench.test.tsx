@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,15 +59,49 @@ describe("配色工作台", () => {
     change("配色需求", "蓝色折线图");
     expect(generateColorPalettes).not.toHaveBeenCalled();
     click("生成三组 · 2 色");
-    expect(generateColorPalettes).toHaveBeenCalledWith("蓝色折线图", 2, []);
+    expect(generateColorPalettes).toHaveBeenCalledWith("蓝色折线图", 2, [], expect.any(Function));
     await screen.findByText("湖光");
     expect(screen.getByLabelText("本文方法")).toHaveValue("#b34527");
     click("湖光");
     change("参考方式", "参考整组");
     click("生成三组 · 2 色");
     await screen.findByText("请求失败");
-    expect(generateColorPalettes).toHaveBeenLastCalledWith("蓝色折线图", 2, ["#113355", "#116688"]);
+    expect(generateColorPalettes).toHaveBeenLastCalledWith("蓝色折线图", 2, ["#113355", "#116688"], expect.any(Function));
     expect(screen.getByLabelText("本文方法")).toHaveValue("#113355");
+  });
+
+  it("lets users apply the first recommendation before the others arrive and keeps their edits", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, provider: "custom", model: "demo", baseUrl: "", displayName: "测试服务" });
+    const rows = ["大地", "海洋", "暖土"].map((name, i) => ({
+      name, colors: ["#007268", "#F4A26" + i, "#2A9D8F", "#E76F51", "#264653", "#E9C46A"],
+    }));
+    let finish!: () => void;
+    vi.mocked(generateColorPalettes).mockImplementationOnce((_text, _count, _ref, preview) => {
+      preview?.(rows.slice(0, 1));
+      return new Promise(resolve => { finish = () => resolve(rows); });
+    });
+    setup();
+    click("智能配色");
+    click("青绿");
+    change("颜色数量", "6");
+    click("AI 推荐");
+    await screen.findByLabelText("配色需求");
+    change("配色需求", "我想要nature风格的配色");
+    click("生成三组 · 6 色");
+    expect(screen.getByRole("button", { name: "生成中 · 1/3" })).toBeDisabled();
+    expect(screen.queryByText("暖土")).toBeNull();
+    click("大地");
+    expect(screen.getByLabelText("基线 A")).toHaveValue("#f4a260");
+    change("基线 A", "#aaffee");
+    const preview = vi.mocked(generateColorPalettes).mock.calls[0][3]!;
+    act(() => preview(rows.slice(0, 2)));
+    expect(screen.getByRole("button", { name: "海洋" })).toBeEnabled();
+    finish();
+    await screen.findByText("暖土");
+    act(() => preview(rows.slice(0, 1)));
+    expect(screen.getByText("暖土")).toBeVisible();
+    expect(screen.getByLabelText("基线 A")).toHaveValue("#aaffee");
+    expect(generateColorPalettes).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the offline editor usable without a provider", async () => {

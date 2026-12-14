@@ -3,6 +3,7 @@ import type { FetchedNewsItem, NewsDraft, NewsFeedSource, NewsItem, NewsSummary 
 
 const MAX_NEWS_AGE_MS = 14 * 86_400_000;
 const NOISE_PATTERN = /有期徒刑|俄乌冲突|空袭|炮轰|出轨|离婚|概念股涨停|股价暴跌|要闻提示|Drone Radio Show|Video Friday/i;
+const PROMOTION_TITLE = /融资|募资|估值|上市敲钟|财报|峰会|投资|亮相|大会预告|报名|倒计时|招募|早报|晚报|周报|专访|圆桌|直播预告|官宣合作|战略合作|任命|入职|离职|收购|\b(funding|raises?|invests?|acqui(res?|sition)|partnerships?|partners? with|appointments?|appoints?|summit|conference|webinars?|podcasts?|roundup|sponsor(ed)?|earnings|joins? (?:the )?board)\b/i;
 const LOW_ALTITUDE_EN_PATTERN = /\b(uav|mav|mavs|quadrotor|quadcopter|drone|drones|evtol|multirotor|aerial\s+robot|aerial\s+vehicle)\b/i;
 const LOW_ALTITUDE_ZH_PATTERN = /低空经济|低空飞行|无人机|飞行汽车|飞控|航电/;
 const EMBODIED_EN_PATTERN = /\b(humanoid|embodied|manipulation|locomotion|vla|quadruped|dexterous|teleoperation|whole-body|sim2real|robot|robotics|robotic)\b/i;
@@ -54,7 +55,7 @@ export function isFreshAndClean(
   maxAgeDays: number = 14,
 ): boolean {
   const text = `${item.title} ${item.summary ?? ""}`;
-  if (NOISE_PATTERN.test(text)) return false;
+  if (PROMOTION_TITLE.test(item.title) || NOISE_PATTERN.test(text)) return false;
   if (item.publishedAt) {
     const parsedMs = Date.parse(item.publishedAt);
     if (!Number.isNaN(parsedMs) && nowMs - parsedMs > maxAgeDays * (MAX_NEWS_AGE_MS / 14)) {
@@ -66,8 +67,8 @@ export function isFreshAndClean(
 
 export function matchesKeywords(item: FetchedNewsItem, keywords: string[] | undefined): boolean {
   if (!keywords || keywords.length === 0) return true;
-  const title = item.title.toLocaleLowerCase();
-  return keywords.some((keyword) => title.includes(keyword.toLocaleLowerCase()));
+  const text = `${item.title} ${item.summary ?? ""}`.toLocaleLowerCase();
+  return keywords.some((keyword) => text.includes(keyword.toLocaleLowerCase()));
 }
 
 export function compactRawSummary(summary: string | null | undefined, maxChars = 88): string | null {
@@ -78,7 +79,7 @@ export function compactRawSummary(summary: string | null | undefined, maxChars =
 }
 
 function normalizeTitleKey(title: string): string {
-  return title.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+  return title.replace(/[\s，。！？、：:,.!?“”"「」]+/g, "").toLocaleLowerCase();
 }
 
 export interface CurateOptions {
@@ -166,7 +167,6 @@ export function toDrafts(
   limit = 15,
   maxPerSourcePerTopic = 2,
 ): NewsDraft[] {
-  const perTopicCap = Math.max(1, Math.ceil(limit / NEWS_TOPICS.length));
   const buckets = new Map<NewsTopic, NewsDraft[]>(
     NEWS_TOPICS.map((topic) => [topic, []]),
   );
@@ -179,7 +179,6 @@ export function toDrafts(
     const bucket = buckets.get(topic);
     const counts = sourceCounts.get(topic);
     if (!bucket || !counts) continue;
-    if (bucket.length >= perTopicCap) continue;
     const count = counts.get(item.source) ?? 0;
     if (count >= maxPerSourcePerTopic) continue;
 

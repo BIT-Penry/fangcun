@@ -29,7 +29,7 @@ const RESULT_CACHE_LIMIT: usize = 64;
 const RESULT_CACHE_TTL: Duration = Duration::from_secs(600);
 const YOUDAO_JSONAPI_URL: &str = "https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4";
 
-fn translation_client() -> Result<reqwest::Client, String> {
+pub(super) fn translation_client() -> Result<reqwest::Client, String> {
     if let Some(client) = TRANSLATION_CLIENT.get() {
         return Ok(client.clone());
     }
@@ -248,10 +248,11 @@ enum ThinkFilterState {
 
 // Buffer bytes until a complete SSE line: network chunks may split UTF-8 characters.
 #[derive(Default)]
-struct TranslationStream {
+pub(super) struct TranslationStream {
     pending: Vec<u8>,
-    output: String,
-    done: bool,
+    pub(super) output: String,
+    pub(super) done: bool,
+    saw_stop: bool,
     think_state: ThinkFilterState,
     think_buf: String,
     strip_leading_newlines: bool,
@@ -329,7 +330,7 @@ impl TranslationStream {
         Ok(())
     }
 
-    fn push(
+    pub(super) fn push(
         &mut self,
         bytes: &[u8],
         mut emit: impl FnMut(String) -> Result<(), String>,
@@ -372,10 +373,19 @@ impl TranslationStream {
             {
                 self.saw_reasoning = true;
             }
-            if let Some(delta) = choice["delta"]["content"].as_str() {
+            if let Some(delta) = choice["delta"]["content"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
                 self.handle_delta(delta, &mut emit)?;
+            } else if self.output.is_empty() {
+                // Some gateways send a single complete message instead of deltas.
+                if let Some(message) = choice["message"]["content"].as_str() {
+                    self.handle_delta(message, &mut emit)?;
+                }
             }
             if let Some(reason) = choice["finish_reason"].as_str() {
+                self.saw_stop |= reason == "stop";
                 if reason == "length" && self.saw_reasoning && self.output.trim().is_empty() {
                     return Err("当前模型内部思考耗尽了输出上限，未生成正文；建议切换至「⚡ 极速」或在设置中指定非推理轻量模型".into());
                 }
@@ -388,6 +398,21 @@ impl TranslationStream {
             return Err("翻译服务未返回有效的流式响应".into());
         }
         Ok(())
+    }
+
+    pub(super) fn finish_structured(mut self) -> Result<String, String> {
+        // A gateway can close immediately after the last data frame, without its newline.
+        if !self.pending.is_empty() {
+            self.push(b"\n", |_| Ok(()))?;
+        }
+        // Older gateways can omit the stop frame after a self-contained JSON object.
+        if !self.done
+            && !self.saw_stop
+            && super::parse_json_object::<serde_json::Map<String, Value>>(&self.output).is_err()
+        {
+            return Err("连接提前结束".into());
+        }
+        Ok(self.output)
     }
 
     fn finish(self) -> Result<String, String> {
@@ -1257,6 +1282,41 @@ mod tests {
             Err(oneshot::error::TryRecvError::Empty)
         ));
         cancel_window("other-test-window");
+    }
+
+    #[test]
+    fn accepts_message_only_sse_without_duplicating_deltas() {
+        let frame = "data: {\"choices\":[{\"message\":{\"content\":\"完整正文\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        let mut stream = TranslationStream::default();
+        stream.push(frame.as_bytes(), |_| Ok(())).unwrap();
+        assert_eq!(stream.finish().unwrap(), "完整正文");
+
+        let mut stream = TranslationStream::default();
+        stream
+            .push(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"delta\"}}]}\n",
+                |_| Ok(()),
+            )
+            .unwrap();
+        stream.push(frame.as_bytes(), |_| Ok(())).unwrap();
+        assert_eq!(stream.finish().unwrap(), "delta");
+    }
+
+    #[test]
+    fn structured_stream_flushes_the_last_frame_but_rejects_truncated_text() {
+        let mut stream = TranslationStream::default();
+        let frame = b"data: {\"choices\":[{\"message\":{\"content\":\"last\"},\"finish_reason\":\"stop\"}]}";
+        stream.push(frame, |_| Ok(())).unwrap();
+        assert_eq!(stream.finish_structured().unwrap(), "last");
+
+        let mut incomplete = TranslationStream::default();
+        incomplete
+            .push(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"cut off\"}}]}\n",
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert!(incomplete.finish_structured().is_err());
     }
 
     #[test]

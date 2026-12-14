@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Copy,
   FolderInput,
+  BookOpen,
   Rss,
   SlidersHorizontal,
   Check,
@@ -38,13 +39,13 @@ import {
 import { fetchNewsFeeds, summarizeNewsItems } from "../news/newsService";
 import { DEFAULT_NEWS_SOURCES, NEWS_RETENTION_DAYS, NEWS_TOPICS, type NewsTopic } from "../news/sources";
 import type { NewsItem } from "../news/types";
+import { UNREAD_KEY } from "../papers/paperStorage";
+import { PaperTracker } from "../papers/PaperTracker";
 import { EmojiPicker } from "../status/EmojiPicker";
 import { useStatusStore } from "../status/StatusContext";
 
-const NEWS_STORE_LIMIT = 12;
-const NEWS_ALL_DISPLAY_LIMIT = 8;
+const NEWS_STORE_LIMIT = 8;
 const AI_INPUT_LIMIT = 12;
-const AI_SUMMARY_LENGTH = 180;
 const STATUS_WORDS_MAX = 24;
 const AI_NEWS_DATE_KEY = "fangcun:news:ai-summarized-date";
 
@@ -88,6 +89,11 @@ function dedupeNewsItems(items: NewsItem[]): NewsItem[] {
 const HOME_OPTIONS = "fangcun:home:options";
 const defaults = { news: false, status: false, auto: false, ai: false };
 
+function unreadCount() {
+  try { return Number(localStorage.getItem(UNREAD_KEY)) || 0; }
+  catch { return 0; }
+}
+
 function readOptions(): typeof defaults {
   try {
     const saved = JSON.parse(localStorage.getItem(HOME_OPTIONS) ?? "{}");
@@ -122,6 +128,9 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const date = parseLocalDate(today);
   const bookmarksRepository = useBookmarksStore();
   const [options, setOptions] = useState(readOptions);
+  const [unread, setUnread] = useState(unreadCount);
+  // Mount on first use, then preserve the editor and any active search across tab switches.
+  const [papersOpen, setPapersOpen] = useState<boolean | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [actionNote, setActionNote] = useState("");
@@ -154,7 +163,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const [statusEmoji, setStatusEmoji] = useState("");
   const [statusWords, setStatusWords] = useState("");
   const [savedStatus, setSavedStatus] = useState<{ emoji: string; words: string } | null>(null);
-  const [statusPickerOpen, setStatusPickerOpen] = useState(false);
+  const [pickerSide, setPickerSide] = useState<"above" | "below" | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
 
   const load = useCallback(async () => {
@@ -198,10 +207,15 @@ export function HomePage({ repository }: { repository: HomeStore }) {
             setNews(uniqueCached);
             setNewsStatus("ready");
             if (!options.auto || !aiConfigured || (alreadyAiSummarized && !hasDuplicates)) {
-              setNewsNote(alreadyAiSummarized ? "摘要由已配置的 AI 整理" : "已显示今天缓存的内容");
+              setNewsNote(alreadyAiSummarized ? "AI 摘要" : "今日缓存");
               return;
             }
             setNewsNote("正在由 AI 提炼中文要点…");
+          } else if (aiConfigured && readAiSummarizedDate() === today) {
+            setNews([]);
+            setNewsStatus("ready");
+            setNewsNote("本次没有符合条件的进展");
+            return;
           } else if (!options.auto) {
             setNews([]);
             setNewsStatus("ready");
@@ -212,68 +226,54 @@ export function HomePage({ repository }: { repository: HomeStore }) {
         const fetched = await fetchNewsFeeds(DEFAULT_NEWS_SOURCES);
         if (isStale()) return;
         const candidates = curateCandidates(fetched, DEFAULT_NEWS_SOURCES, {
-          maxPerTopic: 4,
+          maxPerTopic: 8,
           maxPerSource: 2,
           limit: AI_INPUT_LIMIT,
         });
         if (candidates.length === 0) throw new Error("没有可用的新闻");
 
-        // Stage 1: render fresh RSS headlines immediately so UI never blocks on LLM latency.
+        // Keep cached articles on screen until AI selection finishes.
         const initialDrafts = toDrafts(candidates, NEWS_STORE_LIMIT, 2);
-        const fetchedAt = new Date().toISOString();
-        setNews(
-          initialDrafts.map((draft, index) => ({
+        if (!aiConfigured) {
+          const fetchedAt = new Date().toISOString();
+          setNews(initialDrafts.map((draft, index) => ({
             id: `draft-${index}-${draft.link}`,
-            title: draft.title,
-            link: draft.link,
-            source: draft.source,
-            topic: draft.topic,
-            summary: draft.summary,
-            publishedAt: draft.publishedAt,
+            ...draft,
             fetchedDate: today,
             createdAt: fetchedAt,
-          })),
-        );
-        setNewsStatus("ready");
+          })));
+          setNewsStatus("ready");
+        }
 
-        // Stage 2: refine summaries with configured AI in place.
         let drafts = initialDrafts;
-        let note = "未使用 AI 摘要，显示原始标题";
+        let note = "";
+        let aiSelected = false;
         if (aiConfigured) {
           setSummarizing(true);
           try {
             setNewsNote("正在由 AI 提炼中文要点…");
             const summaries = await summarizeNewsItems(
-              candidates.map((item) => ({
-                ...item,
-                summary: item.summary ? item.summary.slice(0, AI_SUMMARY_LENGTH) : null,
-              })),
+              candidates,
               NEWS_TOPICS,
               NEWS_STORE_LIMIT,
             );
             if (isStale()) return;
             const aiDrafts = selectNewsItems(candidates, summaries, NEWS_STORE_LIMIT);
-            if (aiDrafts.length === 0) throw new Error("没有可用的摘要");
-            const summarizedLinks = new Set(aiDrafts.map((item) => item.link));
-            drafts = [
-              ...aiDrafts,
-              ...initialDrafts.filter((item) => !summarizedLinks.has(item.link)),
-            ].slice(0, NEWS_STORE_LIMIT);
-            writeAiSummarizedDate(today);
-            note = "摘要由已配置的 AI 生成";
+            if (summaries.length && !aiDrafts.length) throw new Error("无法匹配原文");
+            drafts = aiDrafts;
+            aiSelected = true;
+            note = drafts.length ? "AI 摘要" : "本次没有符合条件的进展";
           } catch {
             if (isStale()) return;
             drafts = initialDrafts;
-            writeAiSummarizedDate(null);
             note = "AI 摘要暂不可用，当前显示原始导语";
           } finally {
             if (!isStale()) setSummarizing(false);
           }
-        } else {
-          writeAiSummarizedDate(null);
         }
 
         await newsRepository.replaceNews(today, drafts);
+        writeAiSummarizedDate(aiSelected ? today : null);
         await newsRepository.pruneNews(addLocalDays(today, -NEWS_RETENTION_DAYS));
         const saved = dedupeNewsItems(await newsRepository.listNews(today));
         if (isStale()) return;
@@ -304,6 +304,16 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   }, [newsRepository, today, options.auto, options.ai]);
 
   useEffect(() => { void load(); }, [load]);
+  const refreshRecent = useCallback(async () => {
+    try {
+      const [recent, pending] = await Promise.all([repository.recent(), repository.counts()]);
+      setRecentItems(recent);
+      setCounts(pending);
+    } catch {
+      setActionNote("书签已保存，最近更改暂时无法刷新");
+    }
+  }, [repository]);
+
   useEffect(() => {
     if (!options.news) return;
     setSummarizing(false);
@@ -331,7 +341,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const toggleOption = (key: keyof typeof options) => {
     const next = { ...options, [key]: !options[key] };
     setOptions(next);
-    if (next[key] && (key === "news" || key === "status")) reveal("home-" + key);
+    if (next[key] && (key === "news" || key === "status")) reveal("home-secondary");
     try { localStorage.setItem(HOME_OPTIONS, JSON.stringify(next)); }
     catch { setActionNote("无法保存首页偏好，本次设置仅在当前页面有效"); }
   };
@@ -354,14 +364,14 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   }, [quickOpen]);
 
   useEffect(() => {
-    if (!statusPickerOpen) return;
+    if (!pickerSide) return;
     const handleMouseDown = (event: MouseEvent) => {
       if (statusSectionRef.current && !statusSectionRef.current.contains(event.target as Node)) {
-        setStatusPickerOpen(false);
+        setPickerSide(null);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setStatusPickerOpen(false);
+      if (event.key === "Escape") setPickerSide(null);
     };
     document.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("keydown", handleKeyDown);
@@ -369,7 +379,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
       document.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [statusPickerOpen]);
+  }, [pickerSide]);
 
   const refreshNews = useCallback(async () => {
     if (refreshing) return;
@@ -424,23 +434,17 @@ export function HomePage({ repository }: { repository: HomeStore }) {
         next.add(normalized);
         return next;
       });
-      try {
-        const [recent, pending] = await Promise.all([repository.recent(), repository.counts()]);
-        setRecentItems(recent);
-        setCounts(pending);
-      } catch {
-        setNewsLinkError("书签已保存，最近更改暂时无法刷新");
-      }
+      await refreshRecent();
     } catch {
       setNewsLinkError("无法存入书签，请稍后重试");
     } finally {
       setSavingNewsId(null);
     }
-  }, [bookmarksRepository, repository, savedUrlSet, savingNewsId]);
+  }, [bookmarksRepository, refreshRecent, savedUrlSet, savingNewsId]);
 
   const visibleNews = useMemo(() => {
     if (activeTopic === "全部") {
-      return interleaveNewsByTopic(news, NEWS_ALL_DISPLAY_LIMIT);
+      return interleaveNewsByTopic(news, NEWS_STORE_LIMIT);
     }
     return news.filter((item) => normalizeTopic(item.topic) === activeTopic);
   }, [activeTopic, news]);
@@ -538,38 +542,104 @@ export function HomePage({ repository }: { repository: HomeStore }) {
         </section>
       )}
       {actionNote && <p role="status" className="app-notice">{actionNote}</p>}
-      <div className="home-extras">
-        <button aria-expanded={options.news} onClick={() => toggleOption("news")}><Rss size={15} />每日简报</button>
-        <button aria-expanded={options.status} onClick={() => toggleOption("status")}><Smile size={15} />今日状态</button>
-        <button aria-expanded={customize} onClick={() => {
-          setCustomize(!customize);
-          if (!customize) reveal("home-options");
-        }}><SlidersHorizontal size={15} />自定义首页</button>
-      </div>
-      {customize && <div id="home-options" className="home-options">
-        <label><input type="checkbox" checked={options.status} onChange={() => toggleOption("status")} />显示今日状态</label>
-        <label><input type="checkbox" checked={options.news} onChange={() => toggleOption("news")} />显示每日简报</label>
-        <label><input type="checkbox" disabled={!options.news} checked={options.auto} onChange={() => toggleOption("auto")} />自动联网刷新简报</label>
-        <label><input type="checkbox" disabled={!options.news} checked={options.ai} onChange={() => toggleOption("ai")} />刷新时发送公开资讯给 AI 生成摘要，可能收费</label>
-      </div>}
-      <div className="home-secondary-row">
-        {options.news && (
-            <aside id="home-news" className="home-news-section" aria-labelledby="home-news-title">
-              <header className="home-section-heading">
-                <div>
-                  <h2 id="home-news-title">每日简报</h2>
-                </div>
-                <button
-                  type="button"
-                  className="home-news-refresh"
-                  onClick={() => void refreshNews()}
-                  disabled={refreshing}
-                  aria-label="刷新新闻"
-                >
-                  <RefreshCw aria-hidden="true" size={15} className={refreshing ? "spinning" : undefined} />
-                </button>
-              </header>
-
+      <div className="home-secondary-row" id="home-secondary">
+        <div className="home-extras">
+          <button id="home-news-title" aria-expanded={options.news && !papersOpen} onClick={() => {
+            if (papersOpen) setPapersOpen(false);
+            if (!papersOpen || !options.news) toggleOption("news");
+          }}><Rss size={15} />每日简报</button>
+          <button id="home-papers-title" aria-label="论文追踪" aria-expanded={!!papersOpen} onClick={() => {
+            setPapersOpen(!papersOpen);
+            if (!papersOpen) requestAnimationFrame(() => document.getElementById("home-secondary")?.scrollIntoView?.({ block: "start" }));
+          }}><BookOpen size={15} />论文追踪{unread > 0 && <span className="paper-badge">{unread > 99 ? "99+" : unread}</span>}</button>
+          <button id="home-status-title" aria-expanded={options.status} onClick={() => toggleOption("status")}><Smile size={15} />今日状态</button>
+          <button aria-expanded={customize} onClick={() => {
+            setCustomize(!customize);
+            if (!customize) reveal("home-options");
+          }}><SlidersHorizontal size={15} />自定义首页</button>
+        </div>
+        {customize && <div id="home-options" className="home-options">
+          <label><input type="checkbox" checked={options.status} onChange={() => toggleOption("status")} />显示今日状态</label>
+          <label><input type="checkbox" checked={options.news} onChange={() => { if (papersOpen && !options.news) setPapersOpen(false); toggleOption("news"); }} />显示每日简报</label>
+          <label><input type="checkbox" disabled={!options.news} checked={options.auto} onChange={() => toggleOption("auto")} />自动联网刷新简报</label>
+          <label><input type="checkbox" disabled={!options.news} checked={options.ai} onChange={() => toggleOption("ai")} />刷新时发送公开资讯给 AI 生成摘要，可能收费</label>
+        </div>}
+        {options.status && (
+          <section ref={statusSectionRef} id="home-status" className="home-status-section" aria-labelledby="home-status-title">
+            <div className="home-status-main">
+              <button
+                type="button"
+                className="home-status-emoji"
+                aria-expanded={!!pickerSide}
+                aria-label={statusEmoji ? `更换今日状态表情，当前是 ${statusEmoji}` : "选择今日状态表情"}
+                onClick={(event) => {
+                  const above = event.currentTarget.getBoundingClientRect().top > window.innerHeight / 2;
+                  setPickerSide(pickerSide ? null : above ? "above" : "below");
+                }}
+              >
+                {statusEmoji || <Smile aria-hidden="true" size={18} />}
+              </button>
+              <div className="home-status-copy">
+                <input
+                  className="home-status-words"
+                  value={statusWords}
+                  maxLength={STATUS_WORDS_MAX}
+                  placeholder="今天在做什么？"
+                  aria-label="今日状态描述"
+                  onChange={(event) => setStatusWords(event.target.value)}
+                  onBlur={() => void saveStatus(statusEmoji, statusWords)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                  }}
+                />
+                {statusMessage && <span role="status" className="home-status-message">{statusMessage}</span>}
+              </div>
+            </div>
+            <div className="home-status-presets" aria-label="快捷状态">
+              {STATUS_PRESETS.map((preset) => {
+                const isActive = statusWords.trim() === preset.words;
+                return (
+                  <button
+                    key={preset.words}
+                    type="button"
+                    aria-pressed={isActive}
+                    className={isActive ? "home-status-preset active" : "home-status-preset"}
+                    onClick={() => {
+                      const nextEmoji = statusEmoji && !PRESET_EMOJIS.has(statusEmoji) ? statusEmoji : preset.emoji;
+                      setStatusEmoji(nextEmoji);
+                      setStatusWords(preset.words);
+                      setPickerSide(null);
+                      void saveStatus(nextEmoji, preset.words);
+                    }}
+                  >
+                    <span aria-hidden="true">{preset.emoji}</span>
+                    <span>{preset.words}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {pickerSide && (
+              <div className={`home-status-picker ${pickerSide}`}>
+                <EmojiPicker
+                  actionLabel="设为今日状态"
+                  onSelect={(value) => {
+                    setStatusEmoji(value);
+                    setPickerSide(null);
+                    void saveStatus(value, statusWords);
+                  }}
+                />
+              </div>
+            )}
+          </section>
+        )}
+        {papersOpen !== null && (
+          <section hidden={!papersOpen} aria-labelledby="home-papers-title">
+            <PaperTracker shown={!!papersOpen} repository={repository} onSaved={refreshRecent} onUnreadChange={setUnread} />
+          </section>
+        )}
+        {options.news && !papersOpen && (
+          <aside id="home-news" className="home-news-section" aria-labelledby="home-news-title">
+            <header className="home-news-heading">
               <div className="home-news-tabs" role="tablist" aria-label="简报分类">
                 {TOPIC_TABS.map((tab) => (
                   <button
@@ -584,140 +654,85 @@ export function HomePage({ repository }: { repository: HomeStore }) {
                   </button>
                 ))}
               </div>
-
-              <div className="home-news-body">
-                {newsStatus === "loading" && (
-                  <div className="home-news-skeleton" aria-label="正在获取新闻">
-                    <span /><span /><span /><span />
-                  </div>
-                )}
-                {newsStatus === "error" && (
-                  <p className="home-empty">
-                    暂时拿不到新闻。
-                    <button type="button" className="home-news-retry" onClick={() => void refreshNews()}>
-                      重试
-                    </button>
-                  </p>
-                )}
-                {newsStatus === "ready" && news.length === 0 && (
-                  <p className="home-empty">{options.auto ? "今天还没有新闻。" : "刷新后联网获取今日简报。"}</p>
-                )}
-                {newsStatus === "ready" && news.length > 0 && visibleNews.length === 0 && (
-                  <p className="home-empty">「{activeTopic}」方向今天暂无更新。</p>
-                )}
-                {visibleNews.length > 0 && (
-                  <ul className="home-news-list">
-                    {visibleNews.map((item) => {
-                      const topic = normalizeTopic(item.topic);
-                      const alreadySaved = savedUrlSet.has(safeNormalizedUrl(item.link));
-                      return (
-                        <li key={item.id} className="home-news-row">
-                          <button
-                            type="button"
-                            className="home-news-item"
-                            onClick={() =>
-                              void openExternalUrl(item.link, browserPreference).catch(() =>
-                                setNewsLinkError("无法打开这个链接"),
-                              )
-                            }
-                          >
-                            <span className="home-news-meta">
-                              <span className={`home-news-topic-badge ${topicToneClass(topic)}`}>{topic}</span>
-                              <span>{item.source}</span>
-                              {item.publishedAt && <span>{formatNewsTime(item.publishedAt, today)}</span>}
-                            </span>
-                            <strong>{item.title}</strong>
-                            {item.summary && <span className="home-news-summary">{item.summary}</span>}
-                          </button>
-                          <button
-                            type="button"
-                            className={alreadySaved ? "home-news-bookmark-btn saved" : "home-news-bookmark-btn"}
-                            aria-label={alreadySaved ? "已存入书签" : `存入书签：${item.title}`}
-                            title={alreadySaved ? "已存入书签" : "一键存入书签"}
-                            disabled={alreadySaved || savingNewsId === item.id}
-                            onClick={() => void saveNewsToBookmarks(item)}
-                          >
-                            {alreadySaved ? <Check aria-hidden="true" size={14} /> : <BookmarkPlus aria-hidden="true" size={14} />}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
               {(newsLinkError || newsNote) && (
-                <p className={summarizing && !newsLinkError ? "home-news-note summarizing" : "home-news-note"}>
+                <p role="status" className={summarizing && !newsLinkError ? "home-news-note summarizing" : "home-news-note"}>
                   {newsLinkError || newsNote}
                 </p>
               )}
-            </aside>
-        )}
-        {options.status && (
-            <section ref={statusSectionRef} id="home-status" className="home-status-section" aria-labelledby="home-status-title">
-              <div className="home-status-main">
-                <button
-                  type="button"
-                  className="home-status-emoji"
-                  aria-expanded={statusPickerOpen}
-                  aria-label={statusEmoji ? `更换今日状态表情，当前是 ${statusEmoji}` : "选择今日状态表情"}
-                  onClick={() => setStatusPickerOpen((open) => !open)}
-                >
-                  {statusEmoji || <Smile aria-hidden="true" size={18} />}
-                </button>
-                <div className="home-status-copy">
-                  <div className="home-status-heading">
-                    <h2 id="home-status-title">今日状态</h2>
-                    {statusMessage && <span role="status" className="home-status-message">{statusMessage}</span>}
-                  </div>
-                  <input
-                    className="home-status-words"
-                    value={statusWords}
-                    maxLength={STATUS_WORDS_MAX}
-                    placeholder="今天在做什么？"
-                    aria-label="今日状态描述"
-                    onChange={(event) => setStatusWords(event.target.value)}
-                    onBlur={() => void saveStatus(statusEmoji, statusWords)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
-                    }}
-                  />
-                </div>
-              </div>
-              <div className="home-status-presets" aria-label="快捷状态">
-                {STATUS_PRESETS.map((preset) => {
-                  const isActive = statusWords.trim() === preset.words;
-                  return (
-                    <button
-                      key={preset.words}
-                      type="button"
-                      className={isActive ? "home-status-preset active" : "home-status-preset"}
-                      onClick={() => {
-                        const nextEmoji = statusEmoji && !PRESET_EMOJIS.has(statusEmoji) ? statusEmoji : preset.emoji;
-                        setStatusEmoji(nextEmoji);
-                        setStatusWords(preset.words);
-                        setStatusPickerOpen(false);
-                        void saveStatus(nextEmoji, preset.words);
-                      }}
-                    >
-                      <span aria-hidden="true">{preset.emoji}</span>
-                      <span>{preset.words}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {statusPickerOpen && (
-                <div className="home-status-picker">
-                  <EmojiPicker
-                    actionLabel="设为今日状态"
-                    onSelect={(value) => {
-                      setStatusEmoji(value);
-                      setStatusPickerOpen(false);
-                      void saveStatus(value, statusWords);
-                    }}
-                  />
+              <button
+                type="button"
+                className="home-news-refresh"
+                onClick={() => void refreshNews()}
+                disabled={refreshing}
+                aria-label="刷新新闻"
+                title="刷新新闻"
+              >
+                <RefreshCw aria-hidden="true" size={16} className={refreshing ? "spinning" : undefined} />
+              </button>
+            </header>
+            <div className="home-news-body">
+              {newsStatus === "loading" && (
+                <div className="home-news-skeleton" aria-label="正在获取新闻">
+                  <span /><span /><span /><span />
                 </div>
               )}
-            </section>
+              {newsStatus === "error" && (
+                <p className="home-empty">
+                  暂时拿不到新闻。
+                  <button type="button" className="home-news-retry" onClick={() => void refreshNews()}>
+                    重试
+                  </button>
+                </p>
+              )}
+              {newsStatus === "ready" && news.length === 0 && !newsNote && (
+                <p className="home-empty">{options.auto ? "今天还没有新闻。" : "刷新后联网获取今日简报。"}</p>
+              )}
+              {newsStatus === "ready" && news.length > 0 && visibleNews.length === 0 && (
+                <p className="home-empty">「{activeTopic}」方向今天暂无更新。</p>
+              )}
+              {visibleNews.length > 0 && (
+                <ul className="home-news-list">
+                  {visibleNews.map((item) => {
+                    const topic = normalizeTopic(item.topic);
+                    const alreadySaved = savedUrlSet.has(safeNormalizedUrl(item.link));
+                    return (
+                      <li key={item.id} className="home-news-row">
+                        <button
+                          type="button"
+                          className="home-news-item"
+                          onClick={() =>
+                            void openExternalUrl(item.link, browserPreference).catch(() =>
+                              setNewsLinkError("无法打开这个链接"),
+                            )
+                          }
+                        >
+                          {activeTopic === "全部" && (
+                            <span className={`home-news-topic-badge ${topicToneClass(topic)}`}>{topic}</span>
+                          )}
+                          <span className="home-news-meta">
+                            <span>{item.source}</span>
+                            {item.publishedAt && <span>{formatNewsTime(item.publishedAt, today)}</span>}
+                          </span>
+                          <strong>{item.title}</strong>
+                          {item.summary && <span className="home-news-summary">{item.summary}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          className={alreadySaved ? "home-news-bookmark-btn saved" : "home-news-bookmark-btn"}
+                          aria-label={alreadySaved ? "已存入书签" : `存入书签：${item.title}`}
+                          title={alreadySaved ? "已存入书签" : "一键存入书签"}
+                          disabled={alreadySaved || savingNewsId === item.id}
+                          onClick={() => void saveNewsToBookmarks(item)}
+                        >
+                          {alreadySaved ? <Check aria-hidden="true" size={16} /> : <BookmarkPlus aria-hidden="true" size={16} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </aside>
         )}
       </div>
     </section>

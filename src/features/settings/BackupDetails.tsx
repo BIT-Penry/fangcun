@@ -6,7 +6,7 @@ export function BackupCoverage({ restoring = false }: { restoring?: boolean }) {
     <dt>{restoring ? "将替换" : "备份包含"}</dt>
     <dd>书签、提示词、技能及资源、单词本、今日状态记录、简报缓存、主题和浏览器偏好。</dd>
     <dt>{restoring ? "保持不变" : "不包含"}</dt>
-    <dd>AI 服务配置与 API Key、翻译背景、划词与快捷键设置、查词缓存、识别历史、工具置顶和首页布局偏好。</dd>
+    <dd>AI 服务配置与 API Key、翻译背景、划词与快捷键设置、查词缓存、识别历史、论文订阅及缓存、工具置顶和首页布局偏好。</dd>
   </dl>;
 }
 

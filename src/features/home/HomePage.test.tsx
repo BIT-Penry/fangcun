@@ -14,6 +14,7 @@ import { StatusProvider } from "../status/StatusContext";
 import type { DailyStatus, StatusStore } from "../status/types";
 import { HomePage } from "./HomePage";
 
+
 vi.mock("../../shared/aiService", () => ({ getAiServiceConfig: async () => ({ configured: true }) }));
 
 vi.mock("../news/newsService", () => ({
@@ -176,6 +177,27 @@ describe("HomePage", () => {
     expect(screen.getByRole("link", { name: /未标记提示词/ })).toHaveAttribute("href", "/prompts?untagged=1");
   });
 
+  it("keeps the briefing and status independently accessible when both are open", async () => {
+    const user = userEvent.setup();
+    const { news } = renderHome({ news: createNewsStore([cachedNews, cachedLowAltitudeNews]) });
+    const statusToggle = screen.getByRole("button", { name: "今日状态" });
+    const newsToggle = screen.getByRole("button", { name: "每日简报" });
+    await screen.findByText(cachedLowAltitudeNews.title);
+    await user.click(screen.getByRole("tab", { name: "低空经济" }));
+    await user.click(screen.getByRole("button", { name: "看论文" }));
+    await user.click(statusToggle);
+    expect(screen.queryByRole("region", { name: "今日状态" })).toBeNull();
+    expect(screen.getByRole("complementary", { name: "每日简报" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "低空经济", selected: true })).toBeVisible();
+    expect(news.listNews).toHaveBeenCalledTimes(1);
+    await user.click(statusToggle);
+    await user.click(newsToggle);
+    expect(screen.getByLabelText("今日状态描述")).toHaveValue("看论文");
+    expect(screen.queryByRole("complementary", { name: "每日简报" })).toBeNull();
+    expect(mockedFetch).not.toHaveBeenCalled();
+    expect(mockedSummarize).not.toHaveBeenCalled();
+  });
+
   it("shows recent material, inbox counts, cached news and today's status", async () => {
     const status = createStatusStore({
       date: localDateKey(), emoji: "😊", words: "专注 写代码", updatedAt: "2026-12-05T02:00:00.000Z",
@@ -227,6 +249,46 @@ describe("HomePage", () => {
       summary: "模型在真实机器人上完成了连续操作任务。",
     });
     expect(await screen.findByText("模型在真实机器人上完成了连续操作任务。")).toBeInTheDocument();
+  });
+
+  it("expands the paper tracker inline without enabling the daily briefing", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+    renderHome();
+    await userEvent.click(await screen.findByRole("button", { name: "论文追踪" }));
+    expect(screen.getByRole("region", { name: "论文追踪" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "新建订阅" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "每日简报" })).toHaveAttribute("aria-expanded", "false");
+    expect(mockedFetch).not.toHaveBeenCalled();
+    expect(mockedSummarize).not.toHaveBeenCalled();
+  });
+
+  it("preserves a draft and the news preference when switching home panels", async () => {
+    const user = userEvent.setup();
+    renderHome();
+    const tracker = await screen.findByRole("button", { name: "论文追踪" });
+    const briefing = screen.getByRole("button", { name: "每日简报" });
+    await user.click(tracker);
+    await user.type(screen.getByLabelText("订阅名称"), "具身智能");
+    expect(screen.queryByRole("tablist", { name: "简报分类" })).toBeNull();
+    await user.click(briefing);
+    expect(screen.getByRole("tablist", { name: "简报分类" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "论文追踪" })).toBeNull();
+    await user.click(tracker);
+    expect(screen.getByLabelText("订阅名称")).toHaveValue("具身智能");
+    expect(localStorage.setItem).not.toHaveBeenCalledWith("fangcun:home:options", expect.anything());
+  });
+
+  it.each([true, false])("does not backfill articles rejected by AI (selection %s)", async (keepOne) => {
+    const news = createNewsStore();
+    const first = { ...cachedNews, topic: "具身智能", publishedAt: new Date().toISOString() };
+    const other = { ...first, title: "开源一个不相关的模型", link: "https://example.com/other" };
+    mockedFetch.mockResolvedValue([first, other]);
+    mockedSummarize.mockResolvedValue(keepOne ? [{ link: first.link, topic: "具身智能", summary: "仅保留第一条。" }] : []);
+    renderHome({ news });
+    await userEvent.click(await screen.findByRole("button", { name: "刷新新闻" }));
+    await waitFor(() => expect(news.replaceNews).toHaveBeenCalled());
+    const drafts = vi.mocked(news.replaceNews).mock.calls[0][1];
+    expect(drafts.map((entry) => entry.link)).toEqual(keepOne ? [first.link] : []);
   });
 
   it("falls back to raw titles when AI summarization is unavailable", async () => {

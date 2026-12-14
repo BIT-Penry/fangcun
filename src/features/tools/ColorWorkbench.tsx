@@ -40,7 +40,8 @@ function AiSuggestions({ colors, apply }: { colors: string[]; apply: (scheme: Co
   const [mode, setMode] = useState("保留主色");
   const [results, setResults] = useState<ColorScheme[]>([]);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const busy = progress !== null;
   useEffect(() => {
     let active = true;
     void getAiServiceConfig().then(c => { if (active) setConfig(c); }).catch(() => { if (active) setConfig(null); });
@@ -55,12 +56,20 @@ function AiSuggestions({ colors, apply }: { colors: string[]; apply: (scheme: Co
 
   const generate = async () => {
     if (busy || !request.trim()) return;
-    setBusy(true);
+    setProgress(0);
     setError("");
     const reference = mode === "保留主色" ? colors.slice(0, 1) : mode === "参考整组" ? colors : [];
-    try { setResults(await generateColorPalettes(request.trim(), colors.length, reference)); }
+    let active = true;
+    try {
+      const schemes = await generateColorPalettes(request.trim(), colors.length, reference, rows => {
+        if (!active) return;
+        setResults(rows);
+        setProgress(rows.length);
+      });
+      setResults(schemes);
+    }
     catch (reason) { setError(typeof reason === "string" ? reason : "生成失败，请稍后重试"); }
-    finally { setBusy(false); }
+    finally { active = false; setProgress(null); }
   };
   return <div className="palette-ai palette-panel">
     <textarea aria-label="配色需求" rows={2} maxLength={500} disabled={busy}
@@ -71,13 +80,13 @@ function AiSuggestions({ colors, apply }: { colors: string[]; apply: (scheme: Co
       <select aria-label="参考方式" value={mode} disabled={busy} onChange={e => setMode(e.target.value)}>
         <option>保留主色</option><option>参考整组</option><option>不参考</option>
       </select>
-      <button className="button-primary" disabled={busy || !request.trim()} onClick={generate}>
-        {busy ? "正在生成…" : "生成三组 · " + colors.length + " 色"}
+      <button className="button-primary" aria-live="polite" disabled={busy || !request.trim()} onClick={generate}>
+        {busy ? "生成中 · " + progress + "/3" : "生成三组 · " + colors.length + " 色"}
       </button>
     </div>
     {error && <p role="alert">{error} <Link to="/settings#ai">检查智能服务</Link></p>}
     {results.length > 0 && <div className="palette-options" aria-label="AI 推荐结果">
-      {results.map((scheme, i) => <button key={i} disabled={busy}
+      {results.map((scheme, i) => <button key={i} disabled={progress === 0}
         aria-pressed={scheme.colors.join() === colors.join()} onClick={() => apply(scheme)}>
         <SchemeThumbnail colors={scheme.colors} /><Strip colors={scheme.colors} />{scheme.name}
       </button>)}

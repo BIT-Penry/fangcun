@@ -8,6 +8,7 @@ import {
   toDrafts,
   unwrapRedirectLink,
 } from "./newsItems";
+import { DEFAULT_NEWS_SOURCES } from "./sources";
 import type { FetchedNewsItem, NewsFeedSource, NewsItem } from "./types";
 
 function makeItem(overrides: Partial<FetchedNewsItem> = {}): FetchedNewsItem {
@@ -23,6 +24,18 @@ function makeItem(overrides: Partial<FetchedNewsItem> = {}): FetchedNewsItem {
 }
 
 describe("newsItems", () => {
+  it("uses direct technical feeds, excludes promotions, and collapses reposts without AI", () => {
+    expect(DEFAULT_NEWS_SOURCES.map((feed) => feed.source)).toContain("量子位");
+    expect(DEFAULT_NEWS_SOURCES.some((feed) => /bing|arxiv|papers\./.test(feed.url))).toBe(false);
+    const results = curateCandidates([
+      makeItem({ title: "机器人企业完成融资" }),
+      makeItem({ title: "开源模型大会报名", link: "https://example.com/ad" }),
+      makeItem({ title: "开放机器人训练数据集", link: "https://example.com/original" }),
+      makeItem({ title: "开放 机器人训练数据集！", link: "https://example.com/repost" }),
+    ], DEFAULT_NEWS_SOURCES, { nowMs: Date.parse("2026-12-06T08:00:00Z") });
+    expect(results.map((entry) => entry.title)).toEqual(["开放机器人训练数据集"]);
+  });
+
   it("unwraps Bing redirect URLs and rewrites HF Daily Papers mirror links", () => {
     expect(
       unwrapRedirectLink(

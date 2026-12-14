@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type AiProviderId = "deepseek" | "kimi" | "openai" | "custom";
 
@@ -68,8 +68,9 @@ export interface ColorScheme {
   colors: string[];
 }
 
-export function generateColorPalettes(request: string, count: number, reference: string[]) {
-  return invoke<ColorScheme[]>("generate_color_palettes", { request, count, reference });
+export function generateColorPalettes(request: string, count: number, reference: string[], onPreview?: (rows: ColorScheme[]) => void) {
+  const updates = onPreview && new Channel<ColorScheme[]>(onPreview);
+  return invoke<ColorScheme[]>("generate_color_palettes", { request, count, reference, updates });
 }
 
 export interface SkillTagSuggestionInput {

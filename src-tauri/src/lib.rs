@@ -6,6 +6,7 @@ mod external_browser;
 mod github_skill;
 mod image_tools;
 mod news;
+mod papers;
 mod speed_test;
 mod translation_window;
 mod selection_bar;
@@ -78,6 +79,9 @@ pub fn run() {
             image_tools::generate_qr_code,
             news::fetch_news_feeds,
             news::summarize_news_items,
+            papers::fetch_arxiv_papers,
+            ai_service::papers::suggest_paper_topic,
+            ai_service::papers::explain_paper,
             external_browser::open_url_with_browser,
             speed_test::measure_network_latency,
             speed_test::measure_download_speed,

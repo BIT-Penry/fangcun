@@ -6,6 +6,7 @@ use std::time::Duration;
 
 pub mod translation;
 pub mod palettes;
+pub mod papers;
 
 const KEYCHAIN_SERVICE: &str = "com.fangcun.app";
 const KEYCHAIN_ACCOUNT: &str = "ai-service-config";
@@ -437,6 +438,87 @@ async fn request_completion(
     send_chat_completion(service, request_body).await
 }
 
+fn text_completion_body(
+    service: &SavedAiService,
+    system_prompt: &str,
+    prompt: String,
+    max_tokens: u16,
+    stream: bool,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": service.model,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": prompt }
+        ],
+        "stream": stream
+    });
+    if matches!(service.provider.as_str(), "deepseek" | "kimi" | "openai") {
+        body["response_format"] = serde_json::json!({ "type": "json_object" });
+    }
+    apply_token_budget(&mut body, service, max_tokens);
+    body
+}
+
+// The caller sees only visible text, never the provider's reasoning or raw SSE frames.
+async fn stream_structured_text(
+    service: &SavedAiService,
+    mut body: serde_json::Value,
+    task: &str,
+    timeout: Duration,
+    mut on_progress: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    let client = translation::translation_client()?;
+    let send = |body: &serde_json::Value| {
+        client
+            .post(api_url(&service.base_url, "chat/completions"))
+            .timeout(timeout)
+            .bearer_auth(&service.api_key)
+            .json(body)
+            .send()
+    };
+    let failed = |_| format!("无法连接{}，请检查网络后重试", service.display_name);
+    let mut response = send(&body).await.map_err(failed)?;
+    // Retry only a rejected request, never a timeout or a partially generated completion.
+    if matches!(response.status().as_u16(), 400 | 415 | 422) {
+        body["stream"] = false.into();
+        if service.provider == "custom" {
+            body = serde_json::json!({"model":service.model, "messages":body["messages"], "stream":false, "max_tokens":4096});
+        } else if let Some(obj) = body.as_object_mut() {
+            obj.remove("response_format");
+        }
+        response = send(&body).await.map_err(failed)?;
+    }
+    let sse = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/event-stream"));
+    if !response.status().is_success() || !sse {
+        return read_chat_content(service, response).await;
+    }
+    let mut stream = translation::TranslationStream::default();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| format!("{task}连接中断或超时，请重试"))?
+    {
+        let prev = stream.output.len();
+        stream
+            .push(&chunk, |_| Ok(()))
+            .map_err(|_| format!("{task}生成中断，请重试"))?;
+        if stream.done {
+            break;
+        }
+        if stream.output.len() > prev {
+            on_progress(&stream.output, &stream.output[prev..])?;
+        }
+    }
+    stream
+        .finish_structured()
+        .map_err(|_| format!("{task}连接提前结束，请重试"))
+}
+
 /// Run a completion with the configured AI service and return the cleaned text.
 ///
 /// Built-in providers use JSON object mode for structured output; custom gateways
@@ -448,18 +530,7 @@ pub async fn complete_text(
     max_tokens: u16,
 ) -> Result<String, String> {
     let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
-    let mut body = serde_json::json!({
-        "model": service.model,
-        "messages": [
-            { "role": "system", "content": system_prompt },
-            { "role": "user", "content": prompt }
-        ],
-        "stream": false
-    });
-    if matches!(service.provider.as_str(), "deepseek" | "kimi" | "openai") {
-        body["response_format"] = serde_json::json!({ "type": "json_object" });
-    }
-    apply_token_budget(&mut body, &service, max_tokens);
+    let mut body = text_completion_body(&service, system_prompt, prompt, max_tokens, false);
     let timeout = Duration::from_secs(45);
     let raw = match send_chat_completion_with_timeout(&service, body.clone(), timeout).await {
         Ok(content) => Ok(content),
@@ -585,6 +656,13 @@ async fn send_chat_completion_with_timeout(
         .await
         .map_err(|_| format!("无法连接{}，请检查网络后重试", service.display_name))?;
 
+    read_chat_content(service, response).await
+}
+
+async fn read_chat_content(
+    service: &SavedAiService,
+    response: reqwest::Response,
+) -> Result<String, String> {
     if matches!(
         response.status(),
         reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
@@ -753,7 +831,7 @@ fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .timeout(timeout)
         .tcp_nodelay(true)
         .pool_idle_timeout(Duration::from_secs(90))
-        .user_agent("Fangcun/0.2 bookmark AI assistant")
+        .user_agent("Fangcun/0.3 bookmark AI assistant")
         .build()
         .map_err(|_| "无法初始化 AI 服务请求".to_string())
 }
