@@ -105,10 +105,14 @@ export function latestPapers(papers: Paper[]) {
 }
 
 // Daily category feeds have no keyword search. Keep OR within a line and AND between lines.
-function filterDaily(papers: Paper[], topic: Subscription) {
+function filterDaily(papers: Paper[], topic: Subscription, related = false) {
   const normalize = (text: string) => " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
   const groups = topic.keywords.split("\n").map(splitList).filter((group) => group.length)
-    .map((group) => group.map(normalize));
+    .map((group) => group.map((term) => {
+      // Only for suggestions, allow the last word of a phrase ("visual navigation" → "navigation").
+      const suffix = related && term.match(/\s+([a-z]{4,})$/i);
+      return normalize(suffix ? suffix[1] : term);
+    }));
   const excluded = splitList(topic.exclude).map(normalize);
   return papers.filter((paper) => {
     const title = normalize(paper.title);
@@ -125,11 +129,13 @@ export async function fetchPapers(subscription: Subscription, cached: Paper[] = 
   const { daily, papers } = parseFeed(xml);
   const since = Date.now() - subscription.days * 86_400_000;
   const recent = (paper: Paper) => Date.parse(paper.updated) >= since;
-  const matches = (daily ? filterDaily(papers, subscription) : papers).filter(recent);
-  if (daily && !matches.length) throw new Error("完整检索暂不可用，最新一期未找到匹配论文");
+  const candidates = papers.filter(recent);
+  const matches = daily ? filterDaily(candidates, subscription) : candidates;
+  const results = latestPapers(daily ? [...cached.filter(recent), ...matches] : matches).slice(0, 40);
   return {
     partial: daily,
-    papers: latestPapers(daily ? [...cached.filter(recent), ...matches] : matches).slice(0, 40),
+    papers: results,
+    related: daily && !results.length ? latestPapers(filterDaily(candidates, subscription, true)).slice(0, 5) : undefined,
   };
 }
 

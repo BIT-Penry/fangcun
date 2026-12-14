@@ -4,7 +4,7 @@
 
 方寸是一款免费开源的 Mac 本地工作台，无需注册。你可以在这里统一管理书签、追踪新论文、为图表配色。
 
-**[下载 v0.3.0 · Apple 芯片 Mac（DMG）](https://github.com/BIT-Penry/fangcun/releases/download/v0.3.0/Fangcun_0.3.0_aarch64.dmg)** · [安装与升级](#安装与升级) · [使用指南](docs/usage.md)
+**[下载 v0.3.1 · Apple 芯片 Mac（DMG）](https://github.com/BIT-Penry/fangcun/releases/download/v0.3.1/Fangcun_0.3.1_aarch64.dmg)** · [安装与升级](#安装与升级) · [使用指南](docs/usage.md)
 
 **明明收藏过，到底存在哪个浏览器里了？**
 
@@ -56,6 +56,8 @@
 ## 论文追踪
 
 在首页按关键词和学科订阅 arXiv，查看近 1、3 或 7 天更新的论文。每天首次展开时自动刷新，修订版会重新标为未读。订阅和阅读都无需 AI。
+
+遇到 arXiv 限流时，填写了学科代码的订阅会尝试查看最新一期。如果当期和缓存都没有精确匹配，方寸会单独列出最多 5 篇相关论文。它们不计入未读数，你也可以随时重试完整检索。
 
 **先读摘要，再决定要不要打开 PDF。** 点击「AI 解读」，查看研究问题、方法和贡献。解读保存在本机，值得细读的论文可以直接收藏到书签。
 
@@ -148,9 +150,9 @@
 
 当前安装包仅适用于 **Apple 芯片 Mac**。已有用户请先在「设置 → 数据与恢复」创建备份，再退出方寸。
 
-1. 从 [GitHub 发布页](https://github.com/BIT-Penry/fangcun/releases/tag/v0.3.0) 下载 DMG，按[安装指南](docs/usage.md#安装与升级)核对文件。
+1. 从 [GitHub 发布页](https://github.com/BIT-Penry/fangcun/releases/tag/v0.3.1) 下载 DMG，按[安装指南](docs/usage.md#安装与升级)核对文件。
 2. 打开 DMG，将「方寸」拖入「应用程序」，再从那里启动。
 
-> v0.3.0 未经 Apple Developer ID 签名和公证。若 macOS 无法验证开发者，请查看[首次打开指引](docs/usage.md#首次打开时提示无法验证开发者)。若提示应用已损坏或含有恶意软件，请停止安装。
+> v0.3.1 未经 Apple Developer ID 签名和公证。若 macOS 无法验证开发者，请查看[首次打开指引](docs/usage.md#首次打开时提示无法验证开发者)。若提示应用已损坏或含有恶意软件，请停止安装。
 
 [常用快捷键](docs/usage.md#常用快捷键) · [反馈问题](https://github.com/BIT-Penry/fangcun/issues/new/choose) · [从源码运行](docs/usage.md#从源码运行) · [开发指南](docs/development.md) · [MIT 许可](LICENSE)

@@ -52,10 +52,17 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
   const selected = topics.find((topic) => topic.id === active);
   const visible = selected ? [selected] : topics;
   const allPapers = useMemo(() => latestPapers(Object.values(cache.feeds).flatMap((feed) => feed.papers)), [cache.feeds]);
-  const papers = selected ? cache.feeds[selected.id]?.papers ?? [] : allPapers;
-  const ids = allPapers.map((p) => p.id).join(",");
+  const feed = selected && cache.feeds[selected.id];
+  const papers = selected ? feed?.papers ?? [] : allPapers;
+  const related = !papers.length && feed?.partial ? feed.related ?? [] : [];
+  const showingRelated = related.length > 0;
+  const ids = [...allPapers, ...related].map((p) => p.id).join(",");
   const failed = visible.filter((topic) => failures[topic.id]);
-  const partial = visible.some((topic) => cache.feeds[topic.id]?.partial);
+  const partial = visible.filter((topic) => cache.feeds[topic.id]?.partial);
+  const retryable = partial.filter((topic) => !failures[topic.id]);
+  const suggestions = selected ? [] : partial.filter((topic) => cache.feeds[topic.id]?.related?.length);
+  const empty = !papers.length && !showingRelated;
+  const searchComplete = !refreshing && !failed.length && visible.every((topic) => cache.feeds[topic.id]);
   const isRead = (paper: Paper) => cache.read.includes(paperKey(paper));
   const unread = papers.filter((p) => !isRead(p)).length;
 
@@ -100,7 +107,9 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
       try {
         const results = await fetchPapers(topic, reset ? [] : cache.feeds[topic.id]?.papers);
         setCache((current) => compactCache({
-          ...current, feeds: { ...current.feeds, [topic.id]: { date: localDateKey(), ...results } },
+          ...current, feeds: { ...current.feeds, [topic.id]: {
+            date: localDateKey(), ...results, retryAt: results.partial ? Date.now() + 15 * 60_000 : undefined,
+          } },
         }));
         setFailures((current) => ({ ...current, [topic.id]: "" }));
       } catch (cause) {
@@ -113,7 +122,10 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
 
   useEffect(() => {
     if (!shown || refreshing || editing) return;
-    const due = topics.filter((topic) => cache.feeds[topic.id]?.date !== localDateKey());
+    const due = topics.filter((topic) => {
+      const last = cache.feeds[topic.id];
+      return last?.date !== localDateKey() || (last.partial && (last.retryAt ?? 0) <= Date.now());
+    });
     if (!due.length) return;
     const timer = window.setTimeout(() => void refresh(due), 0);
     return () => window.clearTimeout(timer);
@@ -170,7 +182,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
   }
 
   function markRead(paper: Paper) {
-    if (!isRead(paper)) setCache((current) => ({ ...current, read: [...current.read, paperKey(paper)] }));
+    if (!showingRelated && !isRead(paper)) setCache((current) => ({ ...current, read: [...current.read, paperKey(paper)] }));
   }
 
   function togglePaper(paper: Paper) {
@@ -202,9 +214,11 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
           className="icon-button" onClick={() => void refresh(visible)}><RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /></button>
         <button className="button-primary" disabled={!!refreshing} onClick={() => { setError(""); setEditing("new"); }}><Plus size={15} />新建订阅</button>
       </div>
-      {(!!refreshing || papers.length > 0) && <div className="paper-row paper-count" role="status">
-        {refreshing ? `正在检索 arXiv「${topics.find((t) => t.id === refreshing)?.name}」…`
-          : <span>{partial ? "部分结果（含最新一期） · " : selected ? `近 ${selected.days} 天 · ` : ""}{papers.length} 篇{unread > 0 && ` · ${unread} 篇未读`}</span>}
+      {(!!refreshing || papers.length > 0 || partial.length > 0) && <div className="paper-row paper-count" role="status">
+        {refreshing ? <span>正在检索 arXiv「{topics.find((t) => t.id === refreshing)?.name}」…{showingRelated && " · 相关论文"}</span>
+          : !papers.length ? <span>最新一期暂无匹配{showingRelated && ` · ${related.length} 篇相关论文`}</span>
+          : <span>{partial.length ? "部分结果（最新一期与缓存） · " : selected ? `近 ${selected.days} 天 · ` : ""}{papers.length} 篇{unread > 0 && ` · ${unread} 篇未读`}</span>}
+        {!refreshing && retryable.length > 0 && <button onClick={() => void refresh(retryable)}>重试完整检索</button>}
         {unread > 0 && <button onClick={() => setCache((current) => ({
           ...current, read: [...new Set([...current.read, ...papers.map(paperKey)])],
         }))}>全部标为已读</button>}
@@ -213,11 +227,15 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
         <span>{topic.name} · {failures[topic.id]}{cache.feeds[topic.id]?.papers.length ? "，保留上次结果" : ""}</span>
         <button onClick={() => void refresh([topic])}>重试</button>
       </div>)}
-      {!papers.length && (refreshing ? <div className="home-news-skeleton" aria-label="正在查询 arXiv"><span /><span /><span /></div>
-        : !failed.length && visible.every((topic) => cache.feeds[topic.id]) && <section className="paper-empty"><BookOpen size={30} /><h2>这段时间暂无匹配论文</h2>
-          {selected && <button className="button-secondary" onClick={() => setEditing(selected)}>调整检索条件</button>}</section>)}
+      {empty && refreshing && <div className="home-news-skeleton" aria-label="正在查询 arXiv"><span /><span /><span /></div>}
+      {empty && searchComplete && <section className="paper-empty">
+        {!partial.length && <><BookOpen size={30} /><h2>这段时间暂无匹配论文</h2></>}
+        {selected && <button className="button-secondary" onClick={() => setEditing(selected)}>调整检索条件</button>}
+        {suggestions.map((topic) =>
+          <button key={topic.id} className="button-secondary" onClick={() => setActive(topic.id)}>查看「{topic.name}」相关论文</button>)}
+      </section>}
       <div className="paper-list">
-        {papers.map((paper) => {
+        {(showingRelated ? related : papers).map((paper) => {
           const key = paperKey(paper);
           const isOpen = expanded === key;
           const pending = explaining === key;
@@ -250,7 +268,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
               <p lang="en">{paper.summary}</p>
             </div>}
             <footer className="paper-row">
-              {!isRead(paper) && <i aria-label="未读" />}
+              {!showingRelated && !isRead(paper) && <i aria-label="未读" />}
               <time dateTime={paper.updated}>{localDateKey(new Date(paper.updated))}</time>
               <span>{paper.category}</span>
               {paper.version > 1 && <span className="paper-version">修订 v{paper.version}</span>}

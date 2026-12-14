@@ -29,6 +29,10 @@ const entry = (version: number, age = 0, id = "2512.00312") => `<entry>
     navigation.</summary></entry>`;
 const feed = (...entries: string[]) => `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:os="http://a9.com/-/spec/opensearch/1.1/"><os:totalResults>${entries.length}</os:totalResults>${entries.join("")}</feed>`;
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const daily = (...titles: string[]) => '<feed xmlns:dc="http://purl.org/dc/elements/1.1/"><id>http://rss.arxiv.org/atom/cs.RO+cs.CV</id>'
+  + titles.map((name, i) => '<entry><id>oai:arXiv.org:2612.0000' + i + 'v2</id><title>' + name + '</title>'
+    + '<published>' + new Date().toISOString() + '</published><dc:creator>Ada Lee</dc:creator>'
+    + '<category term="cs.CV"/><summary>arXiv:2612.00000v2 Announce Type: replace\nAbstract: Visual-navigation tasks.</summary></entry>').join("") + '</feed>';
 
 const createBookmark = vi.fn();
 const savedUrls = vi.fn();
@@ -233,11 +237,87 @@ describe("arXiv subscriptions", () => {
     expect(await screen.findByText("这段时间暂无匹配论文")).toBeVisible();
   });
 
+  it("separates related daily papers from subscriptions and retries the original query", async () => {
+    const sub = { ...topic, id: "one", days: 7, keywords: "UAV, drone\nvisual navigation, dynamic obstacle avoidance" };
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([sub]));
+    const xml = daily("UAV navigation", "Drone survey on navigation", "DroneLab navigation",
+      "Robot navigation", "UAV flight", "Drone avoidance", "Old UAV navigation")
+      .replace(/Visual-navigation tasks\./g, "Planning tasks.")
+      .replace(/Old UAV navigation<\/title><published>[^<]+/, "Old UAV navigation</title><published>2000-01-01T00:00:00Z");
+    vi.mocked(invoke).mockResolvedValueOnce(xml).mockResolvedValueOnce(feed(entry(1)));
+    const view = renderTracker();
+    expect(await screen.findByText(/2 篇相关论文/)).toBeVisible();
+    expect(screen.getByText("Drone avoidance")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/survey|DroneLab|Robot navigation|flight|Old UAV/)).toBeNull();
+    await userEvent.click(button("UAV navigation"));
+    expect(screen.getByText("Planning tasks.")).toBeVisible();
+    expect(screen.queryByLabelText("未读")).toBeNull();
+    expect(readCache(readTopics()).feeds.one.papers).toEqual([]);
+    expect(readCache(readTopics()).read).toEqual([]);
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+    view.unmount();
+    renderTracker();
+    expect(screen.getByText("UAV navigation")).toBeVisible();
+    await userEvent.click(button("重试完整检索"));
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(vi.mocked(invoke).mock.calls[1]).toEqual(vi.mocked(invoke).mock.calls[0]);
+    expect(readTopics()).toEqual([sub]);
+    expect(screen.queryByText(/相关论文|UAV navigation/)).toBeNull();
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("1");
+  });
+
+  it("keeps an older subscription and its reading state if the suggestions cache is malformed", async () => {
+    const subs = [{ ...topic, id: "one", days: 7 }, { ...topic, id: "two", name: "导航二", days: 7 }];
+    localStorage.setItem(TOPICS_KEY, JSON.stringify(subs));
+    const [paper] = parsePapers(feed(entry(1)));
+    const key = paper.id + "v1";
+    const date = "2025-01-01";
+    localStorage.setItem("fangcun:papers:cache:v1", JSON.stringify({
+      feeds: { one: { date, papers: [paper] }, two: { date, papers: [], partial: true, related: {} } },
+      read: [key], explanations: { [key]: explanation },
+    }));
+    const stored = readCache(readTopics());
+    expect(stored.feeds.one?.papers).toEqual([paper]);
+    expect(stored.feeds.two?.related).toBeUndefined();
+    expect(stored.read).toEqual([key]);
+    expect(stored.explanations[key]).toEqual(explanation);
+  });
+
+  it("distinguishes an empty issue from a completed empty search", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+    vi.mocked(invoke).mockResolvedValueOnce(daily("Robots")).mockResolvedValueOnce(feed());
+    renderTracker();
+    expect(await screen.findByText("最新一期暂无匹配")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await userEvent.click(button("重试完整检索"));
+    expect(await screen.findByText("这段时间暂无匹配论文")).toBeVisible();
+    expect(screen.queryByText("重试完整检索")).toBeNull();
+  });
+
+  it("retries only incomplete subscriptions on a later visit, keeping the other unread count", async () => {
+    const subs = [{ ...topic, id: "one", days: 7 }, { ...topic, name: "机器人", id: "two", days: 7, keywords: "robot" }];
+    localStorage.setItem(TOPICS_KEY, JSON.stringify(subs));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 14, 12));
+      vi.mocked(invoke).mockResolvedValueOnce(daily("UAV navigation").replace("Visual-navigation tasks.", "Flight."))
+        .mockResolvedValueOnce(feed(entry(1))).mockResolvedValueOnce(feed());
+      const first = renderTracker();
+      expect(await screen.findByText(title)).toBeVisible();
+      expect(screen.queryByText("UAV navigation")).toBeNull();
+      expect(localStorage.getItem(UNREAD_KEY)).toBe("1");
+      first.unmount();
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      renderTracker();
+      await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+      expect(vi.mocked(invoke).mock.calls[2]).toEqual(vi.mocked(invoke).mock.calls[0]);
+      expect(screen.getByText(title)).toBeVisible();
+      expect(localStorage.getItem(UNREAD_KEY)).toBe("1");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("filters the daily feed locally and keeps cached papers and read status during an outage", async () => {
-    const daily = (...titles: string[]) => '<feed xmlns:dc="http://purl.org/dc/elements/1.1/"><id>http://rss.arxiv.org/atom/cs.RO+cs.CV</id>'
-      + titles.map((name, i) => '<entry><id>oai:arXiv.org:2612.0000' + i + 'v2</id><title>' + name + '</title>'
-        + '<published>' + new Date().toISOString() + '</published><dc:creator>Ada Lee</dc:creator>'
-        + '<category term="cs.CV"/><summary>arXiv:2612.00000v2 Announce Type: replace\nAbstract: Visual-navigation tasks.</summary></entry>').join("") + '</feed>';
     localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
     vi.mocked(invoke).mockResolvedValueOnce(feed(entry(1, 2)))
       .mockResolvedValueOnce(daily("A Drone", "UAV survey", "DroneLab", "Robots"))
@@ -253,9 +333,9 @@ describe("arXiv subscriptions", () => {
     expect(screen.getByText("Ada Lee")).toBeVisible();
     expect(screen.getByText("Visual-navigation tasks.")).toBeVisible();
     await userEvent.click(button("刷新论文"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("保留上次结果");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("A Drone")).toBeVisible();
-    await userEvent.click(button("重试"));
+    await userEvent.click(button("重试完整检索"));
     expect(screen.queryByText(/最新一期|A Drone/)).toBeNull();
     expect(screen.getByText("修订 v2")).toBeVisible();
   });

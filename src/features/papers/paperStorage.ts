@@ -5,7 +5,7 @@ const CACHE_KEY = "fangcun:papers:cache:v1";
 export const UNREAD_KEY = "fangcun:papers:unread";
 
 export interface PaperCache {
-  feeds: Record<string, { date: string; papers: Paper[]; partial?: boolean }>;
+  feeds: Record<string, { date: string; papers: Paper[]; partial?: boolean; related?: Paper[]; retryAt?: number }>;
   explanations: Record<string, Explanation>;
   read: string[];
 }
@@ -18,6 +18,11 @@ export function readTopics(): Subscription[] {
   return topics;
 }
 
+function validPapers(papers: unknown): papers is Paper[] {
+  return Array.isArray(papers) && papers.every((p) => p && typeof p.id === "string" && validId(p.id)
+    && typeof p.title === "string" && Number.isFinite(Date.parse(p.updated)));
+}
+
 export function readCache(subscriptions: Subscription[]): PaperCache {
   const empty = { feeds: {}, explanations: {}, read: [] };
   try {
@@ -26,8 +31,9 @@ export function readCache(subscriptions: Subscription[]): PaperCache {
     const feeds: PaperCache["feeds"] = {};
     for (const { id } of subscriptions) {
       const feed = stored.feeds[id];
-      if (feed && feed.papers.every((p) => validId(p.id) && typeof p.title === "string"
-        && Number.isFinite(Date.parse(p.updated)))) feeds[id] = feed;
+      if (!feed || !validPapers(feed.papers)) continue;
+      if (!validPapers(feed.related)) delete feed.related;
+      feeds[id] = feed;
     }
     return { feeds, read: Array.isArray(stored.read) ? stored.read : [], explanations: stored.explanations ?? {} };
   } catch { return empty; }
@@ -37,6 +43,8 @@ export function readCache(subscriptions: Subscription[]): PaperCache {
 export function compactCache(cache: PaperCache) {
   const keys = new Set(Object.values(cache.feeds).flatMap((feed) => feed.papers.map(paperKey)));
   const read = cache.read.filter((key) => keys.has(key));
+  // Suggestions can be explained, but never contribute to subscription read counts.
+  for (const feed of Object.values(cache.feeds)) feed.related?.forEach((p) => keys.add(paperKey(p)));
   const explanations = Object.fromEntries(Object.entries(cache.explanations).filter(([key]) => keys.has(key)));
   return { feeds: cache.feeds, read, explanations };
 }
