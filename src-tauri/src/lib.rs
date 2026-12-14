@@ -1,8 +1,10 @@
 mod ai_service;
 mod bookmark_metadata;
 mod database;
+mod database_backup;
 mod external_browser;
 mod github_skill;
+mod image_tools;
 mod news;
 mod speed_test;
 mod translation_window;
@@ -36,6 +38,8 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            database_backup::backup_legacy_database,
+            database_backup::restore_database,
             bookmark_metadata::fetch_bookmark_metadata,
             bookmark_metadata::fetch_ai_bookmark_metadata,
             bookmark_metadata::fetch_import_bookmark_metadata,
@@ -68,6 +72,9 @@ pub fn run() {
             selection_bar::selection_bar_resize,
             selection_bar::set_selection_bar_pinned,
             github_skill::fetch_github_skill,
+            image_tools::recognize_text,
+            image_tools::read_qr_code,
+            image_tools::generate_qr_code,
             news::fetch_news_feeds,
             news::summarize_news_items,
             external_browser::open_url_with_browser,

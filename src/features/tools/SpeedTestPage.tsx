@@ -118,7 +118,7 @@ function connectionSummary(
   upload: BandwidthResult | null,
 ): { label: string; detail: string } {
   if (!latency || !download || !upload) {
-    return { label: "等待测量", detail: "多轮采样会同时检查空闲与负载延迟，通常需要十余秒。" };
+    return { label: "等待测量", detail: "通常需要十几秒。" };
   }
   const loadedLatency = Math.max(download.loadedLatencyMs, upload.loadedLatencyMs);
   if (download.mbps >= 100 && latency.latencyMs < 40 && loadedLatency < 120) {
@@ -251,16 +251,16 @@ export function SpeedTestPage() {
     <section className="speed-test-page">
       <header className="speed-test-header">
         <div>
-          <Link className="formula-back-link" to="/tools"><ArrowLeft aria-hidden="true" size={14} />返回工具箱</Link>
-          <div className="tool-title-row">
-            <span className="tool-title-badge tone-network" aria-hidden="true"><Gauge size={21} /></span>
+          <Link className="utility-return" to="/tools"><ArrowLeft aria-hidden="true" size={15} />返回工具箱</Link>
+          <div className="utility-heading">
+            <img width={50} height={50} src="/tool-art/speed-test.svg" alt="" />
             <div>
               <h1>网速测量</h1>
-              <p className="page-description">快速了解当前网络的延迟、下载和上传表现。</p>
+              <p className="page-description" id="speed-data-notice">每次测速消耗流量约 80 MB，方寸不保存结果。</p>
             </div>
           </div>
         </div>
-        <div className="speed-test-provider"><Cloud aria-hidden="true" size={14} />Cloudflare 边缘节点</div>
+        <div className="speed-test-provider" id="speed-provider"><Cloud aria-hidden="true" size={14} />与 Cloudflare 收发测试数据</div>
       </header>
 
       <div className="speed-test-console">
@@ -269,8 +269,7 @@ export function SpeedTestPage() {
             <Gauge size={22} />
           </div>
           <div className="speed-summary-copy">
-            <span className="speed-summary-kicker">连接概况</span>
-            <h2>{phase === "error" ? "连接测试中断" : summary.label}</h2>
+            <h2>{phase === "error" ? "连接测试中断" : running ? phaseLabel : summary.label}</h2>
             <p>{phase === "error" ? message : summary.detail}</p>
             {phase === "complete" && previousRun && download && latency && (
               <span className="speed-delta-badge">
@@ -281,6 +280,7 @@ export function SpeedTestPage() {
           <button
             type="button"
             className="button-primary speed-test-start"
+            aria-describedby="speed-data-notice speed-provider"
             onClick={() => void startTest()}
             disabled={running}
           >
@@ -289,21 +289,21 @@ export function SpeedTestPage() {
           </button>
         </section>
 
-        <div className="speed-progress" aria-label={phaseLabel} aria-live="polite">
+        {running && <div className="speed-progress" aria-label={phaseLabel} aria-live="polite">
           <div className="speed-progress-meta"><span>{phaseLabel}</span><span>{PHASE_PROGRESS[phase]}%</span></div>
           <div className="speed-progress-track"><span style={{ width: `${PHASE_PROGRESS[phase]}%` }} /></div>
-        </div>
+        </div>}
 
         <section className="speed-results" aria-label="测速结果">
           <article className={phase === "download" ? "speed-primary-result is-active" : "speed-primary-result"}>
-            <header><span><span className="speed-metric-icon" aria-hidden="true"><ArrowDown size={14} /></span>下载速度</span><small>网页与文件接收</small></header>
+            <header><span><span className="speed-metric-icon" aria-hidden="true"><ArrowDown size={14} /></span>下载速度</span></header>
             <div className="speed-primary-value">
               <strong>{formatMbps(download)}</strong>
               <b>Mbps</b>
               {download && <span className="speed-unit-mb">{formatMBps(download)}</span>}
             </div>
             <div className="speed-meter-bar" aria-hidden="true"><span style={{ width: `${downloadMeterPercent}%` }} /></div>
-            <p>{download ? `${download.samples} 轮采样 · 波动 ${download.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(download.loadedLatencyMs)} ms` : "完成测量后显示结果"}</p>
+            {download && <p>{`${download.samples} 轮采样 · 波动 ${download.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(download.loadedLatencyMs)} ms`}</p>}
           </article>
 
           <div className="speed-secondary-results">
@@ -315,12 +315,12 @@ export function SpeedTestPage() {
                 {upload && <span className="speed-unit-mb">{formatMBps(upload)}</span>}
               </div>
               <div className="speed-meter-bar" aria-hidden="true"><span style={{ width: `${uploadMeterPercent}%` }} /></div>
-              <p>{upload ? `${upload.samples} 轮采样 · 波动 ${upload.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(upload.loadedLatencyMs)} ms` : "文件发送与云端同步"}</p>
+              {upload && <p>{`${upload.samples} 轮采样 · 波动 ${upload.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(upload.loadedLatencyMs)} ms`}</p>}
             </article>
             <article className={phase === "latency" ? "speed-secondary-result is-active" : "speed-secondary-result"}>
               <header><span className="speed-metric-icon" aria-hidden="true"><Radio size={14} /></span><span>网络延迟</span></header>
               <div><strong>{formatMs(latency?.latencyMs)}</strong><b>ms</b></div>
-              <p>抖动 {formatMs(latency?.jitterMs)} ms · {latency?.samples ?? 0} 次采样</p>
+              {latency && <p>抖动 {formatMs(latency.jitterMs)} ms · {latency.samples} 次采样</p>}
             </article>
           </div>
         </section>
@@ -336,7 +336,7 @@ export function SpeedTestPage() {
           </section>
         )}
 
-        <section className="speed-test-meta" aria-label="测试详情">
+        {phase !== "idle" && <section className="speed-test-meta" aria-label="测试详情">
           <div><span>总耗时</span><strong>{formatDuration(elapsedMs)}</strong></div>
           <div><span>采样数据</span><strong>{formatBytes(transferredBytes)}</strong></div>
           <div><span>测量时间</span><strong>{testedAt || "—"}</strong></div>
@@ -344,12 +344,8 @@ export function SpeedTestPage() {
             {copyState === "copied" ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
             {copyState === "copied" ? "已复制" : copyState === "error" ? "复制失败" : "复制结果"}
           </button>
-        </section>
+        </section>}
 
-        <footer className="speed-test-footnote">
-          <span>测试说明</span>
-          <p>方寸不保存测速结果。测试会连接 Cloudflare 并收发临时数据，实际结果会随 Wi-Fi、VPN 和后台任务变化。</p>
-        </footer>
       </div>
     </section>
   );

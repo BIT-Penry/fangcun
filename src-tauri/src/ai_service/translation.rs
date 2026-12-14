@@ -22,6 +22,7 @@ static TRANSLATION_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static FAST_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static LAST_PREWARM_SECS: AtomicU64 = AtomicU64::new(0);
 static THINKING_REJECTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static REASONING_BUDGET_MODELS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static RESULT_CACHE: OnceLock<Mutex<VecDeque<(String, Instant, String)>>> = OnceLock::new();
 
 const RESULT_CACHE_LIMIT: usize = 64;
@@ -46,7 +47,7 @@ fn fast_client() -> Result<reqwest::Client, String> {
     Ok(FAST_CLIENT.get().cloned().unwrap_or(client))
 }
 
-pub fn prewarm_connections() {
+pub fn prewarm_connections(use_fast: bool) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -61,21 +62,17 @@ pub fn prewarm_connections() {
     {
         return;
     }
-    let ai_endpoint = read_saved_service()
-        .ok()
-        .flatten()
-        .map(|service| api_url(&service.base_url, "models"));
+    let (client, endpoint) = if use_fast {
+        (fast_client(), "https://dict.youdao.com/favicon.ico".to_string())
+    } else if let Ok(Some(service)) = read_saved_service() {
+        (translation_client(), api_url(&service.base_url, "models"))
+    } else {
+        return;
+    };
     tauri::async_runtime::spawn(async move {
-        if let Ok(client) = fast_client() {
+        if let Ok(client) = client {
             let _ = client
-                .head("https://dict.youdao.com/favicon.ico")
-                .timeout(Duration::from_millis(2500))
-                .send()
-                .await;
-        }
-        if let (Some(url), Ok(client)) = (ai_endpoint, translation_client()) {
-            let _ = client
-                .head(url)
+                .head(endpoint)
                 .timeout(Duration::from_millis(2500))
                 .send()
                 .await;
@@ -85,6 +82,22 @@ pub fn prewarm_connections() {
 
 fn thinking_rejected_cache() -> &'static Mutex<HashSet<String>> {
     THINKING_REJECTED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn reasoning_budget_cache() -> &'static Mutex<HashSet<String>> {
+    REASONING_BUDGET_MODELS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn ensure_min_max_tokens(body: &mut Value, minimum: u64) {
+    let key = if body.get("max_completion_tokens").is_some() {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    let current = body.get(key).and_then(Value::as_u64).unwrap_or(0);
+    if current < minimum {
+        body[key] = json!(minimum);
+    }
 }
 
 fn read_result_cache(key: &str) -> Option<String> {
@@ -242,6 +255,7 @@ struct TranslationStream {
     think_state: ThinkFilterState,
     think_buf: String,
     strip_leading_newlines: bool,
+    saw_reasoning: bool,
 }
 
 impl TranslationStream {
@@ -284,6 +298,7 @@ impl TranslationStream {
                 return Ok(());
             }
             if let Some(after) = trimmed.strip_prefix("<think>") {
+                self.saw_reasoning = true;
                 self.think_buf = after.to_string();
                 self.think_state = ThinkFilterState::InThink;
             } else if "<think>".starts_with(trimmed) {
@@ -348,14 +363,25 @@ impl TranslationStream {
                 return Err("翻译服务中断，请稍后重试".into());
             }
             let choice = &value["choices"][0];
-            if matches!(
-                choice["finish_reason"].as_str(),
-                Some("length" | "content_filter")
-            ) {
-                return Err("译文未完整生成，请缩短原文后重试".into());
+            if choice["delta"]["reasoning_content"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+                || choice["delta"]["reasoning"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            {
+                self.saw_reasoning = true;
             }
             if let Some(delta) = choice["delta"]["content"].as_str() {
                 self.handle_delta(delta, &mut emit)?;
+            }
+            if let Some(reason) = choice["finish_reason"].as_str() {
+                if reason == "length" && self.saw_reasoning && self.output.trim().is_empty() {
+                    return Err("当前模型内部思考耗尽了输出上限，未生成正文；建议切换至「⚡ 极速」或在设置中指定非推理轻量模型".into());
+                }
+                if matches!(reason, "length" | "content_filter") {
+                    return Err("译文未完整生成，请缩短原文后重试".into());
+                }
             }
         }
         if self.pending.len() > 128_000 {
@@ -405,7 +431,15 @@ async fn translate(
         }
         body["messages"][1]["content"] =
             json!(json!({"term": text, "context": context}).to_string());
-        let dict_tokens: u64 = if quick { 480 } else { 1024 };
+        // Custom gateways often route aliases (e.g. kimi-latest) to reasoning models whose
+        // internal thinking tokens share max_tokens even when thinking-disable is requested.
+        let dict_tokens: u64 = if service.provider == "custom" {
+            4096
+        } else if quick {
+            1024
+        } else {
+            1536
+        };
         if service.provider == "openai" {
             body["max_completion_tokens"] = json!(dict_tokens);
         } else if body.get("reasoning_split").is_none() {
@@ -423,70 +457,105 @@ async fn translate(
             obj.remove("enable_thinking");
             obj.remove("reasoning_split");
         }
+        ensure_min_max_tokens(&mut body, 4096);
+    }
+    if reasoning_budget_cache()
+        .lock()
+        .is_ok_and(|set| set.contains(&reject_key))
+    {
+        ensure_min_max_tokens(&mut body, 8192);
     }
     let client = translation_client()?;
     let endpoint = api_url(&service.base_url, "chat/completions");
-    let mut response = client
-        .post(&endpoint)
-        .bearer_auth(&service.api_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|_| "无法连接翻译服务，请检查网络后重试")?;
-    if service.provider == "custom"
-        && image.is_none()
-        && matches!(response.status().as_u16(), 400 | 422)
-        && (body.get("thinking").is_some()
-            || body.get("enable_thinking").is_some()
-            || body.get("reasoning_split").is_some())
-    {
-        if let Ok(mut set) = thinking_rejected_cache().lock() {
-            if set.len() >= 64 {
-                set.clear();
-            }
-            set.insert(reject_key);
-        }
-        if let Some(obj) = body.as_object_mut() {
-            obj.remove("thinking");
-            obj.remove("enable_thinking");
-            obj.remove("reasoning_split");
-        }
-        response = client
+    let mut retried_for_reasoning = false;
+    loop {
+        let mut response = client
             .post(&endpoint)
             .bearer_auth(&service.api_key)
             .json(&body)
             .send()
             .await
             .map_err(|_| "无法连接翻译服务，请检查网络后重试")?;
-    }
-    match response.status().as_u16() {
-        200..=299 => {}
-        401 | 403 => return Err("API Key 无效或无权限，请检查 AI 设置".into()),
-        429 => return Err("请求过于频繁或额度不足，请稍后重试".into()),
-        400 | 415 | 422 if image.is_some() => {
-            return Err("当前配置的模型可能不支持图片输入，请在设置中选择支持视觉的模型".into())
+        if service.provider == "custom"
+            && image.is_none()
+            && matches!(response.status().as_u16(), 400 | 422)
+            && (body.get("thinking").is_some()
+                || body.get("enable_thinking").is_some()
+                || body.get("reasoning_split").is_some())
+        {
+            if let Ok(mut set) = thinking_rejected_cache().lock() {
+                if set.len() >= 64 {
+                    set.clear();
+                }
+                set.insert(reject_key.clone());
+            }
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("thinking");
+                obj.remove("enable_thinking");
+                obj.remove("reasoning_split");
+            }
+            ensure_min_max_tokens(&mut body, 4096);
+            response = client
+                .post(&endpoint)
+                .bearer_auth(&service.api_key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|_| "无法连接翻译服务，请检查网络后重试")?;
         }
-        code => return Err(format!("翻译服务暂不可用（{code}）")),
-    }
-    let mut stream = TranslationStream::default();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "翻译连接中断或超时，请重试")?
-    {
-        let mut batch = String::new();
-        stream.push(&chunk, |delta| {
-            batch.push_str(&delta);
-            Ok(())
-        })?;
-        if !batch.is_empty() {
-            updates.send(batch).map_err(|_| "翻译窗口已关闭")?;
+        match response.status().as_u16() {
+            200..=299 => {}
+            401 | 403 => return Err("API Key 无效或无权限，请检查 AI 设置".into()),
+            429 => return Err("请求过于频繁或额度不足，请稍后重试".into()),
+            400 | 415 | 422 if image.is_some() => {
+                return Err("当前配置的模型可能不支持图片输入，请在设置中选择支持视觉的模型".into())
+            }
+            code => return Err(format!("翻译服务暂不可用（{code}）")),
         }
-        if stream.done {
-            break;
+        let mut stream = TranslationStream::default();
+        let mut reasoning_exhausted = false;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "翻译连接中断或超时，请重试")?
+        {
+            let mut batch = String::new();
+            match stream.push(&chunk, |delta| {
+                batch.push_str(&delta);
+                Ok(())
+            }) {
+                Ok(()) => {}
+                Err(err)
+                    if !retried_for_reasoning
+                        && stream.saw_reasoning
+                        && stream.output.trim().is_empty()
+                        && err.contains("输出上限") =>
+                {
+                    reasoning_exhausted = true;
+                    break;
+                }
+                Err(err) => return Err(err),
+            }
+            if !batch.is_empty() {
+                updates.send(batch).map_err(|_| "翻译窗口已关闭")?;
+            }
+            if stream.done {
+                break;
+            }
         }
+        if reasoning_exhausted {
+            retried_for_reasoning = true;
+            if let Ok(mut set) = reasoning_budget_cache().lock() {
+                if set.len() >= 64 {
+                    set.clear();
+                }
+                set.insert(reject_key.clone());
+            }
+            ensure_min_max_tokens(&mut body, 8192);
+            continue;
+        }
+        return stream.finish();
     }
-    stream.finish()
 }
 
 fn form_urlencode(pairs: &[(&str, &str)]) -> String {
@@ -983,7 +1052,8 @@ pub async fn translate_text(
     };
     let label = window.label().to_string();
     let trimmed = text.trim();
-    let cache_key = if label != "main" && image_data_url.is_none() {
+    // Dictionary entries already use the user-clearable cache shared by the lookup page and panel.
+    let cache_key = if label != "main" && image_data_url.is_none() && dictionary_context.is_none() {
         let model_key = if use_fast {
             "youdao-fast".to_string()
         } else {
@@ -994,11 +1064,10 @@ pub async fn translate_text(
                 .unwrap_or_default()
         };
         Some(format!(
-            "{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}",
+            "{}\x1f{}\x1f{}\x1f{}\x1f{}",
             if use_fast { "fast" } else { "ai" },
             model_key,
             target,
-            dictionary_context.as_deref().unwrap_or("\x00"),
             background,
             trimmed
         ))
@@ -1082,6 +1151,40 @@ mod tests {
             translation_body(&service, "hi", "zh", "", None).unwrap()["model"],
             "text-model"
         );
+    }
+
+    #[test]
+    fn kimi_translation_uses_the_saved_choice_and_keeps_legacy_defaults() {
+        use super::super::{normalize_service, AiServiceInput, KIMI_MODEL, KIMI_TRANSLATION_MODEL};
+
+        for (main, choice, expected) in [
+            (KIMI_MODEL, "", KIMI_TRANSLATION_MODEL),
+            (KIMI_MODEL, KIMI_MODEL, KIMI_MODEL),
+            (KIMI_MODEL, " custom-text ", "custom-text"),
+            ("other-model", "", "other-model"),
+            ("other-model", KIMI_TRANSLATION_MODEL, KIMI_TRANSLATION_MODEL),
+        ] {
+            let input = AiServiceInput {
+                provider: "kimi".into(),
+                display_name: "Kimi".into(),
+                base_url: String::new(),
+                model: main.into(),
+                translation_model: choice.into(),
+                api_key: String::new(),
+            };
+            let (provider, display_name, base_url, model, translation_model) =
+                normalize_service(&input).unwrap();
+            let saved = SavedAiService {
+                provider,
+                display_name,
+                base_url,
+                model,
+                translation_model,
+                api_key: String::new(),
+            };
+            let body = request_body(&saved, "Hello", "zh", "");
+            assert_eq!(body["model"], expected);
+        }
     }
 
     #[test]
@@ -1192,6 +1295,21 @@ mod tests {
                 |_| Ok(())
             )
             .is_err());
+
+        let mut reasoning_stream = TranslationStream::default();
+        reasoning_stream
+            .push(
+                b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking about alia\"}}]}\n",
+                |_| Ok(()),
+            )
+            .unwrap();
+        let reasoning_err = reasoning_stream
+            .push(
+                b"data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n",
+                |_| Ok(()),
+            )
+            .unwrap_err();
+        assert!(reasoning_err.contains("内部思考耗尽了输出上限"));
     }
 
     #[test]

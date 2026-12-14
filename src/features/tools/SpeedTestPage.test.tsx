@@ -29,6 +29,9 @@ describe("SpeedTestPage", () => {
 
     expect(screen.getByRole("link", { name: "返回工具箱" })).toHaveAttribute("href", "/tools");
     expect(screen.getByText("等待测量")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开始测量" })).toHaveAccessibleDescription(/消耗流量.*80 MB/);
+    expect(screen.queryByRole("button", { name: "复制结果" })).toBeNull();
+    expect(measureNetworkLatency).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "开始测量" }));
 
     await waitFor(() => expect(measureUploadSpeed).toHaveBeenCalledOnce());

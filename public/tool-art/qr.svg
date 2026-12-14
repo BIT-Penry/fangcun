@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <defs>
+    <linearGradient id="g0" x2="0.28" y2="1"><stop stop-color="#7a83db"/><stop offset="1" stop-color="#434680"/></linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dy="2" stdDeviation="1.4" flood-color="#293047" flood-opacity=".19"/>
+    </filter>
+  </defs>
+  <rect x="7" y="7" width="42" height="42" rx="7" fill="white" filter="url(#shadow)"/>
+  <path d="M6 17V10Q6 6 10 6H17M39 6H46Q50 6 50 10V17M50 39V46Q50 50 46 50H39M17 50H10Q6 50 6 46V39" fill="none" stroke="url(#g0)" stroke-width="3.5" stroke-linecap="round"/>
+  <path fill="#30345e" fill-rule="evenodd" d="M12 12H26V26H12ZM15 15V23H23V15ZM18 18H20V20H18ZM30 12H44V26H30ZM33 15V23H41V15ZM36 18H38V20H36ZM12 30H26V44H12ZM15 33V41H23V33ZM18 36H20V38H18ZM30 30H34V34H30ZM38 30H44V38H40V34H38ZM34 34H38V41H34V44H30V38H34ZM40 40H44V44H40Z"/>
+</svg>

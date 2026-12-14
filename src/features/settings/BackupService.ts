@@ -1,9 +1,13 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { appDataDir, join, tempDir } from "@tauri-apps/api/path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { BaseDirectory, readFile, remove, writeFile } from "@tauri-apps/plugin-fs";
 import type { DatabasePort } from "../../shared/db/types";
 import { createBackupArchive, readBackupArchive } from "./backupArchive";
+
+export type SelectedBackup = ReturnType<typeof readBackupArchive> & { name: string };
+export const RESTORE_RECEIPT = "fangcun:restore:safety-path";
 
 function timestampForFilename(date = new Date()): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z").replace("T", "-");
@@ -29,31 +33,36 @@ export class BackupService {
     return target;
   }
 
-  async restoreBackup(): Promise<string | null> {
+  async selectBackup(): Promise<SelectedBackup | null> {
     const source = await open({
       multiple: false,
       directory: false,
       filters: [{ name: "方寸备份", extensions: ["zip"] }],
     });
     if (!source || Array.isArray(source)) return null;
-    const incoming = readBackupArchive(await readFile(source));
+    const archive = readBackupArchive(await readFile(source));
+    return { ...archive, name: source.split(/[/\\]/).pop() || source };
+  }
+
+  async restoreBackup(incoming: SelectedBackup): Promise<string> {
     const current = await this.snapshotDatabase();
-    const safetyName = `fangcun-before-restore-${timestampForFilename()}.zip`;
+    const safetyName = `fangcun-before-restore-${timestampForFilename()}-${crypto.randomUUID()}.zip`;
+    const safetyPath = await join(await appDataDir(), safetyName);
     const safetyArchive = createBackupArchive(current, await getVersion(), new Date().toISOString());
     await writeFile(safetyName, safetyArchive, { baseDir: BaseDirectory.AppData });
 
-    if (!this.db.close) throw new Error("当前数据库连接无法安全关闭");
-    await this.db.close("sqlite:fangcun.db");
     try {
-      await this.removeSidecar("fangcun.db-wal");
-      await this.removeSidecar("fangcun.db-shm");
-      await writeFile("fangcun.db", incoming.database, { baseDir: BaseDirectory.AppData });
+      await invoke<void>("restore_database", incoming.database);
     } catch (error) {
-      await writeFile("fangcun.db", current, { baseDir: BaseDirectory.AppData });
-      throw error;
+      throw typeof error === "string" ? new Error(error) : error;
+    }
+    try {
+      window.sessionStorage.setItem(RESTORE_RECEIPT, safetyPath);
+    } catch {
+      window.alert(`恢复成功。恢复前的安全副本已保存至 ${safetyPath}`);
     }
     window.location.reload();
-    return safetyName;
+    return safetyPath;
   }
 
   private async snapshotDatabase(): Promise<Uint8Array> {
@@ -64,9 +73,5 @@ export class BackupService {
     } finally {
       try { await remove(temporaryPath); } catch { /* snapshot may not have been created */ }
     }
-  }
-
-  private async removeSidecar(name: string): Promise<void> {
-    try { await remove(name, { baseDir: BaseDirectory.AppData }); } catch { /* file is optional */ }
   }
 }

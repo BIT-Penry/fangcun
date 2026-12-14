@@ -73,6 +73,22 @@ export class VocabularyRepository {
       [bookId, new Date().toISOString(), termKey],
     );
   }
+  async updateDefinition(entry: WordEntry, definition: string): Promise<void> {
+    if (!definition.trim()) throw new Error("释义不能为空");
+    // Only replace the version the user just compared. Never recreate a removed word.
+    const result = await this.db.execute(
+      "UPDATE vocabulary SET definition=$1, updated_at=$2 WHERE term_key=$3 AND definition=$4",
+      [definition, new Date().toISOString(), entry.term_key, entry.definition],
+    );
+    if (!result.rowsAffected) throw new Error("词条已更改或移出，请重新查词后再对比");
+  }
+  async updateNotes(termKey: string, notes: string): Promise<void> {
+    const result = await this.db.execute(
+      "UPDATE vocabulary SET notes=$1, updated_at=$2 WHERE term_key=$3",
+      [notes, new Date().toISOString(), termKey],
+    );
+    if (!result.rowsAffected) throw new Error("词条已移出，笔记未保存");
+  }
   async save(entry: WordEntry): Promise<void> {
     if (!entry.definition.trim()) throw new Error("释义不能为空");
     await this.db.execute("UPDATE vocabulary SET definition=$1, context=$2, notes=$3, mastered=$4, updated_at=$5, book_id=$7 WHERE term_key=$6",

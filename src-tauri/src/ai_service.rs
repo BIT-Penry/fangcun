@@ -635,9 +635,10 @@ async fn verify_service(service: &SavedAiService) -> Result<(), String> {
     })
 }
 
-fn clean_optional_model(input: &str, main_model: &str) -> String {
+fn clean_optional_model(input: &str, main_model: &str, provider: &str) -> String {
     let value = input.split_whitespace().collect::<Vec<_>>().join(" ");
-    if value.is_empty() || value == main_model {
+    // For Kimi an empty value selects the legacy fast model. Keep an explicit primary ID.
+    if value == main_model && provider != "kimi" {
         return String::new();
     }
     value.chars().take(100).collect()
@@ -661,7 +662,7 @@ fn normalize_service(
     } else {
         clean_required(&input.model, "请输入模型名称", 100)?
     };
-    let translation_model = clean_optional_model(&input.translation_model, &model);
+    let translation_model = clean_optional_model(&input.translation_model, &model, &provider);
     Ok((provider, display_name, base_url, model, translation_model))
 }
 

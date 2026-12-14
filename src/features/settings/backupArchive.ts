@@ -40,10 +40,13 @@ export function readBackupArchive(archive: Uint8Array): { database: Uint8Array; 
   } catch {
     throw new Error("备份版本清单无法解析");
   }
-  if (manifest.product !== "fangcun" || manifest.formatVersion !== 1) {
+  if (manifest?.product !== "fangcun" || manifest.formatVersion !== 1
+      || typeof manifest.appVersion !== "string" || !manifest.appVersion.trim()
+      || typeof manifest.createdAt !== "string" || !Number.isFinite(Date.parse(manifest.createdAt))) {
     throw new Error("备份格式不受当前版本支持");
   }
-  if (strFromU8(database.subarray(0, 16)) !== "SQLite format 3\0") {
+  if (database.length < 512 || database.length % 512 !== 0
+      || strFromU8(database.subarray(0, 16)) !== "SQLite format 3\0") {
     throw new Error("备份中的数据库文件无效");
   }
   return { database, manifest };

@@ -1,6 +1,6 @@
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::fs;
 use std::time::Duration;
 
@@ -13,11 +13,6 @@ pub struct GithubSkillSource {
     filename: String,
     local_path: String,
     preferred_skill_path: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RepositoryMetadata {
-    default_branch: String,
 }
 
 #[tauri::command]
@@ -35,20 +30,9 @@ pub async fn fetch_github_skill(url: String) -> Result<GithubSkillSource, String
     let (download_url, filename, preferred_skill_path) = match source {
         GithubSource::Raw { url, filename } => (url, filename, None),
         GithubSource::Repository { owner, repo, branch, path } => {
-            let branch = match branch {
-                Some(value) => value,
-                None => {
-                    let metadata_url = format!("https://api.github.com/repos/{owner}/{repo}");
-                    let response = client.get(metadata_url).timeout(Duration::from_secs(30)).header(ACCEPT, "application/vnd.github+json")
-                        .send().await.map_err(|error| if error.is_timeout() { "读取 GitHub 仓库信息超时，请检查网络或代理后重试".to_string() } else { "无法连接 GitHub，请检查网络或代理".to_string() })?;
-                    if !response.status().is_success() {
-                        return Err(format!("GitHub 仓库无法访问（{}）", response.status().as_u16()));
-                    }
-                    response.json::<RepositoryMetadata>().await
-                        .map_err(|_| "GitHub 仓库信息无法解析".to_string())?.default_branch
-                }
-            };
-            let archive_url = Url::parse(&format!("https://codeload.github.com/{owner}/{repo}/zip/refs/heads/{branch}"))
+            // HEAD resolves the repository's default branch without a second API request.
+            let reference = branch.map_or_else(|| "HEAD".into(), |name| format!("refs/heads/{name}"));
+            let archive_url = Url::parse(&format!("https://codeload.github.com/{owner}/{repo}/zip/{reference}"))
                 .map_err(|_| "GitHub 仓库地址无法解析".to_string())?;
             let preferred = path.map(|value| format!("{}/SKILL.md", value.trim_matches('/')));
             (archive_url, format!("{repo}.zip"), preferred)

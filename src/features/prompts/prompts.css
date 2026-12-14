@@ -1,0 +1,27 @@
+.prompts-page .prompt-catalog { margin-top: 0; }
+.prompts-page .prompt-group { min-width: 0; }
+.prompts-page .prompt-group > header span,
+.prompts-page .prompt-catalog-empty,
+.prompts-page .save-status.idle { color: var(--text-muted); }
+.prompts-page .prompt-catalog-empty { min-height: 290px; margin-top: 0; }
+.prompts-page .prompt-card-tags { flex-wrap: nowrap; }
+.prompts-page .prompt-card-tags > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompts-page .prompt-card-tags > span:nth-child(3) { flex: none; }
+.prompts-page .prompt-card-heading { width: 100%; }
+.prompts-page .prompt-card-content { overflow-wrap: anywhere; }
+
+.prompt-recent .prompt-card-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; }
+.prompt-recent .prompt-card { flex-direction: row; align-items: stretch; border: 0; border-radius: 0; }
+.prompt-recent .prompt-card + .prompt-card { border-top: 1px solid var(--border); }
+.prompt-recent .prompt-card-open { gap: 3px; padding: 12px 16px; }
+.prompt-recent .prompt-card-heading { align-items: center; justify-content: flex-start; gap: 7px; }
+.prompt-recent .prompt-card-title,
+.prompt-recent .prompt-card-content { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prompt-recent .prompt-card-title { font-size: 16px; }
+.prompt-recent .prompt-card-content { font-size: 14px; color: var(--text-muted); }
+.prompt-recent .prompt-card-favorite { width: auto; height: auto; background: none; }
+.prompt-recent .prompt-card-footer { max-width: 42%; border: 0; background: transparent; padding: 6px 12px 6px 0; }
+.prompt-recent .prompt-card-tags > span { color: var(--text-muted); background: var(--surface-muted); }
+.prompt-recent .prompt-card-copy { font-size: 14px; color: var(--accent); }
+.prompt-editor-dialog .markdown-preview { min-height: clamp(150px, 29vh, 240px); max-height: 40vh; overflow-wrap: anywhere; }
+.prompt-editor-dialog .save-status button { min-height: 28px; color: var(--text); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

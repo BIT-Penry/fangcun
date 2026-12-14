@@ -19,7 +19,37 @@ beforeEach(() => {
 });
 const show = (notebook = false) => render(<MemoryRouter><DictionaryPage notebook={notebook} /></MemoryRouter>);
 
+function mockStorage() {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  return storage;
+}
+
 describe("dictionary workflow", () => {
+  it("remembers the last opened book across visits without moving it or counting the all-words view", async () => {
+    mockStorage();
+    try {
+      const first = show(true);
+      fireEvent.click(await screen.findByRole("button", { name: /科研/ }));
+      fireEvent.click(screen.getByRole("button", { name: /返回所有单词本/ }));
+      fireEvent.click(screen.getByRole("button", { name: /查看全部单词/ }));
+      first.unmount();
+      show(true);
+      const cards = await screen.findAllByRole("button", { name: /待复习/ });
+      expect(cards[0]).toHaveAccessibleName(/^默认单词本 0 词/);
+      expect(cards[1]).toHaveAccessibleName(/^科研 上次打开 0 词/);
+      fireEvent.click(cards[0]);
+      fireEvent.click(screen.getByRole("button", { name: /返回所有单词本/ }));
+      expect(screen.getByRole("button", { name: /上次打开/ })).toHaveAccessibleName(/^默认单词本 上次打开/);
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("prefills a reading lookup without sending its context until requested", async () => {
     render(<MemoryRouter><DictionaryPage embedded initialTerm="policy" initialContext="The policy controls a UAV." /></MemoryRouter>);
     await waitFor(() => expect(select).toHaveBeenCalled());
@@ -95,7 +125,7 @@ describe("dictionary workflow", () => {
     expect(startTranslation).toHaveBeenCalledWith("policy", "zh", expect.any(Function), undefined, "The policy controls a UAV.");
     fireEvent.change(screen.getByLabelText("收藏到哪个单词本"), { target: { value: "research" } });
     fireEvent.click(screen.getByRole("button", { name: "收藏到单词本" }));
-    await screen.findByText("已收藏到单词本");
+    await screen.findByText("已收藏到单词本「科研」");
     expect(execute).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO vocabulary("), expect.arrayContaining(["research"]));
     expect(startTranslation).toHaveBeenCalledOnce();
     execute.mockResolvedValue({ rowsAffected: 0 });
@@ -122,6 +152,7 @@ describe("dictionary workflow", () => {
     show();
     fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "old" } });
     fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    await waitFor(() => expect(startTranslation).toHaveBeenCalledOnce());
     fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "new" } });
     await act(async () => finish("旧释义"));
     expect(screen.queryByText("旧释义")).toBeNull();
@@ -139,6 +170,21 @@ describe("dictionary workflow", () => {
     fireEvent.change(screen.getByLabelText("编辑备注"), { target: { value: "控制策略" } });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
     await waitFor(() => expect(execute).toHaveBeenCalledWith(expect.stringContaining("UPDATE vocabulary"), expect.arrayContaining(["控制策略"])));
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+  it("closes expanded definitions on entering self-test and lets the keyboard reveal a word", async () => {
+    select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books")
+      ? [{ id: "default", name: "默认单词本" }]
+      : [{ term_key: "anchor", term: "anchor", definition: "锚", context: "", notes: "", mastered: 0, updated_at: "now" }]);
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: /默认单词本/ }));
+    fireEvent.click(screen.getByRole("button", { name: "展开全部" }));
+    expect(screen.getByText("查看释义与语境").closest("details")).toHaveAttribute("open");
+    fireEvent.click(screen.getByRole("button", { name: "遮住自测" }));
+    expect(screen.getByText("查看释义与语境").closest("details")).not.toHaveAttribute("open");
+    const reveal = screen.getByRole("button", { name: "查看释义" });
+    fireEvent.click(reveal);
+    expect(reveal).toHaveTextContent("锚");
     expect(startTranslation).not.toHaveBeenCalled();
   });
   it("creates a notebook, filters words by notebook and moves a word", async () => {
@@ -166,5 +212,58 @@ describe("dictionary workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建单词本" }));
     await screen.findByRole("button", { name: /雅思/ });
     expect(startTranslation).not.toHaveBeenCalled();
+  });
+
+  it("supports switching between fast dictionary engine and AI dictionary", async () => {
+    vi.mocked(startTranslation).mockReturnValue({
+      result: Promise.resolve("音标：/ˈeɪliə/\n\n## 词性与常用释义\n- 其他（拉丁语 inter alia）"),
+      cancel: vi.fn(),
+    });
+    show();
+    fireEvent.change(screen.getByLabelText("查词引擎"), { target: { value: "fast" } });
+    expect(screen.getByText("无需 API Key")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "alia" } });
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    await waitFor(() =>
+      expect(startTranslation).toHaveBeenCalledWith("alia", "zh", expect.any(Function), undefined, "", "fast"),
+    );
+    expect(await screen.findByText(/其他（拉丁语 inter alia）/)).toBeInTheDocument();
+  });
+
+  it("cancels an outstanding lookup on engine change and waits for a new request", async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    let finish!: (value: string) => void;
+    vi.mocked(startTranslation).mockReturnValue({ result: new Promise(resolve => { finish = resolve; }), cancel });
+    show();
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "retention" } });
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    await waitFor(() => expect(startTranslation).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText("查词引擎"), { target: { value: "fast" } });
+    await act(async () => finish("旧解释"));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(startTranslation).toHaveBeenCalledOnce();
+    expect(screen.queryByText("旧解释")).toBeNull();
+    expect(screen.getByLabelText("单词、短语或缩写")).toHaveValue("retention");
+  });
+
+  it("clears recent terms and cached sentences without removing saved words", async () => {
+    const storage = mockStorage();
+    try {
+      vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("示例释义"), cancel: vi.fn() });
+      show();
+      fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "toy" } });
+      fireEvent.change(screen.getByLabelText("原句（可选）"), { target: { value: "a toy example" } });
+      fireEvent.click(screen.getByRole("button", { name: "查词" }));
+      await screen.findByText("示例释义");
+      expect([...storage.values()].join("")).toContain("a toy example");
+      fireEvent.click(screen.getByRole("button", { name: "清空历史与缓存" }));
+      expect(storage.size).toBe(0);
+      expect(execute).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "查词" }));
+      await screen.findByText("示例释义");
+      expect(startTranslation).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

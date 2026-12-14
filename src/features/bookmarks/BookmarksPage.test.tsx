@@ -65,7 +65,92 @@ function renderPage(repository: BookmarksStore, browser: "system" | "chrome" = "
 }
 
 describe("BookmarksPage", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.setItem("fangcun:bookmarks:density", JSON.stringify("cards"));
+  });
+
+  it("shows only unfiled items from home and retains card and row actions", async () => {
+    sessionStorage.removeItem("fangcun:bookmarks:density");
+    const user = userEvent.setup();
+    const unfiled = { ...savedBookmark, id: "b2", folderId: null, folderName: null, title: "待归档" };
+    renderPage(createStore({ listBookmarks: async () => [savedBookmark, unfiled] }), "system", "/bookmarks?unfiled=1");
+    await user.click(await screen.findByRole("button", { name: "更多操作 待归档" }));
+    expect(screen.getByRole("button", { name: "更新网页信息" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText(savedBookmark.title)).not.toBeInTheDocument();
+    expect(screen.getByText("1 条资料")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "清除筛选" }));
+    await user.click(screen.getByRole("button", { name: "复制 PyTorch 文档 的链接" }));
+    expect(await navigator.clipboard.readText()).toBe(savedBookmark.url);
+    await user.click(screen.getByRole("button", { name: "切换到卡片视图" }));
+    expect(screen.getByRole("heading", { name: savedBookmark.title })).toBeInTheDocument();
+  });
+
+  it("shows tag controls only while a bookmark uses a tag and clears obsolete filters", async () => {
+    sessionStorage.removeItem("fangcun:bookmarks:density");
+    sessionStorage.setItem("fangcun:bookmarks:tag", JSON.stringify("旧标签"));
+    const user = userEvent.setup();
+    let tags: string[] = [];
+    renderPage(createStore({
+      listBookmarks: async () => [{ ...savedBookmark, tags }],
+      updateBookmark: async (_, input) => { tags = input.tags; },
+    }));
+
+    const edit = () => screen.findByRole("button", { name: "编辑 PyTorch 文档" });
+    await edit();
+    expect(screen.queryByLabelText("按标签筛选")).toBeNull();
+    expect(screen.queryByText("标签")).toBeNull();
+    await user.click(await edit());
+    await user.type(screen.getByLabelText("搜索或新建书签标签"), "API{Enter}");
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    await user.selectOptions(await screen.findByLabelText("按标签筛选"), "API");
+    expect(screen.getByText("标签")).toBeVisible();
+
+    await user.click(await edit());
+    await user.click(screen.getByRole("button", { name: "移除标签 API" }));
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    await waitFor(() => expect(screen.queryByLabelText("按标签筛选")).toBeNull());
+    expect(await edit()).toBeVisible();
+    expect(screen.queryByText("标签")).toBeNull();
+    expect(screen.queryByRole("button", { name: "清除筛选" })).toBeNull();
+  });
+
+  it("resets a stale folder filter when following a global search", async () => {
+    sessionStorage.setItem("fangcun:bookmarks:folder", JSON.stringify("__root__"));
+    renderPage(createStore(), "system", "/bookmarks?q=PyTorch");
+    expect(await screen.findByRole("heading", { name: savedBookmark.title })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox")).toHaveValue("PyTorch");
+  });
+
+  it("starts a quick add in the filtered folder and can reopen the new bookmark without clearing filters", async () => {
+    const user = userEvent.setup();
+    const added = { ...savedBookmark, id: "added", title: "新书签", url: "https://example.org/",
+      normalizedUrl: "https://example.org/", folderId: null, folderName: null, tags: [] };
+    const store = createStore({ listBookmarks: vi.fn().mockResolvedValueOnce([savedBookmark]).mockResolvedValue([added, savedBookmark]) });
+    renderPage(store);
+    await screen.findByText(savedBookmark.title);
+    const folder = screen.getByLabelText("按文件夹筛选");
+    await user.selectOptions(folder, "folder-1");
+    fireEvent(window, new CustomEvent("fangcun:quick-add"));
+    const path = screen.getByLabelText("新建文件夹路径");
+    expect(path).toHaveValue("研究资料");
+    await user.clear(path);
+    await user.type(screen.getByLabelText("网页地址"), added.url);
+    await user.type(screen.getByPlaceholderText("留空时使用网站域名"), added.title);
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    expect(await screen.findByText("已保存，当前筛选未显示")).toBeVisible();
+    expect(store.createBookmark).toHaveBeenCalledWith(expect.objectContaining({ folderName: "" }));
+    await user.click(screen.getByRole("button", { name: "查看" }));
+    expect(screen.getByLabelText("网页地址")).toHaveValue(added.url);
+    expect(folder).toHaveValue("folder-1");
+  });
+
+  it("waits for folders when creating a bookmark from home under an existing filter", async () => {
+    sessionStorage.setItem("fangcun:bookmarks:folder", JSON.stringify("folder-1"));
+    renderPage(createStore(), "system", "/bookmarks?new=1");
+    expect(await screen.findByLabelText("新建文件夹路径")).toHaveValue("研究资料");
+  });
 
   it("refreshes from the card and only updates the existing bookmark after confirmation", async () => {
     const user = userEvent.setup();
@@ -127,7 +212,7 @@ describe("BookmarksPage", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent))
       .toEqual(["Zeta 文档", "Alpha 文档"]);
 
-    await user.selectOptions(screen.getByLabelText("卡片排序"), "title-asc");
+    await user.selectOptions(screen.getByLabelText("书签排序"), "title-asc");
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent))
       .toEqual(["Alpha 文档", "Zeta 文档"]);
   });
@@ -512,6 +597,27 @@ describe("BookmarksPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("标题保留 HTML 原文");
   });
 
+  it("lets users inspect an import without including skipped duplicates", async () => {
+    const user = userEvent.setup();
+    const imported = { ...savedBookmark, id: "new", title: "新资料", normalizedUrl: "https://example.com/docs", url: "https://example.com/docs" };
+    const store = createStore({
+      listBookmarks: vi.fn().mockResolvedValueOnce([savedBookmark]).mockResolvedValue([savedBookmark, imported]),
+      countExistingBookmarks: async () => 1,
+      importBookmarks: async () => ({ importedCount: 1, updatedCount: 0, skippedCount: 1, enrichmentTargets: [] }),
+    });
+    renderPage(store);
+    await screen.findByRole("heading", { name: savedBookmark.title });
+    const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="${savedBookmark.url}">已有</A><DT><A HREF="${imported.url}">新资料</A></DL>`;
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "bookmarks.html", { type: "text/html" }));
+    const dialog = await screen.findByRole("dialog", { name: "导入检查" });
+    await user.click(within(dialog).getByRole("button", { name: "导入 1 条书签" }));
+    await user.click(await screen.findByRole("button", { name: "查看本次导入" }));
+    expect(screen.queryByRole("heading", { name: savedBookmark.title })).toBeNull();
+    expect(screen.getByRole("heading", { name: "新资料" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(screen.getByRole("heading", { name: savedBookmark.title })).toBeVisible();
+  });
+
   it("shows a field-level error for unsupported URLs", async () => {
     const user = userEvent.setup();
     const repository = createStore();
@@ -647,7 +753,7 @@ describe("BookmarksPage", () => {
       .map((row) => row.querySelector(".bookmark-folder-link-title")?.textContent);
     expect(getRowOrder()).toEqual(["Zeta 论文", "Alpha 论文"]);
 
-    await user.selectOptions(screen.getByLabelText("卡片排序"), "title-asc");
+    await user.selectOptions(screen.getByLabelText("书签排序"), "title-asc");
     expect(getRowOrder()).toEqual(["Alpha 论文", "Zeta 论文"]);
   });
 });

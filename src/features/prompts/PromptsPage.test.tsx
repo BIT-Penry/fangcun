@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { PromptsProvider } from "./PromptsContext";
 import { PromptsPage } from "./PromptsPage";
@@ -43,10 +43,75 @@ function renderPage(store: PromptsStore, route = "/prompts") {
 
 describe("PromptsPage", () => {
   it("opens the exact prompt selected from the homepage", async () => {
+    window.sessionStorage.setItem("fangcun:prompts:search", JSON.stringify("无结果"));
     renderPage(createStore(), "/prompts?open=prompt-1");
 
     const dialog = await screen.findByRole("dialog", { name: "编辑提示词" });
     expect(within(dialog).getByLabelText("提示词正文")).toHaveValue("Summarize the following paper.");
+  });
+
+  it("opens a fresh draft once and keeps editing it when quick add fires during a save", async () => {
+    let finish!: (id: string) => void;
+    const create = new Promise<string>((resolve) => { finish = resolve; });
+    const store = createStore({ createPrompt: vi.fn().mockReturnValue(create) });
+    renderPage(store, "/prompts?new=1");
+    const body = await screen.findByLabelText("提示词正文");
+    fireEvent.change(body, { target: { value: "草稿 A" } });
+    fireEvent(window, new CustomEvent("fangcun:quick-add"));
+    expect(body).toHaveValue("草稿 A");
+    fireEvent(window, new Event("blur"));
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-unsaved", "true");
+    fireEvent(window, new CustomEvent("fangcun:quick-add"));
+    expect(body).toHaveValue("草稿 A");
+    fireEvent.change(body, { target: { value: "草稿 A 的补充" } });
+    await act(async () => { finish("a"); await create; });
+    await waitFor(() => expect(store.updatePrompt).toHaveBeenCalledWith("a",
+      expect.objectContaining({ content: "草稿 A 的补充" })));
+    expect(store.createPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains a failed draft on close and allows an explicit retry", async () => {
+    const user = userEvent.setup();
+    const store = createStore({ createPrompt: vi.fn().mockRejectedValueOnce(new Error("write")).mockResolvedValue("a") });
+    renderPage(store, "/prompts?new=1");
+    await user.type(await screen.findByLabelText("提示词正文"), "留在编辑器");
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText(/保存失败/)).toBeInTheDocument();
+    expect(screen.getByLabelText("提示词正文")).toHaveValue("留在编辑器");
+    await user.click(screen.getByRole("button", { name: "重试保存" }));
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(store.createPrompt).toHaveBeenCalledTimes(2);
+  });
+
+  it("distinguishes an unreadable library from an empty one", async () => {
+    renderPage(createStore({ listPrompts: vi.fn().mockRejectedValue(new Error("read")) }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法读取");
+    expect(screen.queryByText("提示词库还是空的")).toBeNull();
+  });
+
+  it("closes a clean editor when viewing all results in the same module", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/prompts?open=prompt-1"]}>
+        <Link to="/prompts?q=摘要">查看全部</Link>
+        <PromptsProvider repository={createStore()}><PromptsPage /></PromptsProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("dialog");
+    await user.click(screen.getByText("查看全部"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("searchbox")).toHaveValue("摘要");
+  });
+
+  it.each(["?q=临时", "?untagged=1"])("opens %s independently from previous filters", async (query) => {
+    window.sessionStorage.setItem("fangcun:prompts:favorites", "true");
+    window.sessionStorage.setItem("fangcun:prompts:tag", JSON.stringify("研究"));
+    const untagged = { ...prompt, id: "p2", title: "临时记录", tags: [], isFavorite: false };
+    renderPage(createStore({ listPrompts: vi.fn().mockResolvedValue([prompt, untagged]) }), "/prompts" + query);
+    expect(await screen.findByRole("button", { name: "查看 临时记录" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看 论文摘要" })).toBeNull();
   });
 
   it("filters and opens a saved prompt", async () => {
@@ -60,15 +125,53 @@ describe("PromptsPage", () => {
     expect(screen.getByText("没有符合条件的提示词")).toBeInTheDocument();
   });
 
-  it("groups the library by tags and keeps untagged prompts visible", async () => {
-    const untagged = { ...prompt, id: "prompt-2", title: "临时想法", tags: [], isFavorite: false };
-    renderPage(createStore({ listPrompts: vi.fn().mockResolvedValue([prompt, untagged]) }));
+  it("reopens an ordinary new prompt hidden by the favorites filter without changing either", async () => {
+    const user = userEvent.setup();
+    const added = { ...prompt, id: "prompt-new", title: "", content: "草稿正文", isFavorite: false };
+    const store = createStore({ listPrompts: vi.fn().mockResolvedValueOnce([prompt]).mockResolvedValue([prompt, added]) });
+    renderPage(store);
+    const favorites = screen.getByRole("button", { name: "收藏" });
+    await user.click(favorites);
+    await user.click(screen.getByRole("button", { name: "新建提示词" }));
+    await user.type(screen.getByLabelText("提示词正文"), added.content);
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    expect(await screen.findByText("已保存，当前筛选未显示")).toBeVisible();
+    expect(store.createPrompt).toHaveBeenCalledWith(expect.objectContaining({ isFavorite: false }));
+    expect(favorites).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "查看" }));
+    expect(screen.getByLabelText("提示词正文")).toHaveValue(added.content);
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+  });
 
+  it("groups the library by tags and keeps untagged prompts visible", async () => {
+    const user = userEvent.setup();
+    const untagged = { ...prompt, id: "prompt-2", title: "临时想法", tags: [], isFavorite: false, updatedAt: "2026-10-01T00:00:00.000Z" };
+    const tagged = { ...prompt, tags: ["研究", "写作"] };
+    renderPage(createStore({ listPrompts: vi.fn().mockResolvedValue([tagged, untagged]) }));
+
+    const recent = await screen.findAllByRole("article");
+    expect(recent).toHaveLength(2);
+    expect(recent[0]).toHaveTextContent("临时想法");
+    await user.click(screen.getByRole("button", { name: "按标签分组" }));
     expect(await screen.findByRole("heading", { name: "研究" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "写作" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "未分类" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "查看 论文摘要" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "查看 论文摘要" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "查看 临时想法" })).toBeInTheDocument();
     expect(screen.queryByText("把好用的表达留下来")).not.toBeInTheDocument();
+  });
+
+  it("previews Markdown without loading remote images or changing the source", async () => {
+    const user = userEvent.setup();
+    const content = "# 标题\n\n![示例](https://example.com/sample.png)";
+    const store = createStore({ listPrompts: vi.fn().mockResolvedValue([{ ...prompt, content }]) });
+    renderPage(store, "/prompts?open=prompt-1");
+    await user.click(await screen.findByRole("button", { name: "预览" }));
+    expect(screen.getByRole("heading", { name: "标题" })).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    expect(screen.getByLabelText("提示词正文")).toHaveValue(content);
+    expect(store.updatePrompt).not.toHaveBeenCalled();
   });
 
   it("reuses existing tags and creates new tags", async () => {

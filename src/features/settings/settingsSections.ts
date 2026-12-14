@@ -1,0 +1,14 @@
+import { Database, Info, Languages, SlidersHorizontal, Sparkles } from "lucide-react";
+
+export const SECTIONS = [
+  { id: "general", label: "通用", icon: SlidersHorizontal,
+    description: "外观主题、默认浏览器与书签导入", aliases: "浅色 深色 暗色 夜间模式 跟随系统 Safari Chrome Edge Firefox HTML" },
+  { id: "language", label: "语言与权限", icon: Languages,
+    description: "全局划词、翻译快捷键与辅助功能权限", aliases: "选区 划词即译 划词设置 剪贴板" },
+  { id: "ai", label: "智能服务", icon: Sparkles,
+    description: "配置 AI 服务、模型与 API Key", aliases: "DeepSeek Kimi Qwen MiniMax GLM Xiaomi MiMo 火山引擎 自定义 OpenAI 兼容接口 Base URL 密钥" },
+  { id: "data", label: "数据与恢复", icon: Database,
+    description: "创建备份、恢复资料与查看本机数据目录", aliases: "数据库 安全副本 ZIP 数据路径" },
+  { id: "about", label: "关于", icon: Info,
+    description: "方寸版本、项目源码与问题反馈", aliases: "Fangcun 更新 下载 GitHub Issues" },
+];

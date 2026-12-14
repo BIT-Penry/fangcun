@@ -1,5 +1,13 @@
+import { wordKey } from "./VocabularyRepository";
+import type { TranslationEngine } from "./translationService";
+
 export const RESULT_CACHE_KEY = "fangcun:dictionary:result-cache";
 export const MAX_CACHED_RESULTS = 30;
+
+export function dictionaryCacheKey(term: string, context: string, engine: TranslationEngine): string {
+  // The fast lookup never uses the sentence. Keep its cache independent of the supplied context.
+  return engine === "fast" ? `${wordKey(term)}::::fast` : `${wordKey(term)}::${context.trim()}`;
+}
 
 export function readResultCache(): Map<string, string> {
   try {
@@ -17,9 +25,11 @@ export function readResultCache(): Map<string, string> {
   }
 }
 
-export function writeResultCache(cache: Map<string, string>) {
+export function cacheDictionaryResult(key: string, output: string) {
   try {
-    const serialized = Array.from(cache.entries()).slice(0, MAX_CACHED_RESULTS);
+    const cache = readResultCache();
+    cache.delete(key);
+    const serialized = [[key, output], ...cache].slice(0, MAX_CACHED_RESULTS);
     window.localStorage.setItem(RESULT_CACHE_KEY, JSON.stringify(serialized));
   } catch { /* localStorage is optional */ }
 }

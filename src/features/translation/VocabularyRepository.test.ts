@@ -65,4 +65,28 @@ describe("VocabularyRepository", () => {
       ["default", expect.any(String), "policy"],
     );
   });
+
+  it("updates only the compared definition and refuses to recreate a changed or missing entry", async () => {
+    const execute = vi.fn().mockResolvedValueOnce({ rowsAffected: 1 }).mockResolvedValueOnce({ rowsAffected: 0 });
+    const repo = new VocabularyRepository({ execute, select: vi.fn() });
+    const entry = { term_key: "path", term: "Path", definition: "路径", context: "This path.", notes: "重点", book_id: "study", mastered: 1, updated_at: "old" };
+    await repo.updateDefinition(entry, "路线");
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      "UPDATE vocabulary SET definition=$1, updated_at=$2 WHERE term_key=$3 AND definition=$4",
+      ["路线", expect.any(String), "path", "路径"],
+    );
+    await expect(repo.updateDefinition(entry, "通路")).rejects.toThrow("词条已更改或移出");
+    await expect(repo.updateDefinition(entry, " ")).rejects.toThrow("释义不能为空");
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits quick-note autosave to the notes column and update time", async () => {
+    const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 });
+    const repo = new VocabularyRepository({ execute, select: vi.fn() });
+    await repo.updateNotes("path", "规划章节");
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      "UPDATE vocabulary SET notes=$1, updated_at=$2 WHERE term_key=$3",
+      ["规划章节", expect.any(String), "path"],
+    );
+  });
 });

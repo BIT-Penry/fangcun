@@ -1,0 +1,242 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
+import { readFile, stat, writeFile } from "@tauri-apps/plugin-fs";
+import { ImagePage, OcrPage, QrPage } from "./ImageTools";
+
+const onDragDropEvent = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ onDragDropEvent }) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn(), stat: vi.fn(), writeFile: vi.fn() }));
+
+const bytes = new Uint8Array([1, 2, 3, 4]);
+const png = "data:image/png;base64,AQIDBA==";
+const source = () => new File([bytes], "示例.png", { type: "image/png" });
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const choose = (file = source()) => fireEvent.change(screen.getByLabelText("选择图片文件"), { target: { files: [file] } });
+
+beforeEach(() => {
+  vi.stubGlobal("Image", class {
+    naturalWidth = 800;
+    naturalHeight = 400;
+    decode = async () => {};
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("文字识别", () => {
+  it("extracts raw image bytes locally and copies the user's corrected text", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockResolvedValueOnce("方寸 OCR");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    expect(button("复制文字")).toBeDisabled();
+    choose();
+    const result = await screen.findByDisplayValue("方寸 OCR");
+    expect(invoke).toHaveBeenCalledWith("recognize_text", bytes);
+    await user.type(result, " 识别");
+    await user.click(button("复制文字"));
+    expect(await navigator.clipboard.readText()).toBe("方寸 OCR 识别");
+    await user.click(button("移除"));
+    expect(result).not.toBeInTheDocument();
+    expect(button("复制文字")).toBeDisabled();
+  });
+
+  it("rejects unsupported formats, empty images and malformed input before recognition", async () => {
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose(new File(["text"], "test.svg", { type: "image/svg+xml" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("仅支持 PNG");
+    choose(new File([], "empty.jpg", { type: "image/jpeg" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("图片为空");
+    vi.stubGlobal("Image", class { decode = async () => { throw new Error(); }; });
+    choose();
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法解析图片");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("checks the size of a Finder drop before opening the file and detaches its listener", async () => {
+    const stop = vi.fn();
+    vi.mocked(isTauri).mockReturnValueOnce(true);
+    onDragDropEvent.mockResolvedValueOnce(stop);
+    vi.mocked(stat).mockResolvedValueOnce({ size: 16 * 1024 * 1024 + 1 } as Awaited<ReturnType<typeof stat>>)
+      .mockResolvedValueOnce({ size: 4 } as Awaited<ReturnType<typeof stat>>);
+    vi.mocked(readFile).mockResolvedValueOnce(bytes);
+    vi.mocked(invoke).mockResolvedValueOnce("示例文本");
+    const page = render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    const drop = (name: string) => act(() => onDragDropEvent.mock.calls[0][0]({ payload: { type: "drop", paths: [name] } }));
+    drop("/test/large.png");
+    expect(await screen.findByRole("alert")).toHaveTextContent("16 MB");
+    expect(readFile).not.toHaveBeenCalled();
+    drop("/test/normal.jpg");
+    expect(await screen.findByDisplayValue("示例文本")).toBeVisible();
+    expect(readFile).toHaveBeenCalledWith("/test/normal.jpg");
+    page.unmount();
+    await waitFor(() => expect(stop).toHaveBeenCalledOnce());
+  });
+
+  it("ignores a delayed result when a new image is pasted and supports retry", async () => {
+    let finish!: (text: string) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce("未识别到文字").mockResolvedValueOnce("第二张图片");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    fireEvent.paste(window, { clipboardData: { items: [{ type: "image/png", getAsFile: source }] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("未识别到文字");
+    fireEvent.click(button("重试"));
+    expect(await screen.findByDisplayValue("第二张图片")).toBeVisible();
+    await act(async () => { finish("第一张图片"); });
+    expect(screen.getByLabelText("识别结果")).toHaveValue("第二张图片");
+  });
+});
+
+describe("二维码", () => {
+  it("checks the UTF-8 byte limit, generates locally and saves only to a new path", async () => {
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockResolvedValueOnce(png);
+    vi.mocked(save).mockResolvedValueOnce(null).mockResolvedValueOnce("/test/code.png");
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("二维码内容");
+    fireEvent.change(field, { target: { value: "字".repeat(683) } });
+    expect(screen.getByRole("alert")).toHaveTextContent("内容过长");
+    expect(screen.getByText("2049 / 2048 字节")).toBeVisible();
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: " 方寸 " } });
+    expect(await screen.findByAltText("生成的二维码")).toHaveAttribute("src", png);
+    expect(invoke).toHaveBeenCalledWith("generate_qr_code", { text: " 方寸 " });
+    await user.click(button("另存为 PNG"));
+    expect(writeFile).not.toHaveBeenCalled();
+    await user.click(button("另存为 PNG"));
+    await waitFor(() => expect(writeFile).toHaveBeenCalledWith("/test/code.png", bytes, { createNew: true }));
+    await user.click(button("清空"));
+    expect(button("另存为 PNG")).toBeDisabled();
+    expect(screen.queryByAltText("生成的二维码")).toBeNull();
+  });
+
+  it("copies the generated PNG and leaves saving available if clipboard access is denied", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("ClipboardItem", class {
+      constructor(private data: Record<string, Blob>) {}
+      getType(type: string) { return this.data[type]; }
+    });
+    const write = vi.spyOn(navigator.clipboard, "write").mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("denied"));
+    vi.mocked(invoke).mockResolvedValueOnce(png);
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    await user.type(screen.getByLabelText("二维码内容"), "abc");
+    await screen.findByAltText("生成的二维码");
+    await user.click(button("复制图片"));
+    const blob = await write.mock.calls[0][0][0].getType("image/png");
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+    await user.click(button("已复制"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("请另存图片");
+    expect(button("另存为 PNG")).toBeEnabled();
+  });
+
+  it("reads a dropped QR link as plain text without opening it or losing the generator draft", async () => {
+    const open = vi.spyOn(window, "open");
+    const url = "https://example.com/";
+    vi.mocked(invoke).mockResolvedValueOnce(url);
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText("二维码内容"), { target: { value: "草稿" } });
+    fireEvent.click(button("识别二维码"));
+    fireEvent.drop(button("选择图片"), { dataTransfer: { files: [source()] } });
+    expect(await screen.findByDisplayValue(url)).toHaveAttribute("readonly");
+    expect(invoke).toHaveBeenCalledWith("read_qr_code", bytes);
+    expect(screen.queryByRole("link", { name: url })).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(button("生成二维码"));
+    expect(screen.getByLabelText("二维码内容")).toHaveValue("草稿");
+  });
+});
+
+describe("图片处理", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      fillRect: vi.fn(), drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback, type) => callback(new Blob([bytes], { type })));
+  });
+
+  it("keeps proportions until unlocked and blocks invalid or excessively large output", async () => {
+    render(<MemoryRouter><ImagePage /></MemoryRouter>);
+    choose();
+    await screen.findByAltText("处理后图片");
+    const width = screen.getByLabelText("宽度");
+    const height = screen.getByLabelText("高度");
+    fireEvent.change(width, { target: { value: "300" } });
+    expect(height).toHaveValue(150);
+    fireEvent.click(button("锁定原图比例"));
+    fireEvent.change(height, { target: { value: "4000" } });
+    expect(width).toHaveValue(300);
+    fireEvent.change(width, { target: { value: "5000" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("1600 万像素");
+    expect(button("另存为 JPEG")).toBeDisabled();
+    fireEvent.change(width, { target: { value: "0" } });
+    expect(button("另存为 JPEG")).toBeDisabled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("offers a smaller canvas for large sources and recovers after encoding fails", async () => {
+    vi.stubGlobal("Image", class {
+      naturalWidth = 7000;
+      naturalHeight = 4200;
+      decode = async () => {};
+    });
+    vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementationOnce(callback => callback(null));
+    render(<MemoryRouter><ImagePage /></MemoryRouter>);
+    choose();
+    expect(await screen.findByRole("alert")).toHaveTextContent("请缩小尺寸");
+    expect(button("另存为 JPEG")).toBeDisabled();
+    expect(screen.getByText(/已按画布限制缩小/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("宽度"), { target: { value: "2000" } });
+    expect(screen.getByLabelText("高度")).toHaveValue(1200);
+    expect(await screen.findByAltText("处理后图片")).toBeVisible();
+    expect(button("另存为 JPEG")).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("uses the adjusted JPEG quality, preserves PNG transparency and never retries writes in overwrite mode", async () => {
+    vi.mocked(save).mockResolvedValueOnce("/test/示例.png").mockResolvedValueOnce("/test/副本.png");
+    vi.mocked(writeFile).mockRejectedValueOnce("File exists").mockResolvedValueOnce(undefined);
+    render(<MemoryRouter><ImagePage /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText("图片质量"), { target: { value: "71" } });
+    choose();
+    await screen.findByAltText("处理后图片");
+    expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenLastCalledWith(expect.any(Function), "image/jpeg", 0.71);
+    const fill = document.createElement("canvas").getContext("2d")!.fillRect;
+    expect(fill).toHaveBeenCalledWith(0, 0, 800, 400);
+    vi.mocked(fill).mockClear();
+    fireEvent.click(button(/PNG/));
+    expect((await screen.findByAltText("处理后图片")).getAttribute("src")).toBe(png);
+    expect(fill).not.toHaveBeenCalled();
+    fireEvent.click(button("另存为 PNG"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("请使用新文件名");
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "示例-方寸.png" }));
+    expect(writeFile).toHaveBeenCalledExactlyOnceWith("/test/示例.png", bytes, { createNew: true });
+    fireEvent.click(button("另存为 PNG"));
+    expect(await screen.findByText(/已保存/)).toBeVisible();
+    expect(writeFile).toHaveBeenLastCalledWith("/test/副本.png", bytes, { createNew: true });
+  });
+
+  it("keeps the chosen format across files while resetting per-image dimensions", async () => {
+    render(<MemoryRouter><ImagePage /></MemoryRouter>);
+    fireEvent.click(button(/PNG/));
+    choose();
+    await screen.findByAltText("处理后图片");
+    expect(button("另存为 PNG")).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("宽度"), { target: { value: "200" } });
+    choose(new File([bytes], "第二张.jpg", { type: "image/jpeg" }));
+    await screen.findByText("第二张.jpg");
+    expect(screen.getByLabelText("宽度")).toHaveValue(800);
+    expect(screen.getByLabelText("高度")).toHaveValue(400);
+    expect(button(/^PNG/)).toHaveAttribute("aria-pressed", "true");
+  });
+});

@@ -20,11 +20,10 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { startTranslation } from "./translationService";
+import { saveSelectionVocabulary, startTranslation } from "./translationService";
 import { TranslationResult } from "./TranslationResult";
 import { isDictionaryCandidate, renderedTranslationText, unwrapPdfText } from "./translationText";
-import { MAX_CACHED_RESULTS, readResultCache, speakTerm, splitPhonetics, writeResultCache } from "./dictionaryShared";
-import { wordKey } from "./VocabularyRepository";
+import { cacheDictionaryResult, dictionaryCacheKey, readResultCache, speakTerm, splitPhonetics } from "./dictionaryShared";
 import "./selectionBar.css";
 
 interface SelectionBarResetPayload {
@@ -49,7 +48,7 @@ export function SelectionBar() {
   const [showSourcePreview, setShowSourcePreview] = useState(false);
   const [selectionPending, setSelectionPending] = useState(false);
   const [copied, setCopied] = useState<false | "plain" | "source">(false);
-  const [savedWord, setSavedWord] = useState(false);
+  const [savedWord, setSavedWord] = useState("");
   const [savingWord, setSavingWord] = useState(false);
   const [fromCache, setFromCache] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -84,7 +83,7 @@ export function SelectionBar() {
     setError("");
     setBusy(false);
     setCopied(false);
-    setSavedWord(false);
+    setSavedWord("");
     setSavingWord(false);
     setFromCache(false);
     setShowSourcePreview(false);
@@ -104,17 +103,6 @@ export function SelectionBar() {
     }
   };
 
-  const cacheDictionaryOutput = (term: string, text: string, activeEngine: "ai" | "fast") => {
-    const key = `${wordKey(term)}::${activeEngine === "fast" ? "fast" : ""}`;
-    if (!key || !text.trim()) return;
-    const current = readResultCache();
-    const next = new Map<string, string>([[key, text]]);
-    for (const [existingKey, existingValue] of current.entries()) {
-      if (existingKey !== key && next.size < MAX_CACHED_RESULTS) next.set(existingKey, existingValue);
-    }
-    writeResultCache(next);
-  };
-
   const runTranslation = async (
     text: string,
     mode: "translate" | "dictionary",
@@ -127,15 +115,19 @@ export function SelectionBar() {
     setOutput("");
     setError("");
     setCopied(false);
-    setSavedWord(false);
+    setSavedWord("");
+    setSavingWord(false);
     setFromCache(false);
 
-    if (mode === "dictionary") {
-      const cached = readResultCache().get(`${wordKey(text)}::${activeEngine === "fast" ? "fast" : ""}`);
+    const cacheKey = mode === "dictionary" ? dictionaryCacheKey(text, "", activeEngine) : null;
+    if (cacheKey) {
+      const cached = readResultCache().get(cacheKey);
       if (cached) {
         if (version === revision.current) {
           setOutput(cached);
           setFromCache(true);
+          setBusy(false);
+          request.current = null;
         }
         return;
       }
@@ -166,10 +158,13 @@ export function SelectionBar() {
       const result = await active.result;
       if (version === revision.current) {
         setOutput(result);
-        if (mode === "dictionary") cacheDictionaryOutput(text, result, activeEngine);
+        if (cacheKey) cacheDictionaryResult(cacheKey, result);
       }
     } catch (e) {
-      if (version === revision.current) setError(String(e));
+      if (version === revision.current) {
+        if (mode === "dictionary") setOutput("");
+        setError(String(e));
+      }
     } finally {
       if (version === revision.current) {
         setBusy(false);
@@ -371,7 +366,9 @@ export function SelectionBar() {
     if (nextEngine === engineRef.current && !error) return;
     engineRef.current = nextEngine;
     setEngine(nextEngine);
-    void invoke("set_selection_bar_engine", { engine: nextEngine }).catch(() => {});
+    void invoke("set_selection_bar_engine", { engine: nextEngine }).catch(() => {
+      if (engineRef.current === nextEngine) setError("本次已切换，未能保存下次划词的引擎设置");
+    });
     if (!displaySource || selectionPending) return;
     revision.current++;
     const version = revision.current;
@@ -411,20 +408,17 @@ export function SelectionBar() {
   };
 
   const saveToVocabulary = async () => {
-    if (!displaySource || !output || savingWord) return;
+    if (!displaySource || !output || savingWord || savedWord) return;
+    const version = revision.current;
     setSavingWord(true);
     setError("");
     try {
-      await invoke("save_selection_vocabulary", {
-        term: displaySource,
-        definition: output,
-        context: "",
-      });
-      setSavedWord(true);
+      const added = await saveSelectionVocabulary(displaySource, output);
+      if (revision.current === version) setSavedWord(added ? "已收藏" : "已收录");
     } catch (e) {
-      setError(String(e));
+      if (revision.current === version) setError(String(e));
     } finally {
-      setSavingWord(false);
+      if (revision.current === version) setSavingWord(false);
     }
   };
 
@@ -527,7 +521,7 @@ export function SelectionBar() {
             <button
               type="button"
               className={`selection-icon-btn${autoTranslate ? " is-active" : ""}`}
-              title={autoTranslate ? "关闭自动翻译，新选区需手动点击翻译" : "开启自动翻译，新选区将直接翻译"}
+              title={autoTranslate ? "关闭自动翻译，新选区需手动点击翻译" : `开启自动翻译，新选区会自动发给${engine === "fast" ? "有道" : "已配置的 AI 服务"}`}
               aria-label={autoTranslate ? "关闭自动翻译" : "开启自动翻译"}
               aria-pressed={autoTranslate}
               onClick={toggleAutoTranslate}
@@ -592,10 +586,10 @@ export function SelectionBar() {
                     type="button"
                     aria-pressed={engine === "fast"}
                     className={engine === "fast" ? "is-active" : ""}
-                    title="内置极速直连翻译（免配置，毫秒级返回）"
+                    title="将选中文本发给有道翻译，不附加翻译背景"
                     onClick={() => switchEngine("fast")}
                   >
-                    ⚡ 极速
+                    有道
                   </button>
                   <button
                     type="button"
@@ -604,7 +598,7 @@ export function SelectionBar() {
                     title="使用已配置的 AI 模型（支持 LaTeX 公式还原与学术术语）"
                     onClick={() => switchEngine("ai")}
                   >
-                    ✨ AI
+                    AI
                   </button>
                 </div>
                 <button
@@ -637,19 +631,19 @@ export function SelectionBar() {
                     type="button"
                     aria-pressed={engine === "fast"}
                     className={engine === "fast" ? "is-active" : ""}
-                    title="极速词典（毫秒级音标与常用释义）"
+                    title="将单词发给有道词典，不附加原句或翻译背景"
                     onClick={() => switchEngine("fast")}
                   >
-                    ⚡ 极速
+                    有道
                   </button>
                   <button
                     type="button"
                     aria-pressed={engine === "ai"}
                     className={engine === "ai" ? "is-active" : ""}
-                    title="AI 学术词典"
+                    title="发送单词和已保存的翻译背景到已配置的 AI 服务"
                     onClick={() => switchEngine("ai")}
                   >
-                    ✨ AI
+                    AI
                   </button>
                 </div>
                 {output && !busy && (
@@ -657,11 +651,11 @@ export function SelectionBar() {
                     type="button"
                     className={`selection-save-word${savedWord ? " saved" : ""}`}
                     aria-label="收藏到单词本"
-                    disabled={savingWord}
+                    disabled={savingWord || Boolean(savedWord)}
                     onClick={() => void saveToVocabulary()}
                   >
                     {savedWord ? <Check aria-hidden="true" size={13} /> : <Bookmark aria-hidden="true" size={13} />}
-                    <span>{savedWord ? "已收藏" : "收藏生词"}</span>
+                    <span>{savedWord || (savingWord ? "保存中…" : "收藏生词")}</span>
                   </button>
                 )}
               </div>
@@ -680,7 +674,7 @@ export function SelectionBar() {
             {selectionPending ? (
               <div className="selection-pending">
                 <strong>已获取新选区</strong>
-                <span>点击左上角「译」或「词」；也可点上方闪电图标开启自动连读。</span>
+                <span>点「译」翻译，点「词」查词。</span>
               </div>
             ) : (
               <TranslationResult
@@ -693,7 +687,7 @@ export function SelectionBar() {
 
           <div className="selection-footer">
             <span className="selection-status" role="status">
-              {busy ? `正在${dictionary ? "查词" : "翻译"}…` : ""}
+              {busy ? `正在${dictionary ? "查词" : "翻译"}…` : savedWord === "已收录" ? "原词本和释义已保留" : ""}
             </span>
             {output && (
               <div className="selection-copy-group">

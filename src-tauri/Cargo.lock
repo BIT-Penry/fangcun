@@ -1205,14 +1205,18 @@ dependencies = [
 
 [[package]]
 name = "fangcun"
-version = "0.2.0-beta.3"
+version = "0.2.0"
 dependencies = [
+ "base64 0.22.1",
+ "cc",
  "core-foundation 0.10.1",
+ "libsqlite3-sys",
  "regex",
  "reqwest",
  "security-framework",
  "serde",
  "serde_json",
+ "sqlx",
  "tauri",
  "tauri-build",
  "tauri-nspanel",

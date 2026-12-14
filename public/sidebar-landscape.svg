@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 204 152">
+  <defs>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#859290" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#acb2a8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#65746e" stop-opacity=".56"/>
+      <stop offset="1" stop-color="#7e9089" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#cb6745"/><stop offset="1" stop-color="#ecad7f"/>
+    </linearGradient>
+    <filter id="edge" x="-10%" width="120%" y="-16%" height="132%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".18" numOctaves="4" seed="41" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="4.5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <path id="pine" d="M0 0L.4-7L-4-5L-1-8L-3.2-8L-.6-10L-2-10L.5-14L2-10L1-10L3.5-8L1.6-8L4.5-5L1-6.5L1.6 0Z"/>
+  </defs>
+  <circle cx="139" cy="38" r="13" fill="url(#sun)" opacity=".87"/>
+  <g filter="url(#edge)">
+    <path fill="url(#mist)" d="M-4 77L10 60L24 57L52 38L57 41L67 36L81 46L91 49L97 55L116 62L135 59L139 56L143 57L158 49L189 65L209 56V96H-4Z"/>
+    <path fill="url(#mist)" d="M-5 62L4 58L12 54L21 56L28 50L40 61L51 65L57 70L67 67L73 69L92 62L99 64L118 57L132 67L150 66L163 61L169 62L191 41L194 44L208 31V103H-5Z"/>
+    <path fill="url(#ink)" d="M-3 46L10 50L18 62L24 61L34 70L49 77L55 76L70 83L82 84L94 92L110 96L-4 110Z"/>
+    <path fill="url(#ink)" d="M208 55L198 63L186 67L181 66L166 76L157 79L146 86L137 87L115 97L93 102L86 105L209 108Z"/>
+    <path fill="url(#ink)" d="M-8 81L14 91L26 92L47 105L53 105L73 113L90 114L106 121L-8 140Z"/>
+    <path fill="url(#ink)" d="M209 91L188 102L174 104L169 108L154 109L133 117L121 124L210 148Z"/>
+  </g>
+  <g fill="#55665d" opacity=".52">
+    <use href="#pine" transform="translate(8 90) scale(1.25)"/>
+    <use href="#pine" transform="translate(18 94) scale(1.6)"/>
+    <use href="#pine" transform="translate(26 96) scale(.9)"/>
+    <use href="#pine" transform="translate(35 101) scale(.7)"/>
+    <use href="#pine" transform="translate(181 106) scale(.88)"/>
+    <use href="#pine" transform="translate(190 104) scale(1.18)"/>
+    <use href="#pine" transform="translate(198 102) scale(.83)"/>
+  </g>
+  <path d="M74 23Q79 23 81 26Q83 21 89 21M91 31Q94 30 96 33Q98 30 101 30M103 22Q105 22 107 24Q109 21 111 21" fill="none" stroke="#64645e" stroke-width="1" stroke-linecap="round"/>
+  <path d="M68 101H92M58 104H81M100 110H144M86 114H116M110 117H128" stroke="#8a9898" opacity=".42" stroke-width=".8"/>
+</svg>

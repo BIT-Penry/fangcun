@@ -58,4 +58,4 @@ export const setSelectionBarPreferences = (prefs: SelectionBarPreferences) =>
     ...(prefs.engine ? { engine: prefs.engine } : {}),
   });
 export const saveSelectionVocabulary = (term: string, definition: string, context = "") =>
-  invoke<void>("save_selection_vocabulary", { term, definition, context });
+  invoke<boolean>("save_selection_vocabulary", { term, definition, context });

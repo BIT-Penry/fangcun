@@ -243,19 +243,19 @@ export function BookmarkEditor({
             </>}
           </section>}
           <label className="field-label">
-            标题 <span>可留空</span>
+            标题
             <input value={input.title} placeholder="留空时使用网站域名"
               onChange={(event) => { titleEdited.current = true; setInput({ ...input, title: event.target.value }); }} />
           </label>
           <label className="field-label">
             简介
-            <textarea rows={3} value={input.description} placeholder="这条资料为什么值得保留？"
+            <textarea rows={3} value={input.description}
               onChange={(event) => { descriptionEdited.current = true; setInput({ ...input, description: event.target.value }); }} />
           </label>
 
-          <div className={folderPickerOpen ? "bookmark-form-grid folder-picker-open" : "bookmark-form-grid"}>
-            <div className="field-label bookmark-folder-picker">
-              文件夹 <span>逐级选择已有文件夹，或用 / 创建层级</span>
+          <div className="bookmark-form-grid">
+            <div className="field-label">
+              文件夹
               <div className="bookmark-folder-picker-shell" onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFolderPickerOpen(false);
               }} onKeyDown={(event) => {
@@ -267,7 +267,7 @@ export function BookmarkEditor({
                 <button type="button" className="bookmark-folder-picker-trigger" aria-label="选择已有文件夹"
                   aria-expanded={folderPickerOpen} aria-controls="bookmark-folder-picker-browser" onClick={toggleFolderPicker}>
                   {input.folderName ? <FolderOpen aria-hidden="true" size={16} /> : <Folder aria-hidden="true" size={16} />}
-                  <span><small>保存位置</small><strong>{input.folderName || "不放入文件夹"}</strong></span>
+                  <span><strong>{input.folderName || "不放入文件夹"}</strong></span>
                   <ChevronDown aria-hidden="true" size={15} />
                 </button>
 
@@ -293,7 +293,7 @@ export function BookmarkEditor({
                       className={selectedFolderId === folder.id ? "selected" : ""}
                       onClick={() => setBrowsingFolderId(folder.id)} aria-label={`进入文件夹 ${folder.name}`}>
                       <Folder aria-hidden="true" size={16} />
-                      <span><strong>{folder.name}</strong><small>{(childrenByParent.get(folder.id) ?? []).length} 个子文件夹</small></span>
+                      <span><strong>{folder.name}</strong>{childrenByParent.has(folder.id) && <small>{childrenByParent.get(folder.id)?.length} 个子文件夹</small>}</span>
                       {selectedFolderId === folder.id && <Check aria-hidden="true" size={14} />}
                       <ChevronRight aria-hidden="true" size={14} />
                     </button>)}
@@ -301,9 +301,6 @@ export function BookmarkEditor({
                   </div>
 
                   <footer>
-                    <span title={browsingFolderId ? folderPaths.get(browsingFolderId) : ""}>
-                      {browsingFolder ? `当前位置：${browsingFolder.name}` : "当前位置：文件夹之外"}
-                    </span>
                     <button type="button" className="button-primary" onClick={selectBrowsingFolder}
                       aria-label={browsingFolder ? `选择文件夹 ${folderPaths.get(browsingFolder.id) ?? browsingFolder.name}` : "不放入文件夹"}>
                       {browsingFolder ? "选择这里" : "不放入文件夹"}
@@ -311,11 +308,11 @@ export function BookmarkEditor({
                   </footer>
                 </div>}
               </div>
-              <input aria-label="新建文件夹路径" value={input.folderName} placeholder="例如：研究 / 论文 / UAV"
+              <input aria-label="新建文件夹路径" value={input.folderName} placeholder="新建路径，如 研究 / 论文"
                 onChange={(event) => { setInput({ ...input, folderName: event.target.value }); setFolderPickerOpen(false); }} />
             </div>
             <div className="field-label">
-              标签 <span>勾选已有标签，或输入名称创建</span>
+              标签
               <div className="tag-combobox" onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTagPickerOpen(false);
               }}>
@@ -336,7 +333,7 @@ export function BookmarkEditor({
                   </label>)}
                   {tagQuery.trim() && ![...availableTags, ...input.tags].some((tag) => tag.toLocaleLowerCase() === tagQuery.trim().toLocaleLowerCase()) &&
                     <button type="button" className="create-tag-option" onMouseDown={(event) => event.preventDefault()} onClick={addTag}><Plus aria-hidden="true" size={13} />创建“{tagQuery.trim()}”</button>}
-                  {matchingTags.length === 0 && !tagQuery.trim() && <p>还没有可复用的标签</p>}
+                  {matchingTags.length === 0 && !tagQuery.trim() && <p>暂无标签</p>}
                 </div>}
               </div>
             </div>

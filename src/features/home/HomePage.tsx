@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   BookmarkPlus,
+  ExternalLink,
+  Boxes,
+  ChevronDown,
+  Copy,
+  FolderInput,
+  Rss,
+  SlidersHorizontal,
   Check,
   ChevronRight,
   Inbox,
@@ -14,10 +21,10 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { getAiServiceConfig } from "../../shared/aiService";
-import { addLocalDays, formatLocalDate, localDateKey } from "../../shared/date";
+import { addLocalDays, formatLocalDate, localDateKey, parseLocalDate } from "../../shared/date";
 import { openExternalUrl } from "../../shared/openExternal";
 import { useBookmarksStore } from "../bookmarks/BookmarksContext";
-import type { Bookmark as SavedBookmark } from "../bookmarks/types";
+import type { HomeStore, RecentItem } from "./HomeRepository";
 import { normalizeBookmarkUrl } from "../bookmarks/url";
 import { useNewsStore } from "../news/NewsContext";
 import {
@@ -31,8 +38,6 @@ import {
 import { fetchNewsFeeds, summarizeNewsItems } from "../news/newsService";
 import { DEFAULT_NEWS_SOURCES, NEWS_RETENTION_DAYS, NEWS_TOPICS, type NewsTopic } from "../news/sources";
 import type { NewsItem } from "../news/types";
-import { usePromptsStore } from "../prompts/PromptsContext";
-import type { Prompt } from "../prompts/types";
 import { EmojiPicker } from "../status/EmojiPicker";
 import { useStatusStore } from "../status/StatusContext";
 
@@ -80,34 +85,21 @@ function dedupeNewsItems(items: NewsItem[]): NewsItem[] {
   });
 }
 
-type RecentItem = {
-  id: string;
-  kind: "bookmark" | "prompt";
-  title: string;
-  detail: string;
-  updatedAt: string;
-};
+const HOME_OPTIONS = "fangcun:home:options";
+const defaults = { news: false, status: false, auto: false, ai: false };
 
-function compactText(value: string | null | undefined, fallback: string) {
-  const text = (value ?? "").replace(/\s+/g, " ").trim();
-  return text || fallback;
+function readOptions(): typeof defaults {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOME_OPTIONS) ?? "{}");
+    return { news: saved.news === true, status: saved.status === true, auto: saved.auto === true, ai: saved.ai === true };
+  } catch { return defaults; }
 }
 
 function formatRecentDate(value: string, today: string) {
-  const date = value.slice(0, 10);
-  if (date === today) return "今天";
   const parsed = new Date(value);
+  if (localDateKey(parsed) === today) return parsed.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (Number.isNaN(parsed.getTime())) return "";
   return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(parsed);
-}
-
-function bookmarkLocation(bookmark: SavedBookmark) {
-  if (bookmark.folderName) return bookmark.folderName;
-  try {
-    return new URL(bookmark.url).hostname.replace(/^www\./, "");
-  } catch {
-    return "书签";
-  }
 }
 
 function safeNormalizedUrl(url: string | null | undefined): string {
@@ -125,10 +117,15 @@ function topicToneClass(topic: NewsTopic): string {
   return "ai";
 }
 
-export function HomePage() {
+export function HomePage({ repository }: { repository: HomeStore }) {
   const today = localDateKey();
+  const date = parseLocalDate(today);
   const bookmarksRepository = useBookmarksStore();
-  const promptsRepository = usePromptsStore();
+  const [options, setOptions] = useState(readOptions);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [customize, setCustomize] = useState(false);
+  const [actionNote, setActionNote] = useState("");
+  const quickRef = useRef<HTMLDivElement>(null);
   const newsRepository = useNewsStore();
   const statusRepository = useStatusStore();
   const { preference: browserPreference } = useBrowserPreference();
@@ -138,8 +135,9 @@ export function HomePage() {
   const newsInFlightRef = useRef<Promise<void> | null>(null);
   const newsRunIdRef = useRef(0);
 
-  const [bookmarks, setBookmarks] = useState<SavedBookmark[]>([]);
-  const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [recentItems, setRecentItems] = useState<RecentItem[]>([]);
+  const [counts, setCounts] = useState({ unfiled: 0, untagged: 0 });
+  const [existingUrls, setExistingUrls] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -163,13 +161,11 @@ export function HomePage() {
     setLoading(true);
     setError("");
     try {
-      const [nextBookmarks, nextPrompts, nextStatus] = await Promise.all([
-        bookmarksRepository.listBookmarks(),
-        promptsRepository.listPrompts(),
-        statusRepository.getStatus(today),
+      const [recent, pending, nextStatus] = await Promise.all([
+        repository.recent(), repository.counts(), statusRepository.getStatus(today),
       ]);
-      setBookmarks(nextBookmarks);
-      setPrompts(nextPrompts);
+      setRecentItems(recent);
+      setCounts(pending);
       setStatusEmoji(nextStatus?.emoji ?? "");
       setStatusWords(nextStatus?.words ?? "");
       setSavedStatus(nextStatus ? { emoji: nextStatus.emoji, words: nextStatus.words } : null);
@@ -178,7 +174,7 @@ export function HomePage() {
     } finally {
       setLoading(false);
     }
-  }, [bookmarksRepository, promptsRepository, statusRepository, today]);
+  }, [repository, statusRepository, today]);
 
   const loadNews = useCallback((force: boolean): Promise<void> => {
     if (!force && newsInFlightRef.current) {
@@ -188,7 +184,7 @@ export function HomePage() {
     const isStale = () => runId !== newsRunIdRef.current;
     const run = (async () => {
       try {
-        const aiConfigured = await getAiServiceConfig()
+        const aiConfigured = options.ai && await getAiServiceConfig()
           .then((config) => Boolean(config?.configured))
           .catch(() => false);
         if (isStale()) return;
@@ -201,11 +197,16 @@ export function HomePage() {
             const alreadyAiSummarized = readAiSummarizedDate() === today;
             setNews(uniqueCached);
             setNewsStatus("ready");
-            if (!aiConfigured || (alreadyAiSummarized && !hasDuplicates)) {
+            if (!options.auto || !aiConfigured || (alreadyAiSummarized && !hasDuplicates)) {
               setNewsNote(alreadyAiSummarized ? "摘要由已配置的 AI 整理" : "已显示今天缓存的内容");
               return;
             }
             setNewsNote("正在由 AI 提炼中文要点…");
+          } else if (!options.auto) {
+            setNews([]);
+            setNewsStatus("ready");
+            setNewsNote("");
+            return;
           }
         }
         const fetched = await fetchNewsFeeds(DEFAULT_NEWS_SOURCES);
@@ -237,35 +238,39 @@ export function HomePage() {
 
         // Stage 2: refine summaries with configured AI in place.
         let drafts = initialDrafts;
-        let note = "来自公开技术与学术源";
-        setSummarizing(true);
-        try {
-          if (aiConfigured) setNewsNote("正在由 AI 提炼中文要点…");
-          const summaries = await summarizeNewsItems(
-            candidates.map((item) => ({
-              ...item,
-              summary: item.summary ? item.summary.slice(0, AI_SUMMARY_LENGTH) : null,
-            })),
-            NEWS_TOPICS,
-            NEWS_STORE_LIMIT,
-          );
-          if (isStale()) return;
-          const aiDrafts = selectNewsItems(candidates, summaries, NEWS_STORE_LIMIT);
-          if (aiDrafts.length === 0) throw new Error("没有可用的摘要");
-          const summarizedLinks = new Set(aiDrafts.map((item) => item.link));
-          drafts = [
-            ...aiDrafts,
-            ...initialDrafts.filter((item) => !summarizedLinks.has(item.link)),
-          ].slice(0, NEWS_STORE_LIMIT);
-          writeAiSummarizedDate(today);
-          note = "摘要由已配置的 AI 生成";
-        } catch {
-          if (isStale()) return;
-          drafts = initialDrafts;
+        let note = "未使用 AI 摘要，显示原始标题";
+        if (aiConfigured) {
+          setSummarizing(true);
+          try {
+            setNewsNote("正在由 AI 提炼中文要点…");
+            const summaries = await summarizeNewsItems(
+              candidates.map((item) => ({
+                ...item,
+                summary: item.summary ? item.summary.slice(0, AI_SUMMARY_LENGTH) : null,
+              })),
+              NEWS_TOPICS,
+              NEWS_STORE_LIMIT,
+            );
+            if (isStale()) return;
+            const aiDrafts = selectNewsItems(candidates, summaries, NEWS_STORE_LIMIT);
+            if (aiDrafts.length === 0) throw new Error("没有可用的摘要");
+            const summarizedLinks = new Set(aiDrafts.map((item) => item.link));
+            drafts = [
+              ...aiDrafts,
+              ...initialDrafts.filter((item) => !summarizedLinks.has(item.link)),
+            ].slice(0, NEWS_STORE_LIMIT);
+            writeAiSummarizedDate(today);
+            note = "摘要由已配置的 AI 生成";
+          } catch {
+            if (isStale()) return;
+            drafts = initialDrafts;
+            writeAiSummarizedDate(null);
+            note = "AI 摘要暂不可用，当前显示原始导语";
+          } finally {
+            if (!isStale()) setSummarizing(false);
+          }
+        } else {
           writeAiSummarizedDate(null);
-          note = aiConfigured ? "AI 摘要暂不可用，当前显示原始导语" : "未使用 AI 摘要，显示原始标题";
-        } finally {
-          if (!isStale()) setSummarizing(false);
         }
 
         await newsRepository.replaceNews(today, drafts);
@@ -296,16 +301,57 @@ export function HomePage() {
     });
     newsInFlightRef.current = tracked;
     return tracked;
-  }, [newsRepository, today]);
+  }, [newsRepository, today, options.auto, options.ai]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadNews(false); }, [loadNews]);
+  useEffect(() => {
+    if (!options.news) return;
+    setSummarizing(false);
+    setRefreshing(false);
+    void loadNews(false);
+    return () => {
+      newsRunIdRef.current++;
+      newsInFlightRef.current = null;
+    };
+  }, [loadNews, options.news]);
 
   useEffect(() => {
-    const focusQuickAdd = () => firstQuickActionRef.current?.focus();
-    window.addEventListener("fangcun:quick-add", focusQuickAdd);
-    return () => window.removeEventListener("fangcun:quick-add", focusQuickAdd);
+    if (!options.news || !news.length) return;
+    let active = true;
+    void repository.savedUrls(news.map((item) => safeNormalizedUrl(item.link)))
+      .then((urls) => { if (active) setExistingUrls(urls); })
+      .catch(() => { if (active) setNewsLinkError("无法检查书签收藏状态"); });
+    return () => { active = false; };
+  }, [repository, news, options.news]);
+
+  const reveal = (id: string) => {
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView?.({ block: "nearest" }));
+  };
+
+  const toggleOption = (key: keyof typeof options) => {
+    const next = { ...options, [key]: !options[key] };
+    setOptions(next);
+    if (next[key] && (key === "news" || key === "status")) reveal("home-" + key);
+    try { localStorage.setItem(HOME_OPTIONS, JSON.stringify(next)); }
+    catch { setActionNote("无法保存首页偏好，本次设置仅在当前页面有效"); }
+  };
+
+  useEffect(() => {
+    const showQuick = () => setQuickOpen(true);
+    const closeQuick = (event: MouseEvent) => {
+      if (!quickRef.current?.contains(event.target as Node)) setQuickOpen(false);
+    };
+    window.addEventListener("fangcun:quick-add", showQuick);
+    document.addEventListener("mousedown", closeQuick);
+    return () => {
+      window.removeEventListener("fangcun:quick-add", showQuick);
+      document.removeEventListener("mousedown", closeQuick);
+    };
   }, []);
+
+  useEffect(() => {
+    if (quickOpen) firstQuickActionRef.current?.focus();
+  }, [quickOpen]);
 
   useEffect(() => {
     if (!statusPickerOpen) return;
@@ -357,15 +403,7 @@ export function HomePage() {
     }
   }, [savedStatus, statusRepository, today]);
 
-  const savedUrlSet = useMemo(() => {
-    const urls = new Set<string>(sessionSavedUrls);
-    for (const bookmark of bookmarks) {
-      if (bookmark.normalizedUrl) urls.add(bookmark.normalizedUrl);
-      const normalized = safeNormalizedUrl(bookmark.url);
-      if (normalized) urls.add(normalized);
-    }
-    return urls;
-  }, [bookmarks, sessionSavedUrls]);
+  const savedUrlSet = useMemo(() => new Set([...existingUrls, ...sessionSavedUrls]), [existingUrls, sessionSavedUrls]);
 
   const saveNewsToBookmarks = useCallback(async (item: NewsItem) => {
     const normalized = safeNormalizedUrl(item.link);
@@ -386,31 +424,19 @@ export function HomePage() {
         next.add(normalized);
         return next;
       });
-      const updated = await bookmarksRepository.listBookmarks();
-      setBookmarks(updated);
+      try {
+        const [recent, pending] = await Promise.all([repository.recent(), repository.counts()]);
+        setRecentItems(recent);
+        setCounts(pending);
+      } catch {
+        setNewsLinkError("书签已保存，最近更改暂时无法刷新");
+      }
     } catch {
       setNewsLinkError("无法存入书签，请稍后重试");
     } finally {
       setSavingNewsId(null);
     }
-  }, [bookmarksRepository, savedUrlSet, savingNewsId]);
-
-  const recentItems = useMemo<RecentItem[]>(() => [
-    ...bookmarks.map((bookmark) => ({
-      id: bookmark.id,
-      kind: "bookmark" as const,
-      title: bookmark.title,
-      detail: bookmarkLocation(bookmark),
-      updatedAt: bookmark.updatedAt ?? bookmark.createdAt ?? "",
-    })),
-    ...prompts.map((prompt) => ({
-      id: prompt.id,
-      kind: "prompt" as const,
-      title: prompt.title,
-      detail: prompt.tags.slice(0, 2).join(" · ") || compactText(prompt.content, "提示词"),
-      updatedAt: prompt.updatedAt ?? prompt.createdAt ?? "",
-    })),
-  ].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).slice(0, 6), [bookmarks, prompts]);
+  }, [bookmarksRepository, repository, savedUrlSet, savingNewsId]);
 
   const visibleNews = useMemo(() => {
     if (activeTopic === "全部") {
@@ -419,103 +445,119 @@ export function HomePage() {
     return news.filter((item) => normalizeTopic(item.topic) === activeTopic);
   }, [activeTopic, news]);
 
-  const openQuickAdd = (path: "/bookmarks" | "/prompts" | "/skills") => {
-    navigate(path);
-    window.setTimeout(() => window.dispatchEvent(new CustomEvent("fangcun:quick-add")), 0);
-  };
+  const empty = !loading && !error && recentItems.length === 0;
+  useEffect(() => {
+    if (!actionNote) return;
+    const timer = window.setTimeout(() => setActionNote(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [actionNote]);
 
-  const unfiledBookmarks = bookmarks.filter((bookmark) => !bookmark.folderId).length;
-  const untaggedPrompts = prompts.filter((prompt) => prompt.tags.length === 0).length;
+  const actOnRecent = async (item: RecentItem) => {
+    setActionNote("");
+    try {
+      if (item.kind === "bookmark") await openExternalUrl(item.action, browserPreference);
+      if (item.kind === "skill") navigate("/skills/" + encodeURIComponent(item.id));
+      if (item.kind === "prompt") {
+        await navigator.clipboard.writeText(item.action);
+        setActionNote("已复制提示词正文");
+      }
+    } catch { setActionNote("操作失败，请重试"); }
+  };
 
   return (
     <section className="home-page">
-      <header className="home-header home-start-header">
-        <div className="home-title-group">
-          <h1>今天</h1>
-          <span className="home-date">{formatLocalDate(today)}</span>
-        </div>
-        <div className="home-quick-actions" aria-label="快速添加">
-          <button ref={firstQuickActionRef} type="button" onClick={() => openQuickAdd("/bookmarks")}>
-            <Plus aria-hidden="true" size={14} />书签
+      <header className="home-header">
+        <h1 aria-label={`首页，${formatLocalDate(today)}`}>
+          <time dateTime={today} title={formatLocalDate(today)}>
+            {date.getMonth() + 1}月{date.getDate()}日
+            <span>{date.toLocaleDateString("zh-CN", { weekday: "long" })}</span>
+          </time>
+        </h1>
+        <div className="home-actions">
+          <button type="button" className="home-search-trigger" onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}>
+            <Search size={17} /><span>搜索资料、工具和设置</span><kbd>⌘ K</kbd>
           </button>
-          <button type="button" onClick={() => openQuickAdd("/prompts")}>
-            <Plus aria-hidden="true" size={14} />提示词
-          </button>
-          <button type="button" onClick={() => openQuickAdd("/skills")}>
-            <Plus aria-hidden="true" size={14} />技能
-          </button>
+          <div className="home-quick" ref={quickRef} onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setQuickOpen(false);
+              quickRef.current?.querySelector("button")?.focus();
+            }
+          }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setQuickOpen(false); }}>
+            <button type="button" className="button-primary" aria-expanded={quickOpen} onClick={() => setQuickOpen(!quickOpen)}>
+              <Plus size={16} />快速添加<ChevronDown size={14} />
+            </button>
+            {quickOpen && <div className="home-quick-actions">
+              <button ref={firstQuickActionRef} onClick={() => navigate("/bookmarks?new=1")}><Bookmark size={16} />书签</button>
+              <button onClick={() => navigate("/prompts?new=1")}><MessageSquareText size={16} />提示词</button>
+              <button onClick={() => navigate("/skills/new")}><Boxes size={16} />技能</button>
+            </div>}
+          </div>
         </div>
       </header>
-
-      <div className="home-command-row">
-        <button
-          type="button"
-          className="home-search-trigger"
-          onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}
-        >
-          <Search aria-hidden="true" size={16} />
-          <span>搜索书签、提示词和技能</span>
-          <kbd>⌘K</kbd>
-        </button>
-      </div>
-
-      {error && (
-        <div role="alert" className="inline-error">
-          <span>{error}</span>
-          <button onClick={() => void load()}>重新读取</button>
+      {error && <div role="alert" className="inline-error">{error}<button onClick={() => void load()}>重新读取</button></div>}
+      {loading && <div className="home-loading" aria-label="正在整理首页"><span /><span /><span /></div>}
+      {empty && <section className="home-welcome">
+        <h2>添加资料</h2>
+        <div>
+          <Link to="/bookmarks?new=1"><Bookmark size={21} />添加书签</Link>
+          <Link to="/bookmarks?import=1"><FolderInput size={21} />导入浏览器书签</Link>
+          <Link to="/prompts?new=1"><MessageSquareText size={21} />写一条提示词</Link>
+          <Link to="/skills?import=1"><Boxes size={21} />导入技能</Link>
         </div>
-      )}
-
-      {loading ? (
-        <div className="home-loading" aria-label="正在整理首页">
-          <span /><span /><span /><span />
-        </div>
-      ) : (
-        <>
-          <div className="home-workbench">
-            <section className="home-recent-section" aria-labelledby="home-recent-title">
-              <header className="home-section-heading">
-                <div>
-                  <h2 id="home-recent-title">继续处理</h2>
-                  <p>最近整理过的书签与提示词</p>
+      </section>}
+      {!empty && !loading && !error && (
+        <section className="home-recent-section" aria-labelledby="home-recent-title">
+          <header className="home-section-heading">
+            <h2 id="home-recent-title">最近更改</h2>
+            <nav className="home-inbox-section" aria-label="待整理">
+              <Link to="/bookmarks?unfiled=1"><Inbox size={16} />{counts.unfiled} 条未归档书签</Link>
+              <Link to="/prompts?untagged=1"><MessageSquareText size={16} />{counts.untagged} 条未标记提示词</Link>
+            </nav>
+          </header>
+          <div className="home-recent-list">
+            {recentItems.map((item) => {
+              const ItemIcon = item.kind === "bookmark" ? Bookmark : item.kind === "prompt" ? MessageSquareText : Boxes;
+              const id = encodeURIComponent(item.id);
+              const action = item.kind === "bookmark" ? "打开网页" : item.kind === "prompt" ? "复制" : "查看技能";
+              const href = item.kind === "bookmark" ? "/bookmarks?edit=" + id : item.kind === "prompt" ? "/prompts?open=" + id : "/skills/" + id;
+              return (
+                <div className="home-recent-item" key={item.kind + id}>
+                  <Link to={href} title={item.detail ? item.title + " · " + item.detail : item.title}>
+                    <span className={"home-recent-icon " + item.kind}><ItemIcon size={17} /></span>
+                    <strong>{item.title}</strong>
+                    <time dateTime={item.updatedAt} title={new Date(item.updatedAt).toLocaleString("zh-CN")}>{formatRecentDate(item.updatedAt, today)}</time>
+                  </Link>
+                  <button type="button" onClick={() => void actOnRecent(item)}
+                    title={action} aria-label={action + " " + item.title}>
+                    {item.kind === "bookmark" ? <ExternalLink size={17} /> : item.kind === "prompt" ? <Copy size={17} /> : <ChevronRight size={18} />}
+                  </button>
                 </div>
-              </header>
-              <div className="home-recent-list">
-                {recentItems.map((item) => {
-                  const ItemIcon = item.kind === "bookmark" ? Bookmark : MessageSquareText;
-                  return (
-                    <Link
-                      key={`${item.kind}-${item.id}`}
-                      to={
-                        item.kind === "bookmark"
-                          ? `/bookmarks?edit=${encodeURIComponent(item.id)}`
-                          : `/prompts?open=${encodeURIComponent(item.id)}`
-                      }
-                      className="home-recent-item"
-                    >
-                      <span className={`home-recent-icon ${item.kind}`}>
-                        <ItemIcon aria-hidden="true" size={15} />
-                      </span>
-                      <span className="home-recent-copy">
-                        <strong>{item.title}</strong>
-                        <small>{item.detail}</small>
-                      </span>
-                      <span className="home-recent-date">{formatRecentDate(item.updatedAt, today)}</span>
-                      <ChevronRight aria-hidden="true" size={15} />
-                    </Link>
-                  );
-                })}
-                {recentItems.length === 0 && (
-                  <p className="home-empty">保存一个书签或提示词后，会从这里继续。</p>
-                )}
-              </div>
-            </section>
-
-            <aside className="home-news-section" aria-labelledby="home-news-title">
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {actionNote && <p role="status" className="app-notice">{actionNote}</p>}
+      <div className="home-extras">
+        <button aria-expanded={options.news} onClick={() => toggleOption("news")}><Rss size={15} />每日简报</button>
+        <button aria-expanded={options.status} onClick={() => toggleOption("status")}><Smile size={15} />今日状态</button>
+        <button aria-expanded={customize} onClick={() => {
+          setCustomize(!customize);
+          if (!customize) reveal("home-options");
+        }}><SlidersHorizontal size={15} />自定义首页</button>
+      </div>
+      {customize && <div id="home-options" className="home-options">
+        <label><input type="checkbox" checked={options.status} onChange={() => toggleOption("status")} />显示今日状态</label>
+        <label><input type="checkbox" checked={options.news} onChange={() => toggleOption("news")} />显示每日简报</label>
+        <label><input type="checkbox" disabled={!options.news} checked={options.auto} onChange={() => toggleOption("auto")} />自动联网刷新简报</label>
+        <label><input type="checkbox" disabled={!options.news} checked={options.ai} onChange={() => toggleOption("ai")} />刷新时发送公开资讯给 AI 生成摘要，可能收费</label>
+      </div>}
+      <div className="home-secondary-row">
+        {options.news && (
+            <aside id="home-news" className="home-news-section" aria-labelledby="home-news-title">
               <header className="home-section-heading">
                 <div>
-                  <h2 id="home-news-title">每日 AI 简报</h2>
-                  <p>基模进展 · 具身智能 · 低空经济</p>
+                  <h2 id="home-news-title">每日简报</h2>
                 </div>
                 <button
                   type="button"
@@ -558,7 +600,7 @@ export function HomePage() {
                   </p>
                 )}
                 {newsStatus === "ready" && news.length === 0 && (
-                  <p className="home-empty">今天还没有新闻。</p>
+                  <p className="home-empty">{options.auto ? "今天还没有新闻。" : "刷新后联网获取今日简报。"}</p>
                 )}
                 {newsStatus === "ready" && news.length > 0 && visibleNews.length === 0 && (
                   <p className="home-empty">「{activeTopic}」方向今天暂无更新。</p>
@@ -609,30 +651,9 @@ export function HomePage() {
                 </p>
               )}
             </aside>
-          </div>
-
-          <div className="home-secondary-row">
-            <section className="home-inbox-section" aria-labelledby="home-inbox-title">
-              <span className="home-secondary-icon"><Inbox aria-hidden="true" size={17} /></span>
-              <div>
-                <h2 id="home-inbox-title">待整理</h2>
-                <p>
-                  {unfiledBookmarks === 0 && untaggedPrompts === 0
-                    ? "收件箱已全部归档整理。"
-                    : "把新收下的内容放回合适的位置。"}
-                </p>
-              </div>
-              <div className="home-inbox-links">
-                <Link to="/bookmarks" className={unfiledBookmarks > 0 ? "has-pending" : undefined}>
-                  {unfiledBookmarks} 条未归档书签
-                </Link>
-                <Link to="/prompts" className={untaggedPrompts > 0 ? "has-pending" : undefined}>
-                  {untaggedPrompts} 条未标记提示词
-                </Link>
-              </div>
-            </section>
-
-            <section ref={statusSectionRef} className="home-status-section" aria-labelledby="home-status-title">
+        )}
+        {options.status && (
+            <section ref={statusSectionRef} id="home-status" className="home-status-section" aria-labelledby="home-status-title">
               <div className="home-status-main">
                 <button
                   type="button"
@@ -652,12 +673,12 @@ export function HomePage() {
                     className="home-status-words"
                     value={statusWords}
                     maxLength={STATUS_WORDS_MAX}
-                    placeholder="用几个词记录今天的状态…"
+                    placeholder="今天在做什么？"
                     aria-label="今日状态描述"
                     onChange={(event) => setStatusWords(event.target.value)}
                     onBlur={() => void saveStatus(statusEmoji, statusWords)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") event.currentTarget.blur();
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
                     }}
                   />
                 </div>
@@ -697,9 +718,8 @@ export function HomePage() {
                 </div>
               )}
             </section>
-          </div>
-        </>
-      )}
+        )}
+      </div>
     </section>
   );
 }

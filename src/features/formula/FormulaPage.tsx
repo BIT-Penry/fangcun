@@ -7,11 +7,11 @@ import {
   ImagePlus,
   RotateCcw,
   Sigma,
-  Sparkles,
   Upload,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { Link } from "react-router-dom";
+import { readDroppedImage, useDesktopImageDrop } from "../tools/desktopImageDrop";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
@@ -102,13 +102,18 @@ function formatImageBytes(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-async function readFormulaImage(file: File): Promise<PreparedFormulaImage> {
+function validateImage(file: Pick<File, "type" | "size">) {
   if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
     throw new Error("仅支持 PNG、JPG、WEBP 或 BMP 图片");
   }
+  if (!file.size) throw new Error("图片为空，请重新选择");
   if (file.size > MAX_IMAGE_BYTES) {
     throw new Error("图片过大，请选择 8 MB 以内的公式截图");
   }
+}
+
+async function readFormulaImage(file: File): Promise<PreparedFormulaImage> {
+  validateImage(file);
   const original = await readFileAsDataUrl(file);
   if (file.size <= IMAGE_OPTIMIZE_THRESHOLD_BYTES) {
     return { dataUrl: original, originalBytes: file.size, outputBytes: file.size };
@@ -146,14 +151,16 @@ function errorMessage(error: unknown): string {
 
 export function FormulaPage() {
   const fileInput = useRef<HTMLInputElement>(null);
+  const requestVersion = useRef(0);
+  const output = useRef<HTMLElement>(null);
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [imageDataUrl, setImageDataUrl] = useState("");
   const [imageName, setImageName] = useState("");
   const [imagePreparation, setImagePreparation] = useState("已准备识别");
-  const [latex, setLatex] = useState("");
+  const [latex, setLatex] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [status, setStatus] = useState<"idle" | "recognizing" | "success" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "recognizing" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
   const [copiedFormat, setCopiedFormat] = useState<CopyFormat | false>(false);
   const [recentFormulas, setRecentFormulas] = useState<string[]>(() => readRecentFormulas());
@@ -168,26 +175,42 @@ export function FormulaPage() {
       .finally(() => setConfigLoading(false));
   }, []);
 
-  const selectImage = useCallback(async (file: File) => {
+  const selectImage = useCallback(async (input: File | string) => {
+    const version = ++requestVersion.current;
+    setStatus("loading");
+    setMessage("正在读取图片…");
     try {
+      const file = typeof input === "string" ? await readDroppedImage(input, validateImage) : input;
+      if (version !== requestVersion.current) return;
       const prepared = await readFormulaImage(file);
+      if (version !== requestVersion.current) return;
       setImageDataUrl(prepared.dataUrl);
       setImageName(file.name || "粘贴的公式截图");
       setImagePreparation(prepared.outputBytes < prepared.originalBytes * 0.9
         ? `已优化 ${formatImageBytes(prepared.originalBytes)} → ${formatImageBytes(prepared.outputBytes)}`
         : "已准备识别");
-      setLatex("");
+      setLatex(null);
       setStatus("idle");
       setMessage("");
       setCopiedFormat(false);
     } catch (error) {
+      if (version !== requestVersion.current) return;
       setStatus("error");
       setMessage(errorMessage(error));
     }
   }, []);
 
+  useDesktopImageDrop(selectImage, setDragging);
+
+  useEffect(() => {
+    if ((status === "success" || status === "error") && window.matchMedia("(max-width: 960px)").matches) {
+      output.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [status]);
+
   useEffect(() => {
     const pasteImage = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"], dialog[open]')) return;
       const item = Array.from(event.clipboardData?.items ?? [])
         .find((candidate) => candidate.type.startsWith("image/"));
       const file = item?.getAsFile();
@@ -196,7 +219,10 @@ export function FormulaPage() {
       void selectImage(file);
     };
     window.addEventListener("paste", pasteImage);
-    return () => window.removeEventListener("paste", pasteImage);
+    return () => {
+      requestVersion.current++;
+      window.removeEventListener("paste", pasteImage);
+    };
   }, [selectImage]);
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -218,10 +244,11 @@ export function FormulaPage() {
   };
 
   const reset = () => {
+    requestVersion.current++;
     setImageDataUrl("");
     setImageName("");
     setImagePreparation("已准备识别");
-    setLatex("");
+    setLatex(null);
     setStatus("idle");
     setMessage("");
     setCopiedFormat(false);
@@ -238,18 +265,21 @@ export function FormulaPage() {
   };
 
   const recognize = async () => {
-    if (!imageDataUrl || !config?.configured) return;
+    if (!imageDataUrl || !config?.configured || status === "loading" || status === "recognizing") return;
+    const version = ++requestVersion.current;
     const startedAt = performance.now();
     setStatus("recognizing");
     setMessage("正在识别公式…");
     try {
       const result = await recognizeFormula(imageDataUrl);
+      if (version !== requestVersion.current) return;
       setLatex(result.latex);
       recordRecentFormula(result.latex);
       setStatus("success");
       const seconds = Math.max(0.1, (performance.now() - startedAt) / 1_000).toFixed(1);
       setMessage(`识别完成 · ${seconds} 秒，可继续校正或复制 LaTeX`);
     } catch (error) {
+      if (version !== requestVersion.current) return;
       setStatus("error");
       setMessage(errorMessage(error));
     }
@@ -273,22 +303,18 @@ export function FormulaPage() {
     <section className="formula-page">
       <header className="formula-page-header">
         <div>
-          <Link className="formula-back-link" to="/tools"><ArrowLeft aria-hidden="true" size={14} />返回工具箱</Link>
-          <div className="tool-title-row">
-            <span className="tool-title-badge tone-formula" aria-hidden="true"><Sigma size={21} /></span>
-            <div>
-              <h1>公式识别</h1>
-              <p className="page-description">粘贴或导入公式截图，转换为可编辑、可复制的 LaTeX。</p>
-            </div>
+          <Link className="utility-return" to="/tools"><ArrowLeft aria-hidden="true" size={15} />返回工具箱</Link>
+          <div className="utility-heading">
+            <img width={50} height={50} src="/tool-art/formula.svg" alt="" />
+            <h1>公式识别</h1>
           </div>
         </div>
-        <div className={modelReady ? "formula-provider ready" : "formula-provider"}>
-          <Sparkles aria-hidden="true" size={14} />
+        <div className="formula-provider">
           {configLoading && <span>正在检查 AI 服务…</span>}
-          {!configLoading && modelReady && <><span>{config?.displayName} · {config?.model}</span><Link to="/settings">更换</Link></>}
+          {!configLoading && modelReady && <><span>{config?.displayName} · {config?.model}</span><Link to="/settings#ai">更换模型</Link></>}
           {!configLoading && !modelReady && <>
             <span>尚未配置 AI 服务</span>
-            <Link to="/settings">配置模型</Link>
+            <Link to="/settings#ai">配置模型</Link>
           </>}
         </div>
       </header>
@@ -297,7 +323,7 @@ export function FormulaPage() {
         <section className="formula-panel formula-input-panel">
           <header className="formula-panel-heading">
             <div className="formula-heading-icon"><ImagePlus aria-hidden="true" size={18} /></div>
-            <div><h2>公式截图</h2><p>尽量只保留公式区域，识别会更准确。</p></div>
+            <h2>公式截图</h2>
           </header>
 
           <div
@@ -314,8 +340,7 @@ export function FormulaPage() {
               <div className="formula-image-meta"><span>{imageName}</span><span>{imagePreparation}</span></div>
             </> : <div className="formula-dropzone-empty">
               <span className="formula-paste-icon"><ClipboardPaste aria-hidden="true" size={24} /></span>
-              <strong>粘贴一张公式截图</strong>
-              <p>按 <kbd>⌘V</kbd>，或将图片拖到这里</p>
+              <strong>拖入截图，或按 <kbd>⌘V</kbd> 粘贴</strong>
               <span>支持 PNG · JPG · WEBP · BMP · 最大 8 MB</span>
             </div>}
           </div>
@@ -336,25 +361,29 @@ export function FormulaPage() {
               <RotateCcw aria-hidden="true" size={15} />重新选择
             </button>}
             <button type="button" className="button-primary formula-recognize-button"
-              disabled={!imageDataUrl || !modelReady || status === "recognizing"}
+              aria-describedby="formula-privacy"
+              disabled={!imageDataUrl || !modelReady || status === "loading" || status === "recognizing"}
               onClick={() => void recognize()}>
               <Sigma aria-hidden="true" size={17} />{status === "recognizing" ? "识别中…" : "识别公式"}
             </button>
           </div>
-          <p className="formula-privacy-note">点击“识别公式”后，图片会发送给当前配置的模型，模型需支持图片输入。图片不会保存在公式识别页。</p>
+          <p id="formula-privacy" className="formula-privacy-note">
+            识别时，图片会发给{modelReady ? config?.displayName : "已配置的 AI 服务"}，所选模型需支持图片输入。
+            本机仅存最近 5 条 LaTeX，不存截图。
+          </p>
         </section>
 
-        <section className="formula-panel formula-output-panel">
+        <section ref={output} className="formula-panel formula-output-panel">
           <header className="formula-panel-heading formula-output-heading">
             <div className="formula-heading-icon"><Sigma aria-hidden="true" size={18} /></div>
-            <div><h2>LaTeX</h2><p>识别后可直接修改，预览会同步更新。</p></div>
+            <h2>LaTeX</h2>
             {latex && <button type="button" className="button-secondary" onClick={() => void copyLatex("raw")}>
               {copiedFormat === "raw" ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
               {copiedFormat === "raw" ? "已复制" : "复制 LaTeX"}
             </button>}
           </header>
 
-          {latex ? <div className="formula-result">
+          {latex !== null ? <div className="formula-result">
             <div className="formula-render-preview" aria-label="公式渲染预览">
               <span className="formula-preview-tag" aria-hidden="true">KaTeX 预览</span>
               <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
@@ -364,23 +393,22 @@ export function FormulaPage() {
             <div className="formula-editor-bar">
               <label className="formula-editor-label" htmlFor="formula-latex">LaTeX 源码</label>
               <div className="formula-format-pills" aria-label="按格式复制">
-                <button type="button" className={copiedFormat === "inline" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("inline")}>
+                <button type="button" disabled={!latex.trim()} className={copiedFormat === "inline" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("inline")}>
                   {copiedFormat === "inline" ? "已复制 $...$" : "复制 $...$"}
                 </button>
-                <button type="button" className={copiedFormat === "block" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("block")}>
+                <button type="button" disabled={!latex.trim()} className={copiedFormat === "block" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("block")}>
                   {copiedFormat === "block" ? "已复制 $$...$$" : "复制 $$...$$"}
                 </button>
-                <button type="button" className={copiedFormat === "equation" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("equation")}>
+                <button type="button" disabled={!latex.trim()} className={copiedFormat === "equation" ? "formula-format-pill active" : "formula-format-pill"} onClick={() => void copyLatex("equation")}>
                   {copiedFormat === "equation" ? "已复制 equation" : "复制 equation"}
                 </button>
               </div>
             </div>
             <textarea id="formula-latex" className="formula-code-editor" value={latex}
-              spellCheck={false} onChange={(event) => { setLatex(event.target.value); setCopiedFormat(false); }} />
+              readOnly={status === "recognizing" || status === "loading"} spellCheck={false} onChange={(event) => { setLatex(event.target.value); setCopiedFormat(false); }} />
           </div> : <div className="formula-output-empty">
             <span className="formula-empty-badge" aria-hidden="true"><Sigma size={24} /></span>
-            <strong>识别结果会显示在这里</strong>
-            <p>你会同时看到渲染预览和可编辑的 LaTeX 源码。</p>
+            <strong>公式预览</strong>
           </div>}
 
           {message && <p role={status === "error" ? "alert" : "status"}
@@ -391,7 +419,7 @@ export function FormulaPage() {
       {recentFormulas.length > 0 && (
         <aside className="formula-recent-strip" aria-label="最近识别的公式">
           <header>
-            <span>最近识别（仅保留 LaTeX 文本）</span>
+            <span>最近识别</span>
             <button type="button" className="formula-recent-clear" onClick={() => { setRecentFormulas([]); writeRecentFormulas([]); }}>清空记录</button>
           </header>
           <div className="formula-recent-list">
@@ -402,6 +430,7 @@ export function FormulaPage() {
                 className="formula-recent-chip"
                 title={item}
                 onClick={() => {
+                  requestVersion.current++;
                   setLatex(item);
                   setCopiedFormat(false);
                   setStatus("idle");

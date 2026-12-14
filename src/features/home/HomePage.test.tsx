@@ -1,18 +1,20 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
 import { localDateKey } from "../../shared/date";
 import { BookmarksProvider } from "../bookmarks/BookmarksContext";
 import type { Bookmark, BookmarksStore } from "../bookmarks/types";
 import { NewsProvider } from "../news/NewsContext";
 import type { NewsItem, NewsStore } from "../news/types";
-import { PromptsProvider } from "../prompts/PromptsContext";
-import type { Prompt, PromptsStore } from "../prompts/types";
+import type { HomeStore } from "./HomeRepository";
+import type { Prompt } from "../prompts/types";
 import { StatusProvider } from "../status/StatusContext";
 import type { DailyStatus, StatusStore } from "../status/types";
 import { HomePage } from "./HomePage";
+
+vi.mock("../../shared/aiService", () => ({ getAiServiceConfig: async () => ({ configured: true }) }));
 
 vi.mock("../news/newsService", () => ({
   fetchNewsFeeds: vi.fn(),
@@ -91,16 +93,6 @@ function createBookmarksStore(): BookmarksStore {
   };
 }
 
-function createPromptsStore(): PromptsStore {
-  return {
-    listPrompts: vi.fn().mockResolvedValue([prompt]),
-    createPrompt: vi.fn().mockResolvedValue("prompt-new"),
-    updatePrompt: vi.fn().mockResolvedValue(undefined),
-    deletePrompt: vi.fn().mockResolvedValue(undefined),
-    searchPrompts: vi.fn().mockResolvedValue([]),
-  };
-}
-
 function createNewsStore(cached: NewsItem[] = []): NewsStore {
   return {
     listNews: vi.fn().mockResolvedValue(cached),
@@ -117,10 +109,21 @@ function createStatusStore(initial: DailyStatus | null = null): StatusStore {
 }
 
 function renderHome(options: {
+  recent?: HomeStore["recent"];
   bookmarks?: BookmarksStore;
   news?: NewsStore;
   status?: StatusStore;
 } = {}) {
+  const home: HomeStore = {
+    recent: options.recent ?? (async () => [
+      { ...prompt, kind: "prompt", detail: "提示词", action: prompt.content },
+      { ...bookmark, kind: "bookmark", detail: "未归档", action: bookmark.url },
+      { id: "s", kind: "skill", title: "代码审阅", detail: "技能库", action: "", updatedAt: prompt.updatedAt },
+    ]),
+    pinned: async () => [],
+    savedUrls: async () => [],
+    counts: async () => ({ unfiled: 1, untagged: 1 }),
+  };
   const bookmarks = options.bookmarks ?? createBookmarksStore();
   const news = options.news ?? createNewsStore([cachedNews]);
   const status = options.status ?? createStatusStore();
@@ -128,11 +131,9 @@ function renderHome(options: {
     <MemoryRouter>
       <BrowserPreferenceProvider>
         <BookmarksProvider repository={bookmarks}>
-          <PromptsProvider repository={createPromptsStore()}>
-            <NewsProvider repository={news}>
-              <StatusProvider repository={status}><HomePage /></StatusProvider>
-            </NewsProvider>
-          </PromptsProvider>
+          <NewsProvider repository={news}>
+            <StatusProvider repository={status}><HomePage repository={home} /></StatusProvider>
+          </NewsProvider>
         </BookmarksProvider>
       </BrowserPreferenceProvider>
     </MemoryRouter>,
@@ -142,9 +143,37 @@ function renderHome(options: {
 
 describe("HomePage", () => {
   beforeEach(() => {
-    try { window.localStorage.removeItem?.("fangcun:news:ai-summarized-date"); } catch { /* noop */ }
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => key === "fangcun:home:options" ? JSON.stringify({ news: true, status: true, ai: true }) : null,
+      setItem: vi.fn(), removeItem: vi.fn(),
+    });
     mockedFetch.mockReset();
     mockedSummarize.mockReset();
+  });
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("starts with local actions and does not request feeds or AI by default", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+    const { news } = renderHome({ recent: async () => [], news: createNewsStore() });
+    expect(await screen.findByRole("link", { name: "导入浏览器书签" })).toHaveAttribute("href", "/bookmarks?import=1");
+    expect(screen.getByRole("link", { name: "导入技能" })).toHaveAttribute("href", "/skills?import=1");
+    expect(screen.getByRole("link", { name: "写一条提示词" })).toHaveAttribute("href", "/prompts?new=1");
+    expect(news.listNews).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "每日简报" }));
+    await waitFor(() => expect(news.listNews).toHaveBeenCalled());
+    expect(mockedFetch).not.toHaveBeenCalled();
+    expect(mockedSummarize).not.toHaveBeenCalled();
+  });
+
+  it("links recent skills and copies prompt contents directly", async () => {
+    const user = userEvent.setup();
+    renderHome();
+    expect(await screen.findByRole("link", { name: /代码审阅/ })).toHaveAttribute("href", "/skills/s");
+    await user.click(screen.getByRole("button", { name: "复制 论文摘要" }));
+    expect(await navigator.clipboard.readText()).toBe(prompt.content);
+    expect(screen.getByRole("link", { name: /未标记提示词/ })).toHaveAttribute("href", "/prompts?untagged=1");
   });
 
   it("shows recent material, inbox counts, cached news and today's status", async () => {
@@ -221,7 +250,7 @@ describe("HomePage", () => {
 
     await user.click(await screen.findByRole("button", { name: "刷新新闻" }));
 
-    expect(await screen.findByText("未使用 AI 摘要，显示原始标题")).toBeInTheDocument();
+    expect(await screen.findByText("AI 摘要暂不可用，当前显示原始导语")).toBeInTheDocument();
     expect(screen.getByText("某公司发布新一代具身智能模型")).toBeInTheDocument();
   });
 
@@ -306,13 +335,24 @@ describe("HomePage", () => {
     expect(status.saveStatus).not.toHaveBeenCalled();
   });
 
+  it("returns focus to quick add when its menu is dismissed", async () => {
+    const user = userEvent.setup();
+    renderHome();
+    const trigger = await screen.findByRole("button", { name: "快速添加" });
+    await user.click(trigger);
+    expect(screen.getByRole("button", { name: "书签" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+  });
+
   it("opens global search", async () => {
     const user = userEvent.setup();
     const openSearch = vi.fn();
     window.addEventListener("fangcun:open-search", openSearch);
     renderHome();
 
-    await user.click(await screen.findByRole("button", { name: /搜索书签、提示词和技能/ }));
+    await user.click(await screen.findByRole("button", { name: /搜索资料、工具和设置/ }));
     expect(openSearch).toHaveBeenCalledOnce();
     window.removeEventListener("fangcun:open-search", openSearch);
   });

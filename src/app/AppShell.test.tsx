@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -66,6 +66,11 @@ const status: StatusStore = {
   saveStatus: async () => undefined,
 };
 
+const home = {
+  recent: async () => [], pinned: async () => [], savedUrls: async () => [],
+  counts: async () => ({ unfiled: 0, untagged: 0 }),
+};
+
 function renderShell() {
   return render(
     <BrowserPreferenceProvider>
@@ -74,7 +79,7 @@ function renderShell() {
           <PromptsProvider repository={prompts}>
             <SkillsProvider repository={skills}>
               <NewsProvider repository={news}>
-                <StatusProvider repository={status}><AppShell /></StatusProvider>
+                <StatusProvider repository={status}><AppShell homeRepository={home} /></StatusProvider>
               </NewsProvider>
             </SkillsProvider>
           </PromptsProvider>
@@ -110,6 +115,22 @@ describe("AppShell", () => {
     expect(screen.getByRole("dialog", { name: "全局搜索" })).toBeInTheDocument();
   });
 
+  it("keeps a bookmark draft focused when a background import finishes", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByRole("link", { name: "书签" }));
+    await user.keyboard("{Meta>}n{/Meta}");
+    const field = await screen.findByPlaceholderText("留空时使用网站域名");
+    await user.type(field, "排版参考");
+    fireEvent(window, new CustomEvent("fangcun:skill-import", {
+      detail: { message: "已导入 1 个技能", path: "/skills/skill-1" },
+    }));
+    expect(field).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "查看" }));
+    expect(field).toHaveValue("排版参考");
+    expect(screen.getByText("请先保存或关闭正在编辑的内容")).toBeVisible();
+  });
+
   it("lets people collapse and expand the sidebar", async () => {
     const user = userEvent.setup();
     const { container } = renderShell();
@@ -124,9 +145,23 @@ describe("AppShell", () => {
     const user = userEvent.setup();
     renderShell();
 
-    const quickAddBookmark = await screen.findByRole("button", { name: "书签" });
     await user.keyboard("{Meta>}n{/Meta}");
+    const quickAddBookmark = await screen.findByRole("button", { name: "书签" });
     expect(quickAddBookmark).toHaveFocus();
+  });
+
+  it("keeps quick add in the sidebar when switching to tools and back", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const nav = within(screen.getByRole("navigation", { name: "主导航" }));
+    const quickAdd = () => nav.getByRole("button", { name: "快速添加" });
+
+    expect(quickAdd()).toBeEnabled();
+    await user.click(nav.getByRole("link", { name: "工具箱" }));
+    expect(quickAdd()).toBeDisabled();
+    await user.click(nav.getByRole("link", { name: "首页" }));
+    await user.click(quickAdd());
+    expect(await screen.findByRole("button", { name: "书签" })).toHaveFocus();
   });
 
   it("displays pinned bookmarks in the sidebar quick area", async () => {
@@ -154,7 +189,7 @@ describe("AppShell", () => {
             <PromptsProvider repository={prompts}>
               <SkillsProvider repository={skills}>
                 <NewsProvider repository={news}>
-                  <StatusProvider repository={status}><AppShell /></StatusProvider>
+                  <StatusProvider repository={status}><AppShell homeRepository={{ ...home, pinned: pinnedStore.listBookmarks }} /></StatusProvider>
                 </NewsProvider>
               </SkillsProvider>
             </PromptsProvider>
@@ -164,5 +199,32 @@ describe("AppShell", () => {
     );
 
     expect(await screen.findByRole("button", { name: "打开常用书签 arXiv Robotics" })).toBeInTheDocument();
+  });
+
+  it("keeps an unsaved prompt intact on repeated new and leaves the editor open on search Escape", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByRole("link", { name: "提示词" }));
+    await user.keyboard("{Meta>}n{/Meta}{Meta>}k{/Meta}");
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+    await user.keyboard("{Escape}");
+    const editor = screen.getByRole("dialog");
+    const field = within(editor).getByLabelText("提示词正文");
+    await user.type(field, "当前内容");
+    await user.keyboard("{Meta>}n{/Meta}");
+    expect(field).toHaveValue("当前内容");
+  });
+
+  it("exposes labels and actually expands at a narrow width", async () => {
+    const user = userEvent.setup();
+    const mq = window.matchMedia("(max-width: 1100px)");
+    vi.mocked(window.matchMedia).mockReturnValueOnce({ ...mq, matches: true });
+    const { container } = renderShell();
+    expect(screen.getByRole("link", { name: "书签" })).toHaveAttribute("aria-label","书签");
+    expect(container.querySelector(".app-shell")).toHaveClass("sidebar-collapsed");
+    await user.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(container.querySelector(".app-shell")).not.toHaveClass("sidebar-collapsed");
+    await user.click(screen.getByRole("link", { name: "书签" }));
+    expect(container.querySelector(".app-shell")).toHaveClass("sidebar-collapsed");
   });
 });

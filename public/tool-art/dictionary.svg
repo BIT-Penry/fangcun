@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <defs>
+    <linearGradient id="g0" x2="0.28" y2="1"><stop stop-color="#999be9"/><stop offset="1" stop-color="#5155ac"/></linearGradient>
+    <linearGradient id="g1" x2="0.28" y2="1"><stop stop-color="#514fa2"/><stop offset="1" stop-color="#333382"/></linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dy="2" stdDeviation="1.4" flood-color="#293047" flood-opacity=".19"/>
+    </filter>
+  </defs>
+  <g transform="rotate(-8 28 28)" filter="url(#shadow)">
+    <rect x="9" y="6" width="38" height="44" rx="6" fill="url(#g1)"/>
+    <rect x="12" y="39" width="34" height="8.5" rx="4" fill="#fff6e3"/>
+    <path d="M15 5H43Q47 5 47 9V40H15Q9 40 9 46V11Q9 5 15 5" fill="url(#g0)"/>
+    <path d="M16 5V40" stroke="#494496" stroke-width="2"/><path d="M17.5 5V40" stroke="#ceccff"/>
+    <path d="M21 33V32L23 31 30 13H33L40 31 42 32V33H33V32L35 31 33.6 27H27.4L26 31 28 32V33ZM28 25H33L30.5 18Z" fill="#fff" fill-rule="evenodd"/>
+    <path d="M33 42H40V52L36.5 49 33 52" fill="#ffbf53"/>
+  </g>
+</svg>

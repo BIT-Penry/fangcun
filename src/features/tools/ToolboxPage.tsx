@@ -1,124 +1,120 @@
-import {
-  ArrowRight,
-  BookMarked,
-  BookOpen,
-  Gauge,
-  Languages,
-  Sigma,
-  type LucideIcon,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Globe2, Pin, Search, X } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useSessionState } from "../../shared/useSessionState";
+import { CATEGORIES, matchesTool, TOOLS, type ToolId } from "./toolCatalog";
+import "./tools.css";
 
-type ToolDefinition = {
-  name: string;
-  description: string;
-  detail: string;
-  category: string;
-  tone: "language" | "formula" | "network";
-  highlights: readonly string[];
-  icon: LucideIcon;
-  path: string;
-};
+const PIN_KEY = "fangcun:tools:pinned";
+const filters = ["全部工具", ...CATEGORIES];
 
-const TOOLS: readonly ToolDefinition[] = [
-  {
-    name: "翻译",
-    description: "用已有的 AI 服务，翻译单词、句子与论文段落。",
-    detail: "支持中英流式互译、领域术语背景，以及 macOS 全局划词浮窗。",
-    category: "阅读与语言",
-    tone: "language",
-    highlights: ["中英流式互译", "macOS 划词浮窗", "论文术语背景"],
-    icon: Languages,
-    path: "/tools/translation",
-  },
-  {
-    name: "公式识别",
-    description: "把公式截图转换成可编辑的 LaTeX 源码。",
-    detail: "支持剪贴板粘贴、拖入图片与 KaTeX 渲染预览，方便论文排版。",
-    category: "图像与公式",
-    tone: "formula",
-    highlights: ["截图粘贴直传", "LaTeX 源码编辑", "KaTeX 实时预览"],
-    icon: Sigma,
-    path: "/tools/formula",
-  },
-  {
-    name: "网速测量",
-    description: "测量当前网络的下载、上传与响应延迟。",
-    detail: "通过 Cloudflare 边缘节点自适应测速，测速记录不留存本地。",
-    category: "网络诊断",
-    tone: "network",
-    highlights: ["上下行带宽", "延迟与抖动分析", "零历史留存"],
-    icon: Gauge,
-    path: "/tools/speed-test",
-  },
-];
-
-function ToolCard({ tool }: { tool: ToolDefinition }) {
-  const Icon = tool.icon;
-  return (
-    <Link className={`tool-card tone-${tool.tone}`} to={tool.path} aria-label={`打开${tool.name}`}>
-      <header className="tool-card-header">
-        <span className="tool-card-icon" aria-hidden="true"><Icon size={21} /></span>
-        <span className="tool-category">{tool.category}</span>
-      </header>
-      <div className="tool-card-content">
-        <h2>{tool.name}</h2>
-        <p>{tool.description}</p>
-        <small>{tool.detail}</small>
-      </div>
-      <div className="tool-highlights" aria-label={`${tool.name}核心能力`}>
-        {tool.highlights.map((item) => <span key={item}>{item}</span>)}
-      </div>
-      <footer className="tool-card-footer">
-        <span>打开工具</span>
-        <ArrowRight aria-hidden="true" size={15} />
-      </footer>
-    </Link>
-  );
+function readPins(): ToolId[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(PIN_KEY) ?? "[]");
+    if (Array.isArray(stored)) {
+      return [...new Set(stored.filter((id): id is ToolId => TOOLS.some((tool) => tool.id === id)))];
+    }
+  } catch { /* Pins are optional when storage is unavailable. */ }
+  return [];
 }
 
 export function ToolboxPage() {
+  const [category, setCategory] = useSessionState("fangcun:tools:category", filters[0]);
+  const [query, setQuery] = useSessionState("fangcun:tools:search", "");
+  const [pins, setPins] = useState(readPins);
+  const [notice, setNotice] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const filter = filters.includes(category) ? category : filters[0];
+  const search = typeof query === "string" ? query.trim().toLowerCase() : "";
+  const matches = TOOLS.filter((tool) => (filter === filters[0] || tool.group === filter)
+    && matchesTool(tool, search));
+  const pinned = matches.filter((tool) => pins.includes(tool.id))
+    .sort((a, b) => pins.indexOf(a.id) - pins.indexOf(b.id));
+  const others = matches.filter((tool) => !pins.includes(tool.id));
+  const featured = !search && filter === filters[0] && !pinned.length;
+
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.target as HTMLElement)?.closest?.("input, textarea, [contenteditable], [role=dialog]")) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
+
+  const togglePin = (id: ToolId) => {
+    const next = pins.includes(id) ? pins.filter((key) => key !== id) : [...pins, id];
+    setPins(next);
+    try {
+      localStorage.setItem(PIN_KEY, JSON.stringify(next));
+      setNotice("");
+    } catch {
+      setNotice("无法写入本机偏好，本次置顶仅在当前页面生效。");
+    }
+  };
+
+  const card = (tool: typeof TOOLS[number], large = false) => {
+    const isPinned = pins.includes(tool.id);
+    const access = "access" in tool ? tool.access : "仅在本机";
+    return (
+      <article key={tool.id} className={large ? "tool-tile featured" : "tool-tile"} data-tool={tool.id}>
+        <Link to={`/tools/${tool.id}`} aria-label={`打开${tool.name}`} aria-describedby={`tool-${tool.id}`} title={large ? access : `${tool.detail} · ${access}`}>
+          <img src={`/tool-art/${tool.id}.svg`} alt="" draggable={false} />
+          <div className="tool-copy">
+            <h2>{tool.name}{!large && "access" in tool &&
+              <span className="tool-network" title={tool.access}><Globe2 size={14} aria-hidden="true" />联网</span>}</h2>
+            <div id={`tool-${tool.id}`} className={large || search ? undefined : "sr-only"}>
+              <p>{tool.detail}</p>
+              <span className={large ? "tool-requirement" : "sr-only"}>{large && <Globe2 size={13} aria-hidden="true" />}{access}</span>
+            </div>
+          </div>
+        </Link>
+        <button type="button" title={isPinned ? "取消置顶" : "置顶工具"}
+          aria-label={`${isPinned ? "取消置顶" : "置顶"}${tool.name}`} aria-pressed={isPinned} onClick={() => togglePin(tool.id)}>
+          <Pin size={15} fill={isPinned ? "currentColor" : "none"} aria-hidden="true" />
+        </button>
+      </article>
+    );
+  };
+
   return (
     <section className="toolbox-page">
-      <header className="bookmarks-header toolbox-header">
-        <div>
-          <h1>工具箱</h1>
-          <p className="page-description">把高频、轻量的科研与效率小工具收在一个安静的工作台里。</p>
-        </div>
-        <div className="toolbox-badge" aria-label="工具箱概览">
-          <strong>{TOOLS.length}</strong>
-          <span>项核心工具就绪</span>
+      <header className="bookmarks-header">
+        <h1>工具箱</h1>
+        <div className="tool-search">
+          <Search size={16} aria-hidden="true" />
+          <input ref={input} type="search" aria-label="搜索工具" placeholder="搜索工具" value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape") { event.preventDefault(); setQuery(""); }
+            }} />
+          {query ? <button type="button" aria-label="清空搜索" onClick={() => { setQuery(""); input.current?.focus(); }}><X size={15} /></button> : <kbd>/</kbd>}
         </div>
       </header>
-
-      <div className="toolbox-grid" aria-label="工具列表">
-        {TOOLS.map((tool) => <ToolCard key={tool.name} tool={tool} />)}
+      <div className="tool-filters" role="group" aria-label="工具分类">
+        {filters.map((item) => <button key={item} type="button" aria-pressed={filter === item}
+          onClick={() => setCategory(item)}>{item}</button>)}
+        <span role="status">{matches.length} 项工具</span>
       </div>
-
-      <section className="toolbox-quick-strip" aria-label="语言学习直达入口">
-        <div className="toolbox-quick-copy">
-          <h2>语言工具直达</h2>
-          <p>查词与生词复习独立成页，无需先打开翻译面板。</p>
-        </div>
-        <div className="toolbox-quick-links">
-          <Link to="/tools/dictionary" className="toolbox-quick-link">
-            <BookOpen aria-hidden="true" size={16} />
-            <div>
-              <strong>专业查词</strong>
-              <span>结合论文上下文查术语释义</span>
-            </div>
-            <ArrowRight aria-hidden="true" size={14} />
-          </Link>
-          <Link to="/tools/vocabulary" className="toolbox-quick-link">
-            <BookMarked aria-hidden="true" size={16} />
-            <div>
-              <strong>单词本</strong>
-              <span>分类管理已收藏的专业生词</span>
-            </div>
-            <ArrowRight aria-hidden="true" size={14} />
-          </Link>
-        </div>
-      </section>
+      {notice && <p className="tool-warning" role="alert">{notice}</p>}
+      {pinned.length > 0 && <section className="tool-pinned" aria-label="已置顶">
+        <h2><Pin size={14} aria-hidden="true" />已置顶</h2>
+        <div className="tool-grid">{pinned.map((tool) => card(tool))}</div>
+      </section>}
+      {featured && <div className="tool-featured">{others.slice(0, 2).map((tool) => card(tool, true))}</div>}
+      {others.length > 0 && <div className="tool-grid">
+        {others.slice(featured ? 2 : 0).map((tool) => card(tool))}
+      </div>}
+      {!matches.length && <div className="tools-empty">
+        <Search size={24} aria-hidden="true" />
+        <h2>没有匹配的工具</h2>
+        <button type="button" className="button-secondary" onClick={() => {
+          setQuery(""); setCategory(filters[0]); input.current?.focus();
+        }}>查看全部工具</button>
+      </div>}
     </section>
   );
 }

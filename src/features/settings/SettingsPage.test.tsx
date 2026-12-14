@@ -1,13 +1,16 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { within, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, useTheme } from "../../app/theme/ThemeProvider";
 import { BackupProvider } from "./BackupContext";
-import type { BackupService } from "./BackupService";
+import { RESTORE_RECEIPT, type BackupService } from "./BackupService";
 import { SettingsPage } from "./SettingsPage";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
+import { getLegacyBackupName } from "../../shared/db/database";
 import { getAiServiceConfig, listAiModels, saveAiServiceConfig } from "../../shared/aiService";
+
+vi.mock("../../shared/db/database", () => ({ getLegacyBackupName: vi.fn(() => null) }));
 
 vi.mock("../../shared/aiService", () => ({
   getAiServiceConfig: vi.fn().mockResolvedValue({
@@ -42,7 +45,10 @@ function createBackupService(overrides: Partial<BackupService> = {}): BackupServ
   return {
     getAppInfo: vi.fn().mockResolvedValue({ version: "0.1.0", dataLocation: "/local/fangcun" }),
     createBackup: vi.fn().mockResolvedValue("/backup/fangcun.zip"),
-    restoreBackup: vi.fn().mockResolvedValue("fangcun-before-restore.zip"),
+    selectBackup: vi.fn().mockResolvedValue({
+      name: "工作资料.zip", manifest: { appVersion: "0.1.9", createdAt: "2026-08-22T10:00:00.000Z" }, database: new Uint8Array(),
+    }),
+    restoreBackup: vi.fn().mockResolvedValue("/local/fangcun/fangcun-before-restore.zip"),
     ...overrides,
   } as unknown as BackupService;
 }
@@ -51,9 +57,10 @@ function renderSettings(
   onPreferenceChange: (preference: "system" | "light" | "dark") => Promise<void>,
   backupService = createBackupService(),
   onBrowserChange = vi.fn().mockResolvedValue(undefined),
+  path = "/settings",
 ) {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <ThemeProvider initialPreference="system" onPreferenceChange={onPreferenceChange}>
         <BrowserPreferenceProvider initialPreference="system" onPreferenceChange={onBrowserChange}>
           <BackupProvider service={backupService}><SettingsPage /></BackupProvider>
@@ -63,7 +70,82 @@ function renderSettings(
   );
 }
 
+function renderAiSettings() {
+  renderSettings(vi.fn().mockResolvedValue(undefined), undefined, undefined, "/settings#ai");
+}
+
 describe("SettingsPage", () => {
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+  });
+
+  it("links directly to settings sections and the translation and import tools", async () => {
+    const user = userEvent.setup();
+    renderSettings(vi.fn(), undefined, undefined, "/settings#language");
+    expect(screen.getByRole("link", { name: "语言与权限" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "前往翻译" })).toHaveAttribute("href", "/tools/translation#selection");
+    expect(screen.getByText(/临时复制选区/)).not.toBeVisible();
+    expect(screen.getByText(/发给有道/)).not.toBeVisible();
+    await user.click(screen.getByText("辅助功能与剪贴板"));
+    expect(screen.getByText(/临时复制选区/)).toBeVisible();
+    await user.click(screen.getByText("划词会发送哪些内容？"));
+    expect(screen.getByText(/发给有道/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "智能服务" })).toHaveAttribute("href", "/settings#ai");
+    expect(screen.getByRole("link", { name: "数据与恢复" })).toHaveAttribute("href", "/settings#data");
+    await user.click(screen.getByRole("link", { name: "通用" }));
+    expect(screen.getByRole("link", { name: "导入书签" })).toHaveAttribute("href", "/bookmarks?import=1");
+  });
+
+  it("allows retry after app info fails without presenting a fallback version or path", async () => {
+    const user = userEvent.setup();
+    const getAppInfo = vi.fn().mockRejectedValueOnce(new Error("not ready"))
+      .mockResolvedValueOnce({ version: "0.2.0-beta.3", dataLocation: "/local/fangcun" });
+    renderSettings(vi.fn(), createBackupService({ getAppInfo }), undefined, "/settings#about");
+    expect(await screen.findByText("无法读取版本信息")).toBeInTheDocument();
+    expect(screen.queryByText(/0\.1\.0/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "反馈问题" })).toHaveAttribute("href", "https://github.com/BIT-Penry/fangcun/issues/new/choose");
+    expect(screen.getByRole("link", { name: "版本说明与下载" })).toHaveAttribute("href", "https://github.com/BIT-Penry/fangcun/releases");
+    await user.click(screen.getByRole("link", { name: "数据与恢复" }));
+    expect(screen.getByText("无法读取数据目录")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重新读取" }));
+    expect(await screen.findByText("/local/fangcun")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "关于" }));
+    expect(screen.getByText("版本 0.2.0-beta.3")).toBeInTheDocument();
+  });
+
+  it("describes the backup scope and locates the legacy snapshot after migration", async () => {
+    const name = "fangcun-before-migration-12-1.db";
+    vi.mocked(getLegacyBackupName).mockReturnValue(name);
+    try {
+      renderSettings(vi.fn(), undefined, undefined, "/settings#data");
+      expect(await screen.findByText("/local/fangcun")).toBeInTheDocument();
+      expect(screen.getByText(name)).toBeInTheDocument();
+      expect(screen.getByText(/查看旧日记和待办/)).toBeInTheDocument();
+      expect(screen.getByText("备份包含")).not.toBeVisible();
+      await userEvent.click(screen.getByText("备份包含哪些内容？"));
+      expect(screen.getByText("备份包含")).toBeVisible();
+      expect(screen.getByText("备份包含").nextElementSibling).toHaveTextContent("单词本");
+      expect(screen.getByText("不包含").nextElementSibling).toHaveTextContent("API Key");
+    } finally {
+      vi.mocked(getLegacyBackupName).mockReturnValue(null);
+    }
+  });
+
+  it("blocks incomplete configuration while Keychain is unavailable and allows retry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getAiServiceConfig).mockRejectedValueOnce(new Error("unavailable"));
+    renderAiSettings();
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法读取 macOS 钥匙串");
+    expect(screen.queryByRole("button", { name: "验证并启用" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重新读取" }));
+    expect(await screen.findByLabelText("模型")).toHaveValue("deepseek-v4-flash");
+    await user.type(screen.getByLabelText("文本翻译加速模型"), "my-model");
+    await user.click(screen.getByRole("link", { name: "通用" }));
+    await user.click(screen.getByRole("link", { name: "智能服务" }));
+    expect(screen.getByLabelText("文本翻译加速模型")).toHaveValue("my-model");
+  });
+
   it.each([
     ["Qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"],
     ["MiniMax", "https://api.minimaxi.com/v1"],
@@ -72,10 +154,11 @@ describe("SettingsPage", () => {
     ["火山引擎", "https://ark.cn-beijing.volces.com/api/v3"],
   ])("connects the %s preset through the existing compatible API", async (name, baseUrl) => {
     const user = userEvent.setup();
-    renderSettings(vi.fn().mockResolvedValue(undefined));
+    renderAiSettings();
     await screen.findByText("尚未配置 AI 服务");
-    expect(screen.getByRole("radiogroup", { name: "AI 服务" }).querySelectorAll('[role="radio"]')).toHaveLength(8);
-    await user.click(screen.getByRole("radio", { name: new RegExp(name) }));
+    const provider = screen.getByRole("group", { name: "服务商" });
+    expect(within(provider).getAllByRole("radio")).toHaveLength(8);
+    await user.click(within(provider).getByRole("radio", { name }));
     expect(screen.getByLabelText("Base URL")).toHaveValue(baseUrl);
     expect(screen.getByLabelText("服务名称")).toHaveValue(name);
     await user.type(screen.getByLabelText("模型"), "account-model");
@@ -86,14 +169,28 @@ describe("SettingsPage", () => {
     }));
   });
 
+  it("keeps the preset chooser separate from the active configuration and clears keys when switching", async () => {
+    const user = userEvent.setup();
+    renderAiSettings();
+    await screen.findByText("尚未配置 AI 服务");
+    expect(screen.getByRole("radio", { name: "DeepSeek" })).toBeChecked();
+    await user.type(screen.getByLabelText("API Key"), "test-only");
+    await user.click(screen.getByText("DeepSeek"));
+    expect(screen.getByLabelText("API Key")).toHaveValue("test-only");
+    await user.click(screen.getByText("Kimi"));
+    expect(screen.getByRole("radio", { name: "Kimi" })).toBeChecked();
+    expect(screen.getByLabelText("API Key")).toHaveValue("");
+    expect(saveAiServiceConfig).not.toHaveBeenCalled();
+  });
+
   it("preserves an existing custom gateway when switching back from a preset", async () => {
     vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ configured: true, provider: "custom", displayName: "ZGCA", baseUrl: "https://gateway.example/v1", model: "saved-model" });
     const user = userEvent.setup();
-    renderSettings(vi.fn().mockResolvedValue(undefined));
+    renderAiSettings();
     await screen.findByText("已启用 ZGCA");
-    await user.click(screen.getByRole("radio", { name: /Qwen/ }));
+    await user.click(screen.getByRole("radio", { name: "Qwen" }));
     expect(screen.getByRole("button", { name: "获取模型" })).toBeDisabled();
-    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    await user.click(screen.getByRole("radio", { name: "自定义" }));
     expect(screen.getByLabelText("服务名称")).toHaveValue("ZGCA");
     expect(screen.getByLabelText("Base URL")).toHaveValue("https://gateway.example/v1");
     expect(screen.getByLabelText("模型")).toHaveValue("saved-model");
@@ -143,10 +240,66 @@ describe("SettingsPage", () => {
   it("creates a complete backup from the settings page", async () => {
     const user = userEvent.setup();
     const backupService = createBackupService();
-    renderSettings(vi.fn().mockResolvedValue(undefined), backupService);
-    await user.click(screen.getByRole("button", { name: "创建完整备份" }));
+    renderSettings(vi.fn().mockResolvedValue(undefined), backupService, undefined, "/settings#data");
+    await user.click(screen.getByRole("button", { name: "创建数据库备份" }));
     await waitFor(() => expect(backupService.createBackup).toHaveBeenCalledOnce());
     expect(screen.getByText(/备份已保存至/)).toHaveTextContent("/backup/fangcun.zip");
+  });
+
+  it("shows the selected backup, local creation date and replacement scope before allowing restore", async () => {
+    const user = userEvent.setup();
+    const service = createBackupService();
+    renderSettings(vi.fn(), service, undefined, "/settings#data");
+    await user.click(screen.getByRole("button", { name: "从备份恢复" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("工作资料.zip")).toBeVisible();
+    expect(dialog.getByText("0.1.9")).toBeVisible();
+    expect(dialog.getByText(new Date("2026-08-22T10:00:00.000Z").toLocaleString("zh-CN"))).toBeVisible();
+    expect(dialog.getByText("将替换").nextElementSibling).toHaveTextContent("书签");
+    expect(dialog.getByText("保持不变").nextElementSibling).toHaveTextContent("API Key");
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(service.restoreBackup).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "从备份恢复" }));
+    await user.click(await screen.findByRole("button", { name: "确认恢复" }));
+    expect(service.restoreBackup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "工作资料.zip" }));
+    expect(await screen.findByText(/恢复成功/)).toHaveTextContent("/local/fangcun/fangcun-before-restore.zip");
+  });
+
+  it("shows the safety copy once after reopening the restored database", async () => {
+    sessionStorage.setItem(RESTORE_RECEIPT, "/local/fangcun/fangcun-before-restore-01.zip");
+    renderSettings(vi.fn(), undefined, undefined, "/settings#data");
+    expect(await screen.findByText(/恢复成功/)).toHaveTextContent("/local/fangcun/fangcun-before-restore-01.zip");
+    expect(sessionStorage.getItem(RESTORE_RECEIPT)).toBeNull();
+  });
+
+  it("does not show confirmation when archive checks fail", async () => {
+    const user = userEvent.setup();
+    const service = createBackupService({ selectBackup: vi.fn().mockRejectedValue(new Error("备份文件缺少数据库或版本清单")) });
+    renderSettings(vi.fn(), service, undefined, "/settings#data");
+    await user.click(screen.getByRole("button", { name: "从备份恢复" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("备份文件缺少数据库或版本清单");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(service.restoreBackup).not.toHaveBeenCalled();
+  });
+
+  it("keeps backup controls disabled when copying the path fails during a backup", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<string>();
+    const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("unavailable"));
+    try {
+      renderSettings(vi.fn(), createBackupService({ createBackup: () => pending.promise }), undefined, "/settings#data");
+      await screen.findByText("/local/fangcun");
+      await user.click(screen.getByRole("button", { name: "创建数据库备份" }));
+      await user.click(screen.getByRole("button", { name: "复制数据目录路径" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("复制失败");
+      expect(screen.getByRole("button", { name: "从备份恢复" })).toBeDisabled();
+      pending.resolve("/backup/fangcun.zip");
+      expect(await screen.findByText(/备份已保存至/)).toBeInTheDocument();
+    } finally {
+      clipboard.mockRestore();
+    }
   });
 
   it("persists the preferred browser", async () => {
@@ -168,11 +321,14 @@ describe("SettingsPage", () => {
       model: "deepseek-v4-flash",
     });
     vi.mocked(saveAiServiceConfig).mockResolvedValueOnce(undefined);
-    renderSettings(vi.fn().mockResolvedValue(undefined));
+    renderAiSettings();
 
     expect(await screen.findByText("尚未配置 AI 服务")).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: /Kimi/ }));
+    await user.click(screen.getByRole("radio", { name: "Kimi" }));
     expect(screen.getByLabelText("模型")).toHaveValue("kimi-k3");
+    expect(screen.getByRole("radio", { name: "快速模型" })).toBeChecked();
+    expect(screen.getByText("kimi-k2.6")).toBeVisible();
+    expect(screen.getByText("截图翻译、公式识别使用 kimi-k3")).toBeVisible();
     await user.type(screen.getByLabelText("API Key"), "sk-kimi-test-123");
     await user.click(screen.getByRole("button", { name: "验证并启用" }));
 
@@ -186,12 +342,50 @@ describe("SettingsPage", () => {
     expect(screen.getByText("连接成功，已启用 Kimi")).toBeInTheDocument();
   });
 
+  it("lets Kimi explicitly follow the main model and switch back to the legacy fast default", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({
+      configured: true, provider: "kimi", displayName: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k3",
+    });
+    const user = userEvent.setup();
+    renderAiSettings();
+    expect(await screen.findByRole("radio", { name: "快速模型" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "跟随主模型" }));
+    expect(screen.getByText("kimi-k3")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "验证并启用" }));
+    expect(saveAiServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: "kimi-k3", translationModel: "kimi-k3", apiKey: "" }));
+    await user.click(screen.getByRole("radio", { name: "DeepSeek" }));
+    await user.click(screen.getByRole("radio", { name: "Kimi" }));
+    expect(screen.getByRole("radio", { name: "跟随主模型" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "快速模型" }));
+    await user.click(screen.getByRole("button", { name: "验证并启用" }));
+    expect(saveAiServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ translationModel: "" }));
+  });
+
+  it("preserves old Kimi non-default primary models and requires an ID for a custom translation model", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({
+      configured: true, provider: "kimi", displayName: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "other-model",
+    });
+    const user = userEvent.setup();
+    renderAiSettings();
+    expect(await screen.findByRole("radio", { name: "跟随主模型" })).toBeChecked();
+    const modes = screen.getByRole("radiogroup", { name: "纯文本翻译" });
+    await user.click(within(modes).getByRole("radio", { name: "自定义" }));
+    const save = screen.getByRole("button", { name: "验证并启用" });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText("自定义纯文本翻译模型"), "custom-text");
+    await user.click(save);
+    expect(saveAiServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: "other-model", translationModel: "custom-text" }));
+    await user.click(screen.getByRole("radio", { name: "快速模型" }));
+    await user.click(save);
+    expect(saveAiServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: "other-model", translationModel: "kimi-k2.6" }));
+  });
+
   it("supports a custom OpenAI-compatible service", async () => {
     const user = userEvent.setup();
-    renderSettings(vi.fn().mockResolvedValue(undefined));
+    renderAiSettings();
 
     await screen.findByText("尚未配置 AI 服务");
-    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    await user.click(screen.getByRole("radio", { name: "自定义" }));
     await user.type(screen.getByLabelText("服务名称"), "本地网关");
     await user.type(screen.getByLabelText("Base URL"), "http://127.0.0.1:11434/v1");
     await user.type(screen.getByLabelText("模型"), "qwen-local");
@@ -210,10 +404,10 @@ describe("SettingsPage", () => {
   it("loads and selects models from a custom OpenAI-compatible service", async () => {
     const user = userEvent.setup();
     vi.mocked(listAiModels).mockResolvedValueOnce(["fast-model", "quality-model"]);
-    renderSettings(vi.fn().mockResolvedValue(undefined));
+    renderAiSettings();
 
     await screen.findByText("尚未配置 AI 服务");
-    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    await user.click(screen.getByRole("radio", { name: "自定义" }));
     await user.type(screen.getByLabelText("服务名称"), "模型网关");
     await user.type(screen.getByLabelText("Base URL"), "https://gateway.example/v1");
     await user.type(screen.getByLabelText("API Key"), "test-key");
@@ -235,9 +429,9 @@ describe("SettingsPage", () => {
 
   it("saves an optional fast translation model on the same custom gateway", async () => {
     const user = userEvent.setup();
-    renderSettings(vi.fn().mockResolvedValue(undefined));
+    renderAiSettings();
     await screen.findByText("尚未配置 AI 服务");
-    await user.click(screen.getByRole("radio", { name: /自定义/ }));
+    await user.click(screen.getByRole("radio", { name: "自定义" }));
     await user.type(screen.getByLabelText("服务名称"), "ZCGA");
     await user.type(screen.getByLabelText("Base URL"), "https://zcga.example/v1");
     await user.type(screen.getByLabelText("模型"), "kimi-k2.5");

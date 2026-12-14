@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import {
   ArrowLeft,
-  BookMarked,
   BookOpen,
   Bookmark,
   Check,
@@ -10,7 +9,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  Languages,
   Plus,
   RotateCcw,
   Search,
@@ -19,18 +17,26 @@ import {
 } from "lucide-react";
 import { BookNameDialog } from "./BookNameDialog";
 import { BookDeleteDialog } from "./BookDeleteDialog";
+import { WordDialog } from "./WordDialog";
+import { useUnsavedChanges } from "./useUnsavedChanges";
 import { DictionaryNotice } from "./DictionaryNotice";
 import { BookCover, BookShelf } from "./BookShelf";
 import "./dictionary.css";
+import { invoke } from "@tauri-apps/api/core";
 import { getAiServiceConfig, type AiServiceConfig } from "../../shared/aiService";
 import { initializeDatabase } from "../../shared/db/database";
-import { startTranslation } from "./translationService";
+import { startTranslation, type SelectionBarPreferences, type TranslationEngine } from "./translationService";
 import { TranslationResult } from "./TranslationResult";
 import { VocabularyRepository, wordKey, type WordEntry, type VocabularyBook } from "./VocabularyRepository";
-import { MAX_CACHED_RESULTS, readResultCache, splitPhonetics, speakTerm, writeResultCache } from "./dictionaryShared";
+import { cacheDictionaryResult, dictionaryCacheKey, readResultCache, RESULT_CACHE_KEY, splitPhonetics, speakTerm } from "./dictionaryShared";
+import { EngineSelector } from "./EngineSelector";
 
 const RECENT_TERMS_KEY = "fangcun:dictionary:recent";
+const LAST_BOOK_KEY = "fangcun:vocabulary:last-book";
 const MAX_RECENT_TERMS = 8;
+const RESULT_LABELS = { saved: "我的释义", cache: "本机缓存", online: "在线释义" };
+type ResultSource = keyof typeof RESULT_LABELS;
+type Comparison = { entry: WordEntry; source: "cache" | "online"; other: string };
 
 function readRecentTerms(): string[] {
   try {
@@ -68,9 +74,9 @@ function extractCoreGloss(definition: string): string {
 export function TranslationNav() {
   return (
     <nav className="language-tabs" aria-label="语言工具">
-      <NavLink to="/tools/translation"><Languages aria-hidden="true" size={14} />翻译</NavLink>
-      <NavLink to="/tools/dictionary"><BookOpen aria-hidden="true" size={14} />查词</NavLink>
-      <NavLink to="/tools/vocabulary"><BookMarked aria-hidden="true" size={14} />单词本</NavLink>
+      <NavLink to="/tools/translation">翻译</NavLink>
+      <NavLink to="/tools/dictionary">查词</NavLink>
+      <NavLink to="/tools/vocabulary">单词本</NavLink>
     </nav>
   );
 }
@@ -78,11 +84,13 @@ export function TranslationNav() {
 export function DictionaryPage({
   notebook = false,
   embedded = false,
+  initialEngine = "ai",
   initialTerm = "",
   initialContext = "",
 }: {
   notebook?: boolean;
   embedded?: boolean;
+  initialEngine?: TranslationEngine;
   initialTerm?: string;
   initialContext?: string;
 }) {
@@ -90,8 +98,7 @@ export function DictionaryPage({
   const [queriedTerm, setQueriedTerm] = useState("");
   const [context, setContext] = useState(initialContext);
   const [result, setResult] = useState("");
-  const [complete, setComplete] = useState(false);
-  const [fromCache, setFromCache] = useState(false);
+  const [resultSource, setResultSource] = useState<ResultSource | null>(null);
   const [busy, setBusy] = useState(false);
   const [lookupElapsed, setLookupElapsed] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -99,10 +106,15 @@ export function DictionaryPage({
   const dismissNotice = useCallback(() => setNotice(""), []);
   const [error, setError] = useState("");
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
+  const [engine, setEngine] = useState<TranslationEngine>(initialEngine);
   const [entries, setEntries] = useState<WordEntry[]>([]);
   const [books, setBooks] = useState<VocabularyBook[]>([]);
   const [bookId, setBookId] = useState("default");
   const [activeBook, setActiveBook] = useState("shelf");
+  const [lastOpenedId, setLastOpenedId] = useState(() => {
+    try { return window.localStorage.getItem(LAST_BOOK_KEY) ?? ""; }
+    catch { return ""; }
+  });
   const [creatingBook, setCreatingBook] = useState(false);
   const [renamingBook, setRenamingBook] = useState<VocabularyBook | null>(null);
   const [bookQuery, setBookQuery] = useState("");
@@ -111,17 +123,18 @@ export function DictionaryPage({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState<WordEntry | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<WordEntry | null>(null);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
   const [repo, setRepo] = useState<VocabularyRepository | null>(null);
   const [recentTerms, setRecentTerms] = useState<string[]>(() => readRecentTerms());
   const [copiedResult, setCopiedResult] = useState(false);
   const [expandAll, setExpandAll] = useState(false);
   const [maskMeanings, setMaskMeanings] = useState(false);
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(() => new Set());
-  const [quickNote, setQuickNote] = useState("");
   const request = useRef<ReturnType<typeof startTranslation> | null>(null);
   const revision = useRef(0);
-  const resultCacheRef = useRef<Map<string, string>>(readResultCache());
+  const [cache, setCache] = useState(readResultCache);
+  const loadingEntries = useRef<Promise<WordEntry[]> | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -131,20 +144,34 @@ export function DictionaryPage({
       const [words, savedBooks] = await Promise.all([storeRef.list(), storeRef.books()]);
       if (alive) { setEntries(words); setBooks(savedBooks); }
     };
-    void initializeDatabase().then(async (db) => {
+    loadingEntries.current = initializeDatabase().then(async (db) => {
       const store = new VocabularyRepository(db);
       storeRef = store;
       const words = await store.list();
       const savedBooks = await store.books();
       if (alive) { setRepo(store); setEntries(words); setBooks(savedBooks); }
-    }).catch((e) => { if (alive) setError(String(e)); });
+      return words;
+    }).catch((e) => { if (alive) setError(String(e)); return []; });
     if (!embedded && !notebook) {
       void getAiServiceConfig().then((value) => { if (alive) setConfig(value); }).catch(() => {});
+      if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+        void invoke<SelectionBarPreferences>("get_selection_bar_preferences")
+          .then((prefs) => {
+            if (alive && prefs?.engine) setEngine(prefs.engine === "fast" ? "fast" : "ai");
+          })
+          .catch(() => {});
+      }
     }
-    const handleVocabularyChanged = () => { void syncEntries().catch(() => {}); };
+    const handleVocabularyChanged = () => { void syncEntries().catch(() => setError("单词本未能刷新，请重新打开")); };
+    const updateHistory = () => {
+      setRecentTerms(readRecentTerms());
+      setCache(readResultCache());
+    };
+    window.addEventListener("storage", updateHistory);
     window.addEventListener("fangcun:vocabulary-changed", handleVocabularyChanged);
     return () => {
       alive = false;
+      window.removeEventListener("storage", updateHistory);
       window.removeEventListener("fangcun:vocabulary-changed", handleVocabularyChanged);
       revision.current++;
       void request.current?.cancel().catch(() => undefined);
@@ -168,8 +195,7 @@ export function DictionaryPage({
   const invalidate = () => {
     stop();
     setResult("");
-    setComplete(false);
-    setFromCache(false);
+    setResultSource(null);
     setCopiedResult(false);
     setNotice("");
     setError("");
@@ -183,63 +209,95 @@ export function DictionaryPage({
       return next;
     });
   };
-  const cacheLookupResult = (lookupTerm: string, lookupContext: string, output: string) => {
-    const key = `${wordKey(lookupTerm)}::${lookupContext.trim()}`;
-    const next = new Map<string, string>([[key, output]]);
-    for (const [existingKey, existingValue] of resultCacheRef.current.entries()) {
-      if (existingKey !== key && next.size < MAX_CACHED_RESULTS) next.set(existingKey, existingValue);
+  const clearHistory = () => {
+    try {
+      window.localStorage.removeItem(RECENT_TERMS_KEY);
+      window.localStorage.removeItem(RESULT_CACHE_KEY);
+      setRecentTerms([]);
+      setCache(new Map());
+      setNotice("已清空最近查词和本地释义缓存，单词本未更改");
+    } catch {
+      setError("未能清空本地记录，请重试");
     }
-    resultCacheRef.current = next;
-    writeResultCache(next);
   };
 
   const lookup = async (overrideTerm?: string, forceApi = false) => {
     const targetTerm = (overrideTerm ?? term).trim();
+    if (forceApi && engine === "ai" && config?.configured === false) {
+      setError("在线重查需要配置 AI 服务，或切换到有道极速词典。");
+      return;
+    }
     if (overrideTerm !== undefined) setTerm(overrideTerm);
     invalidate();
     if (!targetTerm || [...targetTerm].length > 120 || [...context].length > 2000) {
       setError("请输入 120 字以内的单词或短语，原句不超过 2000 字");
       return;
     }
+    const activeEngine = engine;
     recordRecentTerm(targetTerm);
     setQueriedTerm(targetTerm);
 
     const normalizedKey = wordKey(targetTerm);
-    const cacheKey = `${normalizedKey}::${context.trim()}`;
+    const cacheKey = dictionaryCacheKey(targetTerm, context, activeEngine);
+    const version = revision.current;
     if (!forceApi) {
-      const cached = resultCacheRef.current.get(cacheKey);
-      if (cached) {
-        setResult(cached);
-        setComplete(true);
-        setFromCache(true);
-        return;
-      }
+      // A first lookup can arrive before the local notebook has finished loading.
       if (!context.trim()) {
-        const saved = entries.find((entry) => entry.term_key === normalizedKey);
+        const words = !repo && loadingEntries.current ? await loadingEntries.current : entries;
+        if (revision.current !== version) return;
+        const saved = words.find((entry) => entry.term_key === normalizedKey);
         if (saved?.definition.trim()) {
           setResult(saved.definition);
-          setComplete(true);
-          setFromCache(true);
+          setResultSource("saved");
           return;
         }
       }
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        setResult(cached);
+        setResultSource("cache");
+        return;
+      }
     }
 
-    const version = revision.current;
+    if (activeEngine === "ai" && config?.configured === false) {
+      setError("未找到本地释义，请选择有道极速词典或配置 AI 服务。");
+      return;
+    }
     setBusy(true);
     try {
-      const active = startTranslation(targetTerm, "zh", (delta) => {
+      const onDelta = (delta: string) => {
         if (revision.current === version) setResult((value) => value + delta);
-      }, undefined, context);
+      };
+      const active = activeEngine === "fast"
+        ? startTranslation(targetTerm, "zh", onDelta, undefined, "", "fast")
+        : startTranslation(targetTerm, "zh", onDelta, undefined, context);
       request.current = active;
       const output = await active.result;
       if (revision.current === version) {
         setResult(output);
-        setComplete(true);
-        cacheLookupResult(targetTerm, context, output);
+        setResultSource("online");
+        cacheDictionaryResult(cacheKey, output);
+        setCache(readResultCache());
       }
-    } catch (e) { if (revision.current === version) setError(String(e)); }
+    } catch (e) {
+      if (revision.current !== version) return;
+      if (forceApi) {
+        setResult(result);
+        setResultSource(resultSource);
+      }
+      setError(String(e));
+    }
     finally { if (revision.current === version) { setBusy(false); request.current = null; } }
+  };
+
+  const switchEngine = (nextEngine: TranslationEngine) => {
+    if (nextEngine === engine) return;
+    invalidate();
+    setEngine(nextEngine);
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void invoke("set_selection_bar_engine", { engine: nextEngine }).catch(() => setError("本次已切换，未能保存下次划词的引擎设置"));
+    }
   };
 
   const copyDefinition = async () => {
@@ -254,14 +312,15 @@ export function DictionaryPage({
   };
 
   const mutate = async (action: (store: VocabularyRepository) => Promise<void>) => {
-    if (!repo || saving) return;
+    if (!repo || saving) return false;
     setSaving(true);
     setError("");
     try {
       await action(repo);
       setEntries(await repo.list());
       setBooks(await repo.books());
-    } catch (e) { setError(String(e)); }
+      return true;
+    } catch (e) { setError(String(e)); return false; }
     finally { setSaving(false); }
   };
 
@@ -270,31 +329,74 @@ export function DictionaryPage({
   const savedBookName = savedEntry
     ? books.find((book) => book.id === (savedEntry.book_id ?? "default"))?.name ?? "默认单词本"
     : "";
+  const targetBook = books.find((book) => book.id === bookId);
 
-  useEffect(() => {
-    setQuickNote(savedEntry?.notes ?? "");
-  }, [savedEntry?.term_key, savedEntry?.notes]);
+  const other = resultSource === "saved"
+    ? cache.get(dictionaryCacheKey(queriedTerm, context, engine))
+    : result;
+  const alternative: Comparison | null = savedEntry && resultSource && other?.trim() && other.trim() !== savedEntry.definition.trim()
+    ? { entry: savedEntry, source: resultSource === "online" ? "online" : "cache", other }
+    : null;
 
-  const canSyncSavedEntry = Boolean(
-    savedEntry && complete && result.trim() && (
-      result.trim() !== savedEntry.definition.trim()
-      || (context.trim() !== "" && context.trim() !== savedEntry.context.trim())
-    ),
+  const original = editing && entries.find((entry) => entry.term_key === editing.term_key);
+  const dirty = Boolean(editing && (
+    editing.definition !== original?.definition || editing.notes !== original?.notes ||
+    editing.context !== original?.context || editing.book_id !== original?.book_id
+  ));
+  const saveEdit = async () => {
+    if (!editing) return true;
+    const saved = await mutate((store) => store.save(editing));
+    if (!saved) return false;
+    if (!notebook) {
+      setResult(editing.definition);
+      setResultSource("saved");
+      setCopiedResult(false);
+    }
+    setEditing(null);
+    return true;
+  };
+  const { requestLeave, leaveDialog } = useUnsavedChanges({ dirty, saving, onSave: saveEdit, label: "词条修改" });
+  const closeEditor = () => requestLeave(() => { setEditing(null); setError(""); });
+  const editWord = (entry: WordEntry) => requestLeave(() => { setError(""); setEditing({ ...entry }); });
+  const removeWord = (entry: WordEntry) => { setError(""); setRemoving(entry); };
+
+  const editor = editing && (
+    <div className="vocabulary-edit-form">
+      <label>所属单词本
+        <select aria-label="所属单词本" value={editing.book_id ?? "default"} disabled={saving}
+          onChange={(event) => setEditing({ ...editing, book_id: event.target.value })}>
+          {books.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
+        </select>
+      </label>
+      <label>释义<textarea aria-label="编辑释义" disabled={saving} value={editing.definition} onChange={(e) => setEditing({ ...editing, definition: e.target.value })} /></label>
+      <label>原句<textarea aria-label="编辑原句" disabled={saving} value={editing.context} onChange={(e) => setEditing({ ...editing, context: e.target.value })} /></label>
+      <label>备注<textarea aria-label="编辑备注" disabled={saving} value={editing.notes} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} /></label>
+      <div className="vocabulary-edit-actions">
+        <button className="button-primary" disabled={saving} onClick={() => void saveEdit()}>保存修改</button>
+        <button className="button-secondary" disabled={saving} onClick={closeEditor}>取消编辑</button>
+        {dirty && <small>尚未保存</small>}
+      </div>
+    </div>
   );
 
   const visible = entries
-    .filter((entry) =>
+    .filter((entry) => editing?.term_key === entry.term_key || (
       (activeBook === "all" || (entry.book_id ?? "default") === activeBook)
       && (filter === "all" || Boolean(entry.mastered) === (filter === "mastered"))
       && [entry.term, entry.definition, entry.context, entry.notes]
         .join(" ")
         .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-    )
+        .includes(query.trim().toLowerCase())
+    ))
     .sort((a, b) => sort === "alphabetical" ? a.term.localeCompare(b.term) : b.updated_at.localeCompare(a.updated_at));
 
   const openBook = (id: string) => {
     setActiveBook(id);
+    if (id !== "shelf" && id !== "all") {
+      setLastOpenedId(id);
+      try { window.localStorage.setItem(LAST_BOOK_KEY, id); }
+      catch { /* Keep the marker for this session when storage is unavailable. */ }
+    }
     setQuery("");
     setFilter("all");
     setExpandAll(false);
@@ -310,37 +412,78 @@ export function DictionaryPage({
   const headingTerm = (result || busy) ? (queriedTerm || term) : "";
 
   return (
-    <section className={`translation-page dictionary-page${embedded ? " dictionary-embedded" : ""}`}>
+    <section className={`translation-page dictionary-page${embedded ? " dictionary-embedded" : ""}`} data-unsaved={dirty || undefined}>
       {!embedded && (
         <header className="language-studio-header">
           <div className="language-studio-left">
-            <Link className="formula-back-link" to="/tools">
-              <ArrowLeft aria-hidden="true" size={14} />返回工具箱
+            <Link className="utility-return" to="/tools">
+              <ArrowLeft aria-hidden="true" size={15} />返回工具箱
             </Link>
             <TranslationNav />
           </div>
-          <div className="language-studio-right">
-            {notebook ? (
-              <span className="dictionary-header-badge">
-                {books.length} 本词集 · {entries.length} 词 · {masteredTotal} 已掌握
-              </span>
-            ) : (
-              <div className="translation-service studio-service-pill">
-                <span className="translation-service-status" aria-hidden="true" />
-                <span>
-                  {config?.configured
-                    ? `${config.displayName} · ${config.provider === "kimi" && config.model === "kimi-k3" ? "kimi-k2.6" : config.model}`
-                    : "使用设置中的 AI 服务"}
-                </span>
-                <Link to="/settings">{config?.configured ? "更换" : "配置 API"}</Link>
-              </div>
-            )}
-          </div>
+          {notebook && (
+            <span className="dictionary-header-badge">
+              {entries.length} 词{entries.length > masteredTotal && <> · {entries.length - masteredTotal} 待复习</>}{masteredTotal > 0 && <> · {masteredTotal} 已掌握</>}
+            </span>
+          )}
         </header>
       )}
+      {!notebook && !embedded && (
+        <EngineSelector engine={engine} config={config} onChange={switchEngine} dictionary />
+      )}
 
-      {error && <p role="alert" className="translation-error">{error}</p>}
+      {error && !comparison && !removing && !removingBook && (notebook || !editing) && <p role="alert" className="translation-error">{error}</p>}
       {notice && <DictionaryNotice message={notice} onDismiss={dismissNotice} />}
+
+      {!notebook && editing && (
+        <WordDialog title="编辑词条" term={editing.term} saving={saving} error={error} onClose={closeEditor}>
+          {editor}
+        </WordDialog>
+      )}
+      {leaveDialog}
+
+      {removing && (
+        <WordDialog title="移出单词本？" term={removing.term} saving={saving} error={error} onClose={() => setRemoving(null)}>
+          <p>将从「{books.find((book) => book.id === (removing.book_id ?? "default"))?.name ?? "默认单词本"}」中删除此词条，释义、原句、笔记与学习状态会一起删除，无法撤销。</p>
+          {removing.notes && <p className="word-dialog-note">我的笔记　{removing.notes}</p>}
+          <footer>
+            <button className="button-secondary" disabled={saving} onClick={() => setRemoving(null)}>保留</button>
+            <button className="book-delete-action" disabled={saving} onClick={() => void mutate(async (store) => {
+              await store.remove(removing.term_key);
+              setRemoving(null);
+              if (!notebook && resultSource === "saved") invalidate();
+              setNotice(`已将「${removing.term}」移出单词本`);
+            })}>确认移出</button>
+          </footer>
+        </WordDialog>
+      )}
+      {comparison && (
+        <WordDialog title="对比释义" term={comparison.entry.term} saving={saving} error={error} onClose={() => setComparison(null)}>
+          <div className="word-comparison">
+            <section><h3>我的释义</h3><p>{comparison.entry.definition}</p></section>
+            <section><h3>{RESULT_LABELS[comparison.source]}</h3><p>{comparison.other}</p></section>
+          </div>
+          <p>{comparison.source === "online" ? "只替换释义，原句、笔记、所属单词本与学习状态都会保留。" : "本机缓存仅供对比。在线重查后，可选择是否更新我的释义。"}</p>
+          <footer>
+            <button className="button-secondary" disabled={saving} onClick={() => {
+              setResult(comparison.entry.definition);
+              setResultSource("saved");
+              setCopiedResult(false);
+              setComparison(null);
+            }}>保留我的释义</button>
+            {comparison.source === "online" ? (
+              <button className="button-primary" disabled={saving} onClick={() => void mutate(async (store) => {
+                await store.updateDefinition(comparison.entry, comparison.other);
+                setComparison(null);
+                setResultSource("saved");
+                setNotice("已更新单词本中的释义");
+              })}>确认更新释义</button>
+            ) : (
+              <button className="button-primary" onClick={() => { setComparison(null); void lookup(undefined, true); }}>在线重查</button>
+            )}
+          </footer>
+        </WordDialog>
+      )}
 
       {(creatingBook || renamingBook) && (
         <BookNameDialog
@@ -368,6 +511,13 @@ export function DictionaryPage({
       {!notebook ? (
         <div className="dictionary-studio">
           <section className="dictionary-omnibar">
+            {!embedded && config?.configured === false && engine === "ai" && (
+              <div className="translation-language-hint">
+                <span>已有释义可离线查看。</span>
+                <button type="button" className="dictionary-clear" onClick={() => switchEngine("fast")}>使用有道极速词典</button>
+              </div>
+            )}
+            {embedded && <p className="dictionary-engine-hint">{engine === "fast" ? "极速词典 · 有道" : "AI 词典 · 使用当前配置"}</p>}
             <label htmlFor="lookup-term" className="sr-only">单词、短语或缩写</label>
             <div className="dictionary-omnibar-row">
               <div className="dictionary-search-field">
@@ -377,8 +527,8 @@ export function DictionaryPage({
                   value={term}
                   maxLength={120}
                   onChange={(e) => { invalidate(); setTerm(e.target.value); }}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void lookup(); }}
-                  placeholder="输入单词、短语或专业缩写（如 aquarium、sim-to-real、VLA）…"
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && term.trim()) void lookup(); }}
+                  placeholder="输入单词、短语或缩写"
                 />
                 {(term || context || result) && (
                   <button
@@ -409,9 +559,7 @@ export function DictionaryPage({
               <details className="dictionary-context">
                 <summary>
                   <span>添加原句</span>
-                  <span className={context.trim() ? "dictionary-context-badge filled" : "dictionary-context-badge"}>
-                    {context.trim() ? "已填写" : "可选"}
-                  </span>
+                  {context.trim() && <span className="dictionary-context-badge filled">已填写</span>}
                 </summary>
                 <label htmlFor="lookup-context">原句（可选）</label>
                 <textarea
@@ -419,13 +567,13 @@ export function DictionaryPage({
                   value={context}
                   maxLength={2000}
                   onChange={(e) => { invalidate(); setContext(e.target.value); }}
-                  placeholder="粘贴包含这个词的论文或文章句子，查词会结合语境消歧…"
+                  placeholder={engine === "fast" ? "仅随收藏保存在本机，极速词典不使用原句" : "粘贴含有这个词的原句，帮助 AI 判断语境"}
                 />
               </details>
 
-              {recentTerms.length > 0 && (
+              {(recentTerms.length > 0 || cache.size > 0) && (
                 <div className="dictionary-recent-inline" aria-label="最近查词">
-                  <span className="dictionary-recent-label">最近</span>
+                  {recentTerms.length > 0 && <span className="dictionary-recent-label">最近</span>}
                   <div className="dictionary-recent-chips">
                     {recentTerms.map((item) => (
                       <button
@@ -441,9 +589,10 @@ export function DictionaryPage({
                   <button
                     type="button"
                     className="dictionary-clear"
-                    onClick={() => { setRecentTerms([]); writeRecentTerms([]); }}
+                    disabled={busy}
+                    onClick={clearHistory}
                   >
-                    清空历史
+                    清空历史与缓存
                   </button>
                 </div>
               )}
@@ -451,43 +600,33 @@ export function DictionaryPage({
           </section>
 
           <article className="dictionary-result" aria-busy={busy}>
-            <header className="dictionary-result-header">
+            {headingTerm && <header className="dictionary-result-header">
               <div className="dictionary-headword-block">
                 <div className="dictionary-headword-top">
-                  <h2>{headingTerm || "输入一个词，开始速查"}</h2>
-                  {headingTerm && (
-                    <button
-                      type="button"
-                      className="dictionary-speak-btn"
-                      aria-label="朗读发音"
-                      title="朗读发音"
-                      onClick={() => speakTerm(headingTerm)}
-                    >
-                      <Volume2 aria-hidden="true" size={16} />
-                    </button>
-                  )}
-                  {fromCache && result && <span className="dictionary-cache-tag">本地秒开</span>}
+                  <h2>{headingTerm}</h2>
+                  <button
+                    type="button"
+                    className="dictionary-speak-btn"
+                    aria-label="朗读发音"
+                    title="朗读发音"
+                    onClick={() => speakTerm(headingTerm)}
+                  >
+                    <Volume2 aria-hidden="true" size={16} />
+                  </button>
+                  {resultSource && result && <span className={`dictionary-cache-tag ${resultSource}`}>{RESULT_LABELS[resultSource]}</span>}
                 </div>
                 {displayedResult.phonetics ? (
                   <p className="dictionary-phonetics" aria-label="音标">{displayedResult.phonetics}</p>
-                ) : (
-                  <p className="dictionary-subtitle-hint">
-                    {busy
-                      ? `正在生成释义${lookupElapsed > 0 ? ` · ${lookupElapsed}s` : "…"}`
-                      : result
-                        ? "AI 语境释义 · 建议结合原句核对"
-                        : "支持音标、核心义项、搭配与双语例句，已查过的词本地秒开"}
-                  </p>
-                )}
+                ) : null}
               </div>
 
               {result && (
                 <div className="dictionary-toolbar">
-                  {fromCache && (
+                  {(resultSource === "saved" || resultSource === "cache") && (
                     <button
                       type="button"
                       className="dictionary-action-btn"
-                      title="重新调用 AI 生成释义"
+                      title={engine === "fast" ? "重新查询有道词典" : "重新调用 AI 生成释义"}
                       onClick={() => void lookup(undefined, true)}
                     >
                       <RotateCcw aria-hidden="true" size={13} />
@@ -507,6 +646,8 @@ export function DictionaryPage({
                   <div className="vocab-collect-capsule">
                     <select
                       aria-label="收藏到哪个单词本"
+                      title={savedBookName || targetBook?.name}
+                      disabled={saving || !repo}
                       value={savedEntry ? (savedEntry.book_id ?? "default") : bookId}
                       onChange={(e) => {
                         const nextId = e.target.value;
@@ -527,6 +668,7 @@ export function DictionaryPage({
                       className="vocab-newbook-btn"
                       aria-label="新建单词本"
                       title="新建单词本"
+                      disabled={saving || !repo}
                       onClick={() => setCreatingBook(true)}
                     >
                       <Plus aria-hidden="true" size={14} />
@@ -536,7 +678,7 @@ export function DictionaryPage({
                         type="button"
                         className="vocab-collect-btn is-saved"
                         disabled={saving}
-                        onClick={() => setNotice(`已收藏于「${savedBookName}」，可在下方补充笔记或取消收藏`)}
+                        onClick={() => setNotice(`已收藏于「${savedBookName}」，可在下方补充笔记或编辑词条`)}
                       >
                         <Check aria-hidden="true" size={14} />已收藏
                       </button>
@@ -544,10 +686,11 @@ export function DictionaryPage({
                       <button
                         type="button"
                         className="vocab-collect-btn"
-                        disabled={!complete || busy || !repo || saving}
+                        disabled={!resultSource || busy || !repo || !targetBook || saving}
                         onClick={() => void mutate(async (store) => {
-                          const added = await store.add(term, result, context, bookId);
-                          setNotice(added ? "已收藏到单词本" : "已收录此词，旧释义未覆盖；可在单词本编辑补充语境");
+                          if (!targetBook) return;
+                          const added = await store.add(term, result, context, targetBook.id);
+                          setNotice(added ? `已收藏到单词本「${targetBook.name}」` : "已收录此词，旧释义未覆盖，可在单词本编辑补充语境");
                         })}
                       >
                         <Bookmark aria-hidden="true" size={14} />收藏到单词本
@@ -556,80 +699,57 @@ export function DictionaryPage({
                   </div>
                 </div>
               )}
-            </header>
-
-            {savedEntry && result && (
-              <div className="dictionary-saved-strip">
-                <span className="dictionary-saved-tag">已收录于「{savedBookName}」</span>
-                <input
-                  className="dictionary-quick-note"
-                  value={quickNote}
-                  placeholder="补充一句记忆备注（回车或失焦自动保存）…"
-                  aria-label="快速备注"
-                  onChange={(e) => setQuickNote(e.target.value)}
-                  onBlur={() => {
-                    if (quickNote !== (savedEntry.notes ?? "")) {
-                      void mutate(async (store) => {
-                        await store.save({ ...savedEntry, notes: quickNote });
-                        setNotice("备注已保存");
-                      });
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
-                  }}
-                />
-                {canSyncSavedEntry && (
-                  <button
-                    type="button"
-                    className="dictionary-saved-action"
-                    disabled={saving}
-                    onClick={() => void mutate(async (store) => {
-                      await store.upsert(queriedTerm || term, result, context, savedEntry.book_id ?? bookId);
-                      setNotice("已更新单词本中的释义与原句");
-                    })}
-                  >
-                    同步最新释义
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="dictionary-saved-remove"
-                  disabled={saving}
-                  onClick={() => void mutate(async (store) => {
-                    await store.remove(savedEntry.term_key);
-                    setNotice("已移出单词本");
-                  })}
-                >
-                  取消收藏
-                </button>
-              </div>
-            )}
+            </header>}
 
             {result ? (
-              <div className="dictionary-result-body">
+              <div className="dictionary-result-body" data-source={resultSource ?? undefined}>
                 <TranslationResult text={displayedResult.body} busy={busy} dictionary />
+                {savedEntry && resultSource && <>
+                  {resultSource === "saved" && savedEntry.context && <p className="dictionary-original">{savedEntry.context}</p>}
+                  <div className="dictionary-saved-strip">
+                    <label htmlFor="dictionary-note">我的笔记</label>
+                    <textarea id="dictionary-note" key={`${savedEntry.term_key}\n${savedEntry.notes}`}
+                      className="dictionary-quick-note" rows={savedEntry.notes.includes("\n") ? 3 : 1}
+                      aria-label="快速备注" placeholder="补充一句记忆备注，回车或移开焦点自动保存"
+                      defaultValue={savedEntry.notes} disabled={saving}
+                      onBlur={(event) => {
+                        const notes = event.currentTarget.value;
+                        if (notes !== savedEntry.notes) void mutate(async (store) => {
+                          await store.updateNotes(savedEntry.term_key, notes);
+                          setNotice("备注已保存");
+                        });
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                      }} />
+                  </div>
+                  <footer className="dictionary-word-actions">
+                    {alternative && <div className="dictionary-compare-hint">
+                      <span>{RESULT_LABELS[alternative.source]}与我的释义不同</span>
+                      <button type="button" disabled={saving} className="dictionary-saved-action"
+                        onClick={() => { setError(""); setComparison(alternative); }}>对比释义</button>
+                    </div>}
+                    <button type="button" className="dictionary-saved-remove" disabled={saving} onClick={() => removeWord(savedEntry)}>移出单词本…</button>
+                    <button type="button" className="button-secondary" disabled={saving} onClick={() => editWord(savedEntry)}>编辑词条</button>
+                  </footer>
+                </>}
               </div>
             ) : (
               <div className="dictionary-empty">
-                <BookOpen size={30} strokeWidth={1.35} />
-                <p>
-                  {busy
-                    ? `正在查询「${queriedTerm || term}」${lookupElapsed > 0 ? `（已等待 ${lookupElapsed} 秒）` : "…"}`
-                    : "输入单词、短语或专业缩写"}
-                </p>
-                <span>
-                  {busy && lookupElapsed >= 3
-                    ? "推理模型（如 MiniMax-M4）会先完成内部思考再流式输出；若追求秒级首字，可在设置切换非推理轻量模型。"
-                    : "词性与核心释义 · 语境消歧 · 高频搭配 · 双语例句"}
-                </span>
+                <img src="/tool-art/dictionary.svg" alt="" width={72} height={72} />
+                {busy && <p role="status">正在查词{lookupElapsed > 0 ? `（已等待 ${lookupElapsed} 秒）` : "…"}</p>}
+                {busy && lookupElapsed >= 3 && engine === "ai" && <span>停止查词后可切换到有道极速词典。</span>}
               </div>
             )}
           </article>
 
-          <p className="translation-privacy">
-            AI 查词并非权威词典，请核对释义与例句。主动查词时，单词、原句和已保存背景会发送给已配置的 API；已查词条会缓存在本地实现秒开，收藏记录保存在方寸本地数据库。
-          </p>
+          <div className="translation-privacy dictionary-storage">
+            <span>{engine === "fast" ? "仅向有道发送查询词。" : "在线查词会将查询词、原句和翻译背景发给 AI 服务商。"}</span>
+            <details className="data-disclosure">
+              <summary>本机记录<ChevronDown aria-hidden="true" size={15} /></summary>
+              <p>保留最近 8 个查询词和 30 条释义，可随时清除。</p>
+            </details>
+          </div>
         </div>
       ) : (
         <>
@@ -648,6 +768,7 @@ export function DictionaryPage({
                 books={books}
                 entries={entries}
                 query={bookQuery}
+                lastOpenedId={lastOpenedId}
                 ready={!!repo}
                 onOpen={openBook}
                 onCreate={() => setCreatingBook(true)}
@@ -655,7 +776,7 @@ export function DictionaryPage({
             </>
           ) : (
             <>
-              <button className="dictionary-clear wordbook-back" onClick={() => openBook("shelf")}>
+              <button className="dictionary-clear wordbook-back" onClick={() => requestLeave(() => openBook("shelf"))}>
                 <ArrowLeft size={14} /> 返回所有单词本
               </button>
               <div className="book-detail-heading">
@@ -674,7 +795,7 @@ export function DictionaryPage({
                     <button
                       className="dictionary-clear"
                       disabled={saving}
-                      onClick={() => { setError(""); setRemovingBook(currentBook); }}
+                      onClick={() => requestLeave(() => { setEditing(null); setError(""); setRemovingBook(currentBook); })}
                     >
                       删除当前单词本
                     </button>
@@ -692,9 +813,7 @@ export function DictionaryPage({
                   onConfirm={() => void mutate(async (store) => {
                     await store.removeBook(removingBook.id);
                     if (bookId === removingBook.id) setBookId("default");
-                    setActiveBook("default");
-                    setEditing(null);
-                    setRemovingBook(null);
+                    openBook("default");
                     setNotice("单词本已删除，其中的单词已保留在默认单词本");
                   })}
                 />
@@ -713,7 +832,7 @@ export function DictionaryPage({
                 </select>
                 <select aria-label="学习状态" value={filter} onChange={(e) => setFilter(e.target.value)}>
                   <option value="all">全部</option>
-                  <option value="learning">待学习</option>
+                  <option value="learning">待复习</option>
                   <option value="mastered">已掌握</option>
                 </select>
                 {visible.length > 0 && (
@@ -721,7 +840,7 @@ export function DictionaryPage({
                     <button
                       type="button"
                       className={maskMeanings ? "button-secondary vocabulary-expand-toggle active" : "button-secondary vocabulary-expand-toggle"}
-                      onClick={() => { setMaskMeanings((v) => !v); setRevealedKeys(new Set()); }}
+                      onClick={() => { setMaskMeanings((v) => !v); setExpandAll(false); setRevealedKeys(new Set()); }}
                     >
                       {maskMeanings ? <Eye aria-hidden="true" size={14} /> : <EyeOff aria-hidden="true" size={14} />}
                       {maskMeanings ? "显示释义" : "遮住自测"}
@@ -729,7 +848,7 @@ export function DictionaryPage({
                     <button
                       type="button"
                       className="button-secondary vocabulary-expand-toggle"
-                      onClick={() => setExpandAll((value) => !value)}
+                      onClick={() => { setMaskMeanings(false); setExpandAll((value) => !value); }}
                     >
                       {expandAll ? "收起全部" : "展开全部"}
                     </button>
@@ -742,7 +861,9 @@ export function DictionaryPage({
                 <div className="dictionary-empty">
                   <BookOpen size={30} />
                   <p>{query || filter !== "all" ? "没有匹配的单词" : "这里还没有单词"}</p>
-                  <Link to="/tools/dictionary">去查词，收藏你的第一个词 →</Link>
+                  {query || filter !== "all"
+                    ? <button className="button-secondary" onClick={() => { setQuery(""); setFilter("all"); }}>清除筛选</button>
+                    : <Link to="/tools/dictionary">去查词，收藏你的第一个词 →</Link>}
                 </div>
               )}
 
@@ -769,58 +890,31 @@ export function DictionaryPage({
                         )}
                       </div>
                       <span className={`vocabulary-status-pill ${entry.mastered ? "mastered" : "learning"}`}>
-                        {books.find((book) => book.id === (entry.book_id ?? "default"))?.name} · {entry.mastered ? "已掌握" : "待学习"}
+                        {books.find((book) => book.id === (entry.book_id ?? "default"))?.name} · {entry.mastered ? "已掌握" : "待复习"}
                       </span>
                     </header>
 
-                    {editing?.term_key === entry.term_key ? (
-                      <div className="vocabulary-edit-form">
-                        <label>所属单词本
-                          <select
-                            aria-label="所属单词本"
-                            value={editing.book_id ?? "default"}
-                            onChange={(e) => setEditing({ ...editing, book_id: e.target.value })}
-                          >
-                            {books.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
-                          </select>
-                        </label>
-                        <label>释义<textarea aria-label="编辑释义" value={editing.definition} onChange={(e) => setEditing({ ...editing, definition: e.target.value })} /></label>
-                        <label>原句<textarea aria-label="编辑原句" value={editing.context} onChange={(e) => setEditing({ ...editing, context: e.target.value })} /></label>
-                        <label>备注<textarea aria-label="编辑备注" value={editing.notes} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} /></label>
-                        <div className="vocabulary-edit-actions">
-                          <button
-                            className="button-primary"
-                            disabled={saving}
-                            onClick={() => void mutate(async (store) => { await store.save(editing); setEditing(null); })}
-                          >
-                            保存修改
-                          </button>
-                          <button className="button-secondary" disabled={saving} onClick={() => setEditing(null)}>取消编辑</button>
-                        </div>
-                      </div>
-                    ) : (
+                    {editing?.term_key === entry.term_key ? editor : (
                       <>
-                        {gloss && (
-                          <p
-                            aria-hidden="true"
-                            className={isMasked ? "vocabulary-gloss-preview masked" : "vocabulary-gloss-preview"}
-                            title={isMasked ? "点击偷看释义" : undefined}
-                            onClick={() => {
-                              if (!maskMeanings) return;
-                              setRevealedKeys((current) => {
-                                const next = new Set(current);
-                                if (next.has(entry.term_key)) next.delete(entry.term_key);
-                                else next.add(entry.term_key);
-                                return next;
-                              });
-                            }}
+                        {gloss && !maskMeanings && <p className="vocabulary-gloss-preview">{gloss}</p>}
+                        {gloss && maskMeanings && (
+                          <button
+                            type="button"
+                            className="vocabulary-gloss-preview vocabulary-reveal"
+                            aria-pressed={!isMasked}
+                            onClick={() => setRevealedKeys((current) => {
+                              const next = new Set(current);
+                              if (next.has(entry.term_key)) next.delete(entry.term_key);
+                              else next.add(entry.term_key);
+                              return next;
+                            })}
                           >
-                            {gloss}
-                          </p>
+                            {isMasked ? "查看释义" : gloss}
+                          </button>
                         )}
                         <details
                           className="vocabulary-details"
-                          key={`${entry.term_key}-${expandAll ? "open" : "closed"}`}
+                          key={`${entry.term_key}-${expandAll}-${isMasked}`}
                           open={expandAll}
                         >
                           <summary>
@@ -839,26 +933,11 @@ export function DictionaryPage({
                             disabled={saving}
                             onClick={() => void mutate((store) => store.save({ ...entry, mastered: entry.mastered ? 0 : 1 }))}
                           >
-                            {entry.mastered ? "已掌握 · 改为待学习" : "标记已掌握"}
+                            {entry.mastered ? "已掌握 · 改为待复习" : "标记已掌握"}
                           </button>
-                          <button className="button-secondary" disabled={saving} onClick={() => setEditing({ ...entry })}>编辑</button>
-                          <button className="button-secondary" disabled={saving} onClick={() => setRemoving(entry.term_key)}>取消收藏</button>
+                          <button className="button-secondary" disabled={saving} onClick={() => editWord(entry)}>编辑</button>
+                          <button className="dictionary-saved-remove" disabled={saving} onClick={() => removeWord(entry)}>移出单词本…</button>
                         </div>
-                        {removing === entry.term_key && (
-                          <div role="alert" className="vocabulary-remove-confirm">
-                            <span>取消收藏会删除本机这条单词记录。</span>
-                            <div>
-                              <button
-                                className="button-danger"
-                                disabled={saving}
-                                onClick={() => void mutate(async (store) => { await store.remove(entry.term_key); setRemoving(null); })}
-                              >
-                                确认取消收藏
-                              </button>
-                              <button className="button-secondary" onClick={() => setRemoving(null)}>保留</button>
-                            </div>
-                          </div>
-                        )}
                       </>
                     )}
                   </article>
@@ -866,7 +945,10 @@ export function DictionaryPage({
               })}
             </>
           )}
-          <p className="translation-privacy">单词本保存在方寸本地数据库中，包含在数据库备份里。浏览、编辑和收藏不会调用 API。</p>
+          <details className="data-disclosure translation-privacy">
+            <summary>存储与备份<ChevronDown aria-hidden="true" size={15} /></summary>
+            <p>单词本保存在本机，随数据库备份。浏览、编辑和收藏无需联网。</p>
+          </details>
         </>
       )}
     </section>

@@ -61,7 +61,7 @@ Current schema versions:
 - 13: news cache and daily status
 - 14: bookmark pins
 
-Migration 12 deletes the journal tables and their data; back up before upgrading a database that still contains journal entries or todos.
+Migration 12 removes the journal and todo tables. The main window now calls `backup_legacy_database` before loading the SQL plugin database. It writes a standalone SQLite snapshot to `fangcun-before-migration-12-*.db` in the database directory when legacy tables are present. Keep this ordering and leave previously shipped migration SQL unchanged. On restore, the original ZIP stays intact. Rust runs the migrations on an in-memory copy, validates it, then uses the SQLite backup API to update the live database. Test these paths with `cargo test --locked --manifest-path src-tauri/Cargo.toml database_backup`.
 
 Development and installed builds with the same application identifier may access the same local data. Back up before testing imports, restores, deletion, or migrations, or use an isolated test account. Never commit your personal database as a fixture.
 

@@ -9,7 +9,9 @@ const startDragging = vi.fn().mockResolvedValue(undefined);
 const startResizeDragging = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("./translationService", () => ({ startTranslation: vi.fn() }));
+vi.mock("./translationService", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./translationService")>(), startTranslation: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ startDragging, startResizeDragging }) }));
 beforeEach(() => {
@@ -165,6 +167,7 @@ it("auto-routes instant selections to dictionary for single words and unwraps PD
 
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "selection_bar_action") return "proprioception";
+    if (command === "save_selection_vocabulary") return true;
     return undefined;
   });
   vi.mocked(startTranslation).mockReturnValue({
@@ -255,7 +258,7 @@ it("switches between fast built-in engine and AI engine and persists the choice"
   fireEvent.click(screen.getByRole("button", { name: "翻译" }));
   expect(await screen.findByText("统一的 4D 潜空间。")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "⚡ 极速" }));
+  fireEvent.click(screen.getByRole("button", { name: "有道" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_selection_bar_engine", { engine: "fast" }));
   await waitFor(() =>
     expect(startTranslation).toHaveBeenLastCalledWith(
@@ -268,4 +271,28 @@ it("switches between fast built-in engine and AI engine and persists the choice"
     ),
   );
   expect(await screen.findByText("统一的4D潜在空间。")).toBeInTheDocument();
+});
+
+it("does not confirm a failed save and keeps the existing entry on retry", async () => {
+  let fail!: (reason: string) => void;
+  let first = true;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "selection_bar_action") return "seaside";
+    if (command === "save_selection_vocabulary") {
+      if (!first) return false;
+      first = false;
+      return new Promise((_, reject) => { fail = reject; });
+    }
+  });
+  render(<SelectionBar />);
+  fireEvent.click(screen.getByRole("button", { name: "查词" }));
+  const save = await screen.findByRole("button", { name: "收藏到单词本" });
+  fireEvent.click(save);
+  expect(save).toBeDisabled();
+  expect(screen.queryByText("已收藏")).toBeNull();
+  await act(async () => fail("写入单词本失败，请重试"));
+  expect(screen.getByRole("alert")).toHaveTextContent("写入单词本失败");
+  fireEvent.click(save);
+  expect(await screen.findByText("原词本和释义已保留")).toBeVisible();
+  expect(save).toBeDisabled();
 });

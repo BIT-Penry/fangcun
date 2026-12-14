@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
 };
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Listener, Manager, WebviewWindow};
 
 const BAR: &str = "selection-bar";
 const PILL_WIDTH: f64 = 136.0;
@@ -68,6 +68,7 @@ pub struct SelectionBarResetPayload {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickVocabularyPayload {
+    pub reply_event: String,
     pub term: String,
     pub definition: String,
     pub context: String,
@@ -260,11 +261,12 @@ pub fn set_selection_bar_engine(
     }
     let normalized = normalize_engine(&engine);
     let state = app.state::<SelectionBarState>();
+    let mut next = preferences_from_state(&state);
+    next.engine = normalized.clone();
+    save_preferences_file(&app, &next)?;
     state
         .engine_fast
         .store(normalized == "fast", Ordering::SeqCst);
-    let next = preferences_from_state(&state);
-    save_preferences_file(&app, &next)?;
     Ok(normalized)
 }
 
@@ -350,13 +352,13 @@ pub fn set_selection_bar_enabled(
 }
 
 #[tauri::command]
-pub fn save_selection_vocabulary(
+pub async fn save_selection_vocabulary(
     window: WebviewWindow,
     app: AppHandle,
     term: String,
     definition: String,
     context: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if window.label() != BAR && window.label() != "translation" {
         return Err("只能从划词或翻译浮窗收藏生词".into());
     }
@@ -366,16 +368,38 @@ pub fn save_selection_vocabulary(
         return Err("生词或释义无效，无法收藏".into());
     }
     let clean_context: String = context.trim().chars().take(500).collect();
-    app.emit_to(
+    // Only the main window owns the database. Emitting an event alone doesn't confirm a write.
+    static NEXT_SAVE: AtomicU64 = AtomicU64::new(0);
+    let reply_event = format!(
+        "fangcun:vocabulary-saved-{}",
+        NEXT_SAVE.fetch_add(1, Ordering::Relaxed)
+    );
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let listener = app.once(reply_event.clone(), move |event| {
+        let _ = sender.send(serde_json::from_str::<bool>(event.payload()).ok());
+    });
+    let sent = app.emit_to(
         "main",
         "fangcun:quick-save-vocabulary",
         QuickVocabularyPayload {
+            reply_event,
             term: clean_term,
             definition: clean_definition,
             context: clean_context,
         },
-    )
-    .map_err(|_| "无法同步生词到主工作台，请重试".to_string())
+    );
+    if sent.is_err() {
+        app.unlisten(listener);
+        return Err("无法同步生词到主工作台，请重试".into());
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(8), receiver).await {
+        Ok(Ok(Some(added))) => Ok(added),
+        Ok(_) => Err("写入单词本失败，请重试".into()),
+        Err(_) => {
+            app.unlisten(listener);
+            Err("未收到收藏确认，请检查单词本后重试".into())
+        }
+    }
 }
 
 #[tauri::command]
@@ -732,8 +756,8 @@ fn present_panel(
     };
     let has_text = !text.is_empty();
     *state.text.lock().map_err(|_| "无法暂存选区")? = text;
-    if has_text {
-        crate::ai_service::translation::prewarm_connections();
+    if has_text && instant {
+        crate::ai_service::translation::prewarm_connections(engine == "fast");
     }
 
     let expanded = instant || !error.is_empty();

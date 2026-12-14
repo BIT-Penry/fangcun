@@ -1,9 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { initializeDatabase, resetDatabaseForTests } from "./database";
+import { invoke } from "@tauri-apps/api/core";
+import Database from "@tauri-apps/plugin-sql";
+import { getLegacyBackupName, initializeDatabase, resetDatabaseForTests } from "./database";
 import type { DatabasePort } from "./types";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load: vi.fn() } }));
 
 describe("database adapter", () => {
   beforeEach(() => resetDatabaseForTests());
+
+  it("blocks migration when the legacy snapshot fails and exposes its name after retry", async () => {
+    const name = "fangcun-before-migration-12-1.db";
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("备份失败")).mockResolvedValueOnce(name);
+    vi.mocked(Database.load).mockResolvedValue({} as Database);
+    await expect(initializeDatabase()).rejects.toThrow("备份失败");
+    expect(Database.load).not.toHaveBeenCalled();
+    await initializeDatabase();
+    expect(invoke).toHaveBeenCalledWith("backup_legacy_database");
+    expect(Database.load).toHaveBeenCalledOnce();
+    expect(getLegacyBackupName()).toBe(name);
+  });
 
   it("loads the application database once", async () => {
     const fakeDb = {} as DatabasePort;

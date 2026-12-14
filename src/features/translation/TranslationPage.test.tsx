@@ -1,15 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TranslationPage } from "./TranslationPage";
 import { getAiServiceConfig } from "../../shared/aiService";
 import {
-  getShortcutStatus, getTranslationSelection, setShortcutEnabled, startTranslation,
+  getShortcutStatus, getTranslationSelection, requestAccessibility, setShortcutEnabled, startTranslation,
   getTranslationBackground, saveTranslationBackground,
   getSelectionBarPreferences, setSelectionBarPreferences,
 } from "./translationService";
 import { listen } from "@tauri-apps/api/event";
 
+vi.mock("../../shared/db/database", () => ({ initializeDatabase: async () => ({ select: async () => [], execute: vi.fn() }) }));
 vi.mock("../../shared/aiService", () => ({ getAiServiceConfig: vi.fn() }));
 vi.mock("./translationService", () => ({
   getShortcutStatus: vi.fn(), getTranslationSelection: vi.fn(), setShortcutEnabled: vi.fn(),
@@ -24,6 +25,8 @@ function renderPage(popup = false) { return render(<MemoryRouter><TranslationPag
 
 beforeEach(() => {
   vi.resetAllMocks();
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
   vi.mocked(getTranslationBackground).mockResolvedValue("无人机、机器人与 VLA 论文阅读");
   vi.mocked(saveTranslationBackground).mockResolvedValue(undefined);
   vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, provider: "deepseek", displayName: "DeepSeek", baseUrl: "https://example.com", model: "test-model" });
@@ -46,6 +49,38 @@ it("does not send a Chinese title as a chat request when Chinese is selected", a
 });
 
 describe("TranslationPage", () => {
+  it("opens the selection settings directly without changing preferences or sending text", async () => {
+    render(<MemoryRouter initialEntries={["/tools/translation#selection"]}><TranslationPage /></MemoryRouter>);
+    expect(await screen.findByRole("switch", { name: "开启划词快捷键" })).toBeVisible();
+    expect(setShortcutEnabled).not.toHaveBeenCalled();
+    expect(setSelectionBarPreferences).not.toHaveBeenCalled();
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+
+  it("guards background edits across sidebar and language links and leaves only after a successful save", async () => {
+    render(<MemoryRouter initialEntries={["/tools/translation"]}>
+      <Link to="/tools">侧栏工具箱</Link>
+      <Routes>
+        <Route path="/tools/translation" element={<TranslationPage />} />
+        <Route path="/tools/dictionary" element={<h1>查词页</h1>} />
+      </Routes>
+    </MemoryRouter>);
+    const field = await screen.findByDisplayValue("无人机、机器人与 VLA 论文阅读");
+    fireEvent.change(field, { target: { value: "新背景" } });
+    fireEvent.click(screen.getByRole("link", { name: "侧栏工具箱" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect(field).toHaveValue("新背景");
+    expect(saveTranslationBackground).not.toHaveBeenCalled();
+    vi.mocked(saveTranslationBackground).mockRejectedValueOnce(new Error("写入失败"));
+    fireEvent.click(screen.getByRole("link", { name: "查词" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存后离开" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("保存失败");
+    expect(field).toHaveValue("新背景");
+    fireEvent.click(screen.getByRole("button", { name: "保存后离开" }));
+    expect(await screen.findByText("查词页")).toBeVisible();
+    expect(saveTranslationBackground).toHaveBeenLastCalledWith("新背景");
+  });
+
   it("previews screenshots without sending, then translates with the configured model", async () => {
     vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, provider: "kimi", displayName: "Kimi", model: "test", baseUrl: "https://example.com" });
     vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("截图译文"), cancel: vi.fn().mockResolvedValue(undefined) });
@@ -60,7 +95,7 @@ describe("TranslationPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "一键清空" }));
     expect(screen.queryByAltText("待翻译截图")).toBeNull();
     expect(screen.getByLabelText("翻译结果")).not.toHaveTextContent("截图译文");
-    expect(screen.getByLabelText("你的学习领域与术语偏好")).toHaveValue("无人机、机器人与 VLA 论文阅读");
+    expect(screen.getByLabelText("专业领域与术语偏好")).toHaveValue("无人机、机器人与 VLA 论文阅读");
   });
 
   it("allows a configured OpenAI-compatible provider to translate a pasted image", async () => {
@@ -69,7 +104,8 @@ describe("TranslationPage", () => {
     await screen.findByText("DeepSeek · test-model");
     fireEvent.paste(screen.getByLabelText("原文"), { clipboardData: { items: [{ type: "image/png", getAsFile: () => new File(["image"], "paste.png", { type: "image/png" }) }] } });
     await screen.findByAltText("待翻译截图");
-    expect(screen.getByText(/截图翻译使用当前配置的 DeepSeek · test-model/)).toBeInTheDocument();
+    expect(screen.getByText("DeepSeek · test-model")).toBeVisible();
+    expect(screen.getByText(/截图和翻译背景会发给 DeepSeek/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
     await screen.findByText("截图译文");
     expect(startTranslation).toHaveBeenCalledWith("", "zh", expect.any(Function), expect.stringMatching(/^data:image\/png;base64,/));
@@ -105,12 +141,28 @@ describe("TranslationPage", () => {
   });
   it("loads shared background and saves only on explicit request", async () => {
     renderPage(true);
-    await waitFor(() => expect(screen.getByLabelText("你的学习领域与术语偏好")).toHaveValue("无人机、机器人与 VLA 论文阅读"));
-    fireEvent.change(screen.getByLabelText("你的学习领域与术语偏好"), { target: { value: "机械臂控制" } });
+    await waitFor(() => expect(screen.getByLabelText("专业领域与术语偏好")).toHaveValue("无人机、机器人与 VLA 论文阅读"));
+    fireEvent.change(screen.getByLabelText("专业领域与术语偏好"), { target: { value: "机械臂控制" } });
     expect(saveTranslationBackground).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "保存背景", hidden: true }));
-    await screen.findByText("已保存，下一次翻译生效（翻译页与浮窗共用）");
+    await screen.findByText("已保存，下次翻译生效。");
     expect(saveTranslationBackground).toHaveBeenCalledWith("机械臂控制");
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+
+  it("shows what will be sent using the saved background, not the draft", async () => {
+    renderPage();
+    expect(await screen.findByText(/原文和翻译背景会发给 DeepSeek/)).toBeVisible();
+    fireEvent.click(screen.getByText("翻译背景"));
+    const field = screen.getByLabelText("专业领域与术语偏好");
+    fireEvent.change(field, { target: { value: "" } });
+    expect(screen.getByText("未保存")).toBeVisible();
+    expect(screen.getByText(/原文和翻译背景会发给 DeepSeek/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "保存背景" }));
+    expect(await screen.findByText(/原文会发给 DeepSeek/)).toBeVisible();
+    expect(screen.getByText("未设置")).toBeVisible();
+    fireEvent.change(field, { target: { value: "保留英文缩写" } });
+    expect(screen.getByText(/原文会发给 DeepSeek/)).toBeVisible();
     expect(startTranslation).not.toHaveBeenCalled();
   });
 
@@ -118,10 +170,10 @@ describe("TranslationPage", () => {
     vi.mocked(saveTranslationBackground).mockRejectedValue("无法保存翻译背景");
     renderPage();
     await screen.findByDisplayValue("无人机、机器人与 VLA 论文阅读");
-    fireEvent.change(screen.getByLabelText("你的学习领域与术语偏好"), { target: { value: "英语课程" } });
+    fireEvent.change(screen.getByLabelText("专业领域与术语偏好"), { target: { value: "英语课程" } });
     fireEvent.click(screen.getByRole("button", { name: "保存背景", hidden: true }));
     await screen.findByText("无法保存翻译背景");
-    expect(screen.getByLabelText("你的学习领域与术语偏好")).toHaveValue("英语课程");
+    expect(screen.getByLabelText("专业领域与术语偏好")).toHaveValue("英语课程");
   });
   it("does not send text until explicitly requested and supports streamed output", async () => {
     let delta: (value: string) => void = () => undefined;
@@ -132,7 +184,7 @@ describe("TranslationPage", () => {
     });
     renderPage();
     await screen.findByText("DeepSeek · test-model");
-    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Hello" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "原文" }), { target: { value: "Hello" } });
     expect(startTranslation).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
     expect(startTranslation).toHaveBeenCalledWith("Hello", "zh", expect.any(Function));
@@ -178,6 +230,7 @@ describe("TranslationPage", () => {
     fireEvent.change(screen.getByLabelText("原文"), { target: { value: "a".repeat(8001) } });
     expect(screen.getByRole("button", { name: "翻译" })).toBeDisabled();
     expect(setShortcutEnabled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "划词设置" }));
     fireEvent.click(screen.getByRole("switch", { name: "开启划词快捷键" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "关闭划词快捷键" })).toHaveAttribute("aria-checked", "true"));
     expect(setShortcutEnabled).toHaveBeenCalledWith(true);
@@ -202,12 +255,32 @@ describe("TranslationPage", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("keeps permission details separate from requesting access and refreshes the result", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "划词设置" }));
+    const request = await screen.findByRole("button", { name: "申请辅助功能权限" });
+    expect(screen.getByText(/临时复制选区/)).not.toBeVisible();
+    fireEvent.click(screen.getByText("取词权限"));
+    expect(screen.getByText(/临时复制选区/)).toBeVisible();
+    expect(screen.getByText(/选中文字和翻译背景会发给 DeepSeek/)).toBeVisible();
+    expect(requestAccessibility).not.toHaveBeenCalled();
+    vi.mocked(requestAccessibility).mockResolvedValue(true);
+    vi.mocked(getShortcutStatus).mockResolvedValue({ supported: true, enabled: false, accessibilityGranted: true });
+    fireEvent.click(request);
+    expect(await screen.findByText("已授权")).toBeVisible();
+    expect(requestAccessibility).toHaveBeenCalledOnce();
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+
   it("persists selection trigger mode and PDF line-break unwrapping preferences", async () => {
     vi.mocked(getShortcutStatus).mockResolvedValue({ supported: true, enabled: false, accessibilityGranted: true });
     renderPage();
-    await screen.findByText("辅助功能已就绪");
+    await screen.findByText("已授权");
 
+    fireEvent.click(screen.getByRole("button", { name: "划词设置" }));
+    expect(screen.queryByText(/会将新选区/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "划词即译" }));
+    expect(await screen.findByText(/新选区和翻译背景自动发给 DeepSeek/)).toBeVisible();
     await waitFor(() =>
       expect(setSelectionBarPreferences).toHaveBeenCalledWith({
         enabled: false,
@@ -242,7 +315,7 @@ describe("TranslationPage", () => {
     renderPage();
     await screen.findByText("ZCGA · gpt-4o-mini（翻译加速）");
 
-    fireEvent.click(screen.getByRole("button", { name: "⚡ 极速秒译" }));
+    fireEvent.click(screen.getByRole("button", { name: "有道极速" }));
     await waitFor(() =>
       expect(setSelectionBarPreferences).toHaveBeenCalledWith({
         enabled: false,
@@ -251,7 +324,8 @@ describe("TranslationPage", () => {
         engine: "fast",
       }),
     );
-    expect(await screen.findByText("极速引擎 · 免配置直连")).toBeInTheDocument();
+    expect(await screen.findByText("无需 API Key")).toBeInTheDocument();
+    expect(screen.getByText(/原文会发给有道/)).toBeVisible();
 
     fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Unified 4D latent space." } });
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
@@ -266,5 +340,73 @@ describe("TranslationPage", () => {
       ),
     );
     expect(await screen.findByText("统一的4D潜空间。")).toBeInTheDocument();
+  });
+
+  it("keeps an explicit Youdao selection when looking up text in the reading drawer", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: false, provider: "custom", displayName: "", baseUrl: "", model: "" });
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("玩具"), cancel: vi.fn().mockResolvedValue(undefined) });
+    renderPage();
+    expect(await screen.findByRole("link", { name: "配置 AI 服务" })).toHaveAttribute("href", "/settings#ai");
+    expect(screen.queryByText("已配置的 AI 服务")).toBeNull();
+    expect(screen.getByRole("button", { name: "AI 精译" })).toHaveAttribute("aria-pressed", "true");
+    expect(setSelectionBarPreferences).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "a toy example" } });
+    expect(await screen.findByText(/请先配置 AI 服务，或切换到有道极速/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "翻译" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "有道极速" }));
+    await screen.findByText("无需 API Key");
+    const source = screen.getByLabelText("原文") as HTMLTextAreaElement;
+    expect(source).toHaveValue("a toy example");
+    source.focus();
+    source.setSelectionRange(2, 5);
+    fireEvent.select(source);
+    fireEvent.click(screen.getByRole("button", { name: "查词与收藏" }));
+    expect(startTranslation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    await screen.findByText("玩具");
+    expect(startTranslation).toHaveBeenCalledWith("toy", "zh", expect.any(Function), undefined, "", "fast");
+  });
+
+  it("requires a vision model for screenshots, even in fast mode", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: false, provider: "custom", displayName: "", baseUrl: "", model: "" });
+    vi.mocked(getSelectionBarPreferences).mockResolvedValue({ enabled: false, triggerMode: "pill", unwrapPdf: true, engine: "fast" });
+    renderPage();
+    await screen.findByText("无需 API Key");
+    fireEvent.change(screen.getByLabelText("上传翻译截图"), { target: { files: [new File(["image"], "test.png", { type: "image/png" })] } });
+    await screen.findByAltText("待翻译截图");
+    expect(screen.getByRole("alert")).toHaveTextContent("截图需要支持图片输入的 AI 模型");
+    expect(screen.queryByLabelText("翻译引擎")).toBeNull();
+    expect(screen.getByRole("button", { name: "翻译" })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "前往配置" })).toHaveAttribute("href", "/settings#ai");
+    fireEvent.click(screen.getByRole("button", { name: "移除截图，改用文本" }));
+    expect(screen.getByRole("button", { name: "有道极速" })).toHaveAttribute("aria-pressed", "true");
+    expect(startTranslation).not.toHaveBeenCalled();
+  });
+
+  it("opens shortcut text using the persisted fast engine", async () => {
+    vi.mocked(getSelectionBarPreferences).mockResolvedValue({ enabled: false, triggerMode: "pill", unwrapPdf: true, engine: "fast" });
+    vi.mocked(getTranslationSelection).mockResolvedValue({ id: 2, text: "Good tools", message: "" });
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("好工具"), cancel: vi.fn().mockResolvedValue(undefined) });
+    renderPage(true);
+    await screen.findByText("好工具");
+    expect(startTranslation).toHaveBeenCalledWith("Good tools", "zh", expect.any(Function), undefined, undefined, "fast");
+    expect(startTranslation).toHaveBeenCalledOnce();
+  });
+
+  it("does not send text to another provider when switching during a translation", async () => {
+    let finish!: (text: string) => void;
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(startTranslation).mockReturnValue({ result: new Promise(resolve => { finish = resolve; }), cancel });
+    renderPage();
+    await screen.findByText("DeepSeek · test-model");
+    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    fireEvent.click(screen.getByRole("button", { name: "有道极速" }));
+    await screen.findByText("无需 API Key");
+    await act(async () => finish("旧结果"));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(startTranslation).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("原文")).toHaveValue("draft");
+    expect(screen.queryByText("旧结果")).toBeNull();
   });
 });

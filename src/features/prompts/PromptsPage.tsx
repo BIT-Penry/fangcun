@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Clipboard, Plus, Search, Sparkles, Star, Tag, Trash2, X } from "lucide-react";
+import { Check, Clipboard, MessageSquareText, Plus, Search, Sparkles, Star, Tag, Trash2, X } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useSearchParams } from "react-router-dom";
 import { usePromptsStore } from "./PromptsContext";
 import type { Prompt, PromptInput } from "./types";
 import { formatPromptContent } from "../../shared/aiService";
 import { useSessionState } from "../../shared/useSessionState";
+import "./prompts.css";
 
 interface PromptDraft extends PromptInput { id: string | null }
 
@@ -32,6 +35,7 @@ export function PromptsPage() {
   const [routeParams, setRouteParams] = useSearchParams();
   const routePromptId = routeParams.get("open");
   const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [createdId, setCreatedId] = useState("");
   const [draft, setDraft] = useState<PromptDraft | null>(null);
   const [tagsText, setTagsText] = useState("");
   const [tagQuery, setTagQuery] = useState("");
@@ -39,10 +43,13 @@ export function PromptsPage() {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [cardCopyStatus, setCardCopyStatus] = useState<{ id: string; status: "copied" | "error" } | null>(null);
   const [search, setSearch] = useSessionState("fangcun:prompts:search", "");
-  const [tagFilter, setTagFilter] = useSessionState("fangcun:prompts:tag", "");
+  const [tagFilter, setTagFilter] = useSessionState<string | null>("fangcun:prompts:tag", "");
   const [favoriteOnly, setFavoriteOnly] = useSessionState("fangcun:prompts:favorites", false);
+  const [grouped, setGrouped] = useSessionState("fangcun:prompts:grouped", false);
+  const [preview, setPreview] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error" | "delete-error">("idle");
   const [formatStatus, setFormatStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [formatPreview, setFormatPreview] = useState<string | null>(null);
   const [formatMessage, setFormatMessage] = useState("");
@@ -57,7 +64,7 @@ export function PromptsPage() {
   const formatRequest = useRef(0);
   const cardCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledRoutePromptId = useRef<string | null>(null);
-  const flushPromptRef = useRef<() => Promise<void>>(async () => undefined);
+  const flushPromptRef = useRef<() => Promise<boolean>>(async () => false);
 
   const clearPromptRoute = useCallback(() => {
     if (!routePromptId) return;
@@ -83,6 +90,8 @@ export function PromptsPage() {
       setPrompts(await repository.listPrompts());
     } catch {
       setLoadError("无法读取本地提示词，请重试");
+    } finally {
+      setLoading(false);
     }
   }, [repository]);
 
@@ -92,7 +101,24 @@ export function PromptsPage() {
     if (cardCopyTimer.current) clearTimeout(cardCopyTimer.current);
   }, []);
 
+  const dismissEditor = useCallback(() => {
+    dirtyRef.current = false;
+    latestDraft.current = null;
+    setDraft(null);
+    setTagsText("");
+    setTagQuery("");
+    setTagPickerOpen(false);
+    setCopyStatus("idle");
+    resetFormatState();
+    setDirty(false);
+    setSaveStatus("idle");
+    clearPromptRoute();
+  }, [clearPromptRoute, resetFormatState]);
+
   const selectPrompt = useCallback((prompt: Prompt) => {
+    if (dirtyRef.current || savingRef.current) return;
+    setCreatedId("");
+    setPreview(false);
     setDraft(toDraft(prompt));
     setTagsText(prompt.tags.join(", "));
     setTagQuery("");
@@ -108,7 +134,7 @@ export function PromptsPage() {
       handledRoutePromptId.current = null;
       return;
     }
-    if (handledRoutePromptId.current === routePromptId) return;
+    if (handledRoutePromptId.current === routePromptId || dirtyRef.current || savingRef.current) return;
     const target = prompts.find((prompt) => prompt.id === routePromptId);
     if (!target) return;
     handledRoutePromptId.current = routePromptId;
@@ -116,6 +142,9 @@ export function PromptsPage() {
   }, [prompts, routePromptId, selectPrompt]);
 
   const startNewPrompt = useCallback(() => {
+    if (latestDraft.current || savingRef.current) return;
+    setCreatedId("");
+    setPreview(false);
     setDraft({ ...EMPTY_DRAFT });
     setTagsText("");
     setTagQuery("");
@@ -131,6 +160,23 @@ export function PromptsPage() {
     return () => window.removeEventListener("fangcun:quick-add", startNewPrompt);
   }, [startNewPrompt]);
 
+  useEffect(() => {
+    const query = routeParams.get("q");
+    const untagged = routeParams.get("untagged") === "1";
+    const create = routeParams.get("new") === "1";
+    if (query === null && !untagged && !create) return;
+    if (query !== null || untagged) {
+      if (latestDraft.current && !dirtyRef.current && !savingRef.current) dismissEditor();
+      setSearch(query ?? "");
+      setTagFilter(untagged ? null : "");
+      setFavoriteOnly(false);
+    }
+    if (create) startNewPrompt();
+    const next = new URLSearchParams(routeParams);
+    next.delete("q"); next.delete("untagged"); next.delete("new");
+    setRouteParams(next, { replace: true });
+  }, [routeParams, setRouteParams, setSearch, setTagFilter, setFavoriteOnly, startNewPrompt, dismissEditor]);
+
   const changeDraft = (patch: Partial<PromptDraft>) => {
     revision.current += 1;
     setDraft((current) => current ? { ...current, ...patch } : current);
@@ -145,10 +191,11 @@ export function PromptsPage() {
 
   const flushPrompt = useCallback(async () => {
     const current = latestDraft.current;
-    if (!current || !dirtyRef.current || !current.content.trim()) return;
+    if (!current || !dirtyRef.current) return true;
+    if (!current.content.trim()) return false;
     if (savingRef.current) {
       pendingFlush.current = true;
-      return;
+      return false;
     }
     const snapshot = {
       ...current,
@@ -162,15 +209,19 @@ export function PromptsPage() {
       const id = snapshot.id
         ? await repository.updatePrompt(snapshot.id, snapshot).then(() => snapshot.id as string)
         : await repository.createPrompt(snapshot);
+      if (!snapshot.id) setCreatedId(id);
       setDraft((value) => value && !value.id ? { ...value, id } : value);
       if (revision.current === savedRevision) {
         dirtyRef.current = false;
         setDirty(false);
       }
-      setSaveStatus("saved");
+      setSaveStatus(revision.current === savedRevision ? "saved" : "idle");
       await load();
+      return revision.current === savedRevision;
     } catch {
       setSaveStatus("error");
+      pendingFlush.current = false;
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -183,10 +234,10 @@ export function PromptsPage() {
   flushPromptRef.current = flushPrompt;
 
   useEffect(() => {
-    if (!draft || !dirty || saving || !draft.content.trim()) return;
+    if (!draft || !dirty || saving || saveStatus === "error" || !draft.content.trim()) return;
     const timer = window.setTimeout(() => void flushPrompt(), 500);
     return () => window.clearTimeout(timer);
-  }, [dirty, draft, flushPrompt, saving, tagsText]);
+  }, [dirty, draft, flushPrompt, saving, saveStatus, tagsText]);
 
   useEffect(() => {
     const flush = () => void flushPromptRef.current();
@@ -209,11 +260,15 @@ export function PromptsPage() {
       const matchesSearch = !needle || [prompt.title, prompt.content, prompt.notes, ...prompt.tags]
         .some((value) => value.toLocaleLowerCase().includes(needle));
       return matchesSearch
-        && (!tagFilter || prompt.tags.includes(tagFilter))
+        && (tagFilter === null ? prompt.tags.length === 0 : !tagFilter || prompt.tags.includes(tagFilter))
         && (!favoriteOnly || prompt.isFavorite);
     });
   }, [favoriteOnly, prompts, search, tagFilter]);
   const promptGroups = useMemo(() => {
+    if (!grouped) return [{
+      name: "最近更新",
+      prompts: [...visiblePrompts].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    }];
     if (tagFilter) return [{ name: tagFilter, prompts: visiblePrompts }];
     const tagged = allTags.map((tag) => ({
       name: tag,
@@ -221,8 +276,11 @@ export function PromptsPage() {
     })).filter((group) => group.prompts.length > 0);
     const untagged = visiblePrompts.filter((prompt) => prompt.tags.length === 0);
     return untagged.length > 0 ? [...tagged, { name: "未分类", prompts: untagged }] : tagged;
-  }, [allTags, tagFilter, visiblePrompts]);
-  const filtering = Boolean(search || tagFilter || favoriteOnly);
+  }, [allTags, grouped, tagFilter, visiblePrompts]);
+  const filtering = Boolean(search || tagFilter !== "" || favoriteOnly);
+  const createdPrompt = createdId && prompts.find((prompt) => prompt.id === createdId);
+  useEffect(() => { setCreatedId(""); }, [search, tagFilter, favoriteOnly]);
+  const clearFilters = () => { setSearch(""); setTagFilter(""); setFavoriteOnly(false); };
   const selectedTags = useMemo(() => parseTags(tagsText), [tagsText]);
   const matchingTags = useMemo(() => {
     const needle = tagQuery.trim().toLocaleLowerCase();
@@ -314,33 +372,25 @@ export function PromptsPage() {
     if (!draft?.id || !window.confirm(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`)) return;
     try {
       await repository.deletePrompt(draft.id);
-      setDraft(null);
-      setTagsText("");
-      clearPromptRoute();
+      dismissEditor();
       await load();
     } catch {
-      setSaveStatus("error");
+      setSaveStatus("delete-error");
     }
   };
 
-  const closeEditor = useCallback(() => {
+  const closeEditor = useCallback(async () => {
     if (savingRef.current) return;
-    void flushPrompt();
-    setDraft(null);
-    setTagsText("");
-    setTagQuery("");
-    setTagPickerOpen(false);
-    setCopyStatus("idle");
-    resetFormatState();
-    setDirty(false);
-    setSaveStatus("idle");
-    clearPromptRoute();
-  }, [clearPromptRoute, flushPrompt, resetFormatState]);
+    if (dirtyRef.current && !latestDraft.current?.content.trim()) {
+      if (!window.confirm("正文为空，无法保存。放弃本次修改并关闭？")) return;
+    } else if (dirtyRef.current && !await flushPrompt()) return;
+    dismissEditor();
+  }, [dismissEditor, flushPrompt]);
 
   useEffect(() => {
     if (!draft) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (tagPickerOpen) {
         setTagPickerOpen(false);
         setTagQuery("");
@@ -355,9 +405,10 @@ export function PromptsPage() {
   return (
     <section className="prompts-page">
       <header className="bookmarks-header">
-        <div>
+        <div className="bookmark-count-heading">
           <h1>提示词</h1>
-          <p className="page-description">整理可复用的表达，让灵感随时可以被调用。</p>
+          {!loading && !loadError && visiblePrompts.length > 0 && <span>{visiblePrompts.length} 条资料</span>}
+          {filtering && <button type="button" onClick={clearFilters}>清除筛选</button>}
         </div>
         <button type="button" className="button-primary" onClick={startNewPrompt}>
           <Plus aria-hidden="true" size={17} />新建提示词
@@ -368,34 +419,41 @@ export function PromptsPage() {
         <label className="search-field">
           <Search aria-hidden="true" size={16} />
           <span className="sr-only">搜索提示词</span>
-          <input type="search" value={search} placeholder="搜索标题、正文或标签"
+          <input type="search" value={search} placeholder="搜索提示词" title="搜索标题、正文、备注或标签"
             onChange={(event) => setSearch(event.target.value)} />
         </label>
         <label className="filter-field">
           <Tag aria-hidden="true" size={15} />
           <span className="sr-only">按提示词标签筛选</span>
-          <select aria-label="按提示词标签筛选" value={tagFilter} onChange={(event) => setTagFilter(event.target.value)}>
+          <select aria-label="按提示词标签筛选" value={tagFilter === null ? "untagged" : tagFilter ? `tag:${tagFilter}` : ""}
+            onChange={(event) => setTagFilter(event.target.value === "untagged" ? null : event.target.value.slice(4))}>
             <option value="">全部标签</option>
-            {allTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+            <option value="untagged">未标记</option>
+            {allTags.map((tag) => <option key={tag} value={`tag:${tag}`}>{tag}</option>)}
           </select>
         </label>
         <button type="button" className={favoriteOnly ? "filter-toggle active" : "filter-toggle"}
           aria-pressed={favoriteOnly} onClick={() => setFavoriteOnly((value) => !value)}>
           <Star aria-hidden="true" size={14} />收藏
         </button>
-        <div className="prompt-result-meta">
-          <span>{visiblePrompts.length} 条提示词</span>
-          {filtering && <button type="button" onClick={() => { setSearch(""); setTagFilter(""); setFavoriteOnly(false); }}>清除筛选</button>}
+        <div className="view-toggle" role="group" aria-label="提示词视图">
+          <button type="button" className={grouped ? "" : "active"} aria-pressed={!grouped} onClick={() => setGrouped(false)}>最近更新</button>
+          <button type="button" className={grouped ? "active" : ""} aria-pressed={grouped} onClick={() => setGrouped(true)}>按标签分组</button>
         </div>
       </div>
 
-      {loadError && <div role="alert" className="inline-error"><span>{loadError}</span><button onClick={() => void load()}>重试</button></div>}
+      {!draft && filtering && createdPrompt && !visiblePrompts.includes(createdPrompt) && <div role="status" className="app-notice library-saved-notice">
+        已保存，当前筛选未显示
+        <button type="button" onClick={() => selectPrompt(createdPrompt)}>查看</button>
+        <button type="button" aria-label="关闭保存提示" onClick={() => setCreatedId("")}><X size={14} /></button>
+      </div>}
+      {loadError && <div role="alert" className="inline-error"><span>{loadError}</span><button onClick={() => { setLoading(true); void load(); }}>重试</button></div>}
 
-      {visiblePrompts.length > 0 ? (
-        <div className="prompt-catalog" aria-label="提示词库">
+      {loading ? <p className="compact-empty" role="status">正在读取提示词…</p> : loadError ? null : visiblePrompts.length > 0 ? (
+        <div className={grouped ? "prompt-catalog" : "prompt-catalog prompt-recent"} aria-label="提示词库">
           {promptGroups.map((group) => (
             <section className="prompt-group" key={group.name}>
-              <header><h2>{group.name}</h2><span>{group.prompts.length}</span></header>
+              {grouped && <header><h2>{group.name}</h2><span>{group.prompts.length}</span></header>}
               <div className="prompt-card-grid">
                 {group.prompts.map((prompt) => (
                   <article key={`${group.name}-${prompt.id}`} className="prompt-card">
@@ -411,7 +469,8 @@ export function PromptsPage() {
                     </button>
                     <footer className="prompt-card-footer">
                       <span className="prompt-card-tags">
-                        {prompt.tags.length > 0 ? prompt.tags.map((tag) => <span key={tag}>{tag}</span>) : <span>未分类</span>}
+                        {prompt.tags.slice(0, 2).map((tag) => <span key={tag} title={tag}>{tag}</span>)}
+                        {prompt.tags.length > 2 && <span title={prompt.tags.slice(2).join("、")}>+{prompt.tags.length - 2}</span>}
                       </span>
                       <span className="prompt-card-actions">
                         <button type="button"
@@ -424,10 +483,6 @@ export function PromptsPage() {
                             ? cardCopyStatus.status === "copied" ? "已复制" : "复制失败"
                             : "复制"}
                         </button>
-                        <button type="button" className="prompt-card-affordance" onClick={() => selectPrompt(prompt)}
-                          aria-label={`查看 ${prompt.title || "未命名提示词"} 的详情`}>
-                          查看<ChevronRight aria-hidden="true" size={13} />
-                        </button>
                       </span>
                     </footer>
                   </article>
@@ -438,16 +493,15 @@ export function PromptsPage() {
         </div>
       ) : (
         <div className="prompt-catalog-empty">
-          <div className="bookmark-empty-mark">✦</div>
-          <h2>{prompts.length ? "没有符合条件的提示词" : "提示词库还是空的"}</h2>
-          <p>{prompts.length ? "调整搜索或筛选条件，再看看其他内容。" : "使用右上角的“新建提示词”保存第一条内容。"}</p>
-          {filtering && <button type="button" className="button-secondary" onClick={() => { setSearch(""); setTagFilter(""); setFavoriteOnly(false); }}>清除筛选</button>}
+          <MessageSquareText aria-hidden="true" size={26} />
+          <h2>{filtering ? "没有符合条件的提示词" : "提示词库还是空的"}</h2>
+          {!filtering && <button type="button" className="button-secondary" onClick={startNewPrompt}>添加第一条提示词</button>}
         </div>
       )}
 
       {draft && (
         <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="prompt-editor-title" className="bookmark-editor prompt-editor-dialog">
+          <section role="dialog" aria-modal="true" data-unsaved={dirty || saving || undefined} aria-labelledby="prompt-editor-title" className="bookmark-editor prompt-editor-dialog">
             <header className="bookmark-editor-header">
               <div><h2 id="prompt-editor-title">{draft.id ? "编辑提示词" : "新建提示词"}</h2></div>
               <button type="button" className="icon-button" onClick={closeEditor} disabled={saving} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
@@ -457,7 +511,11 @@ export function PromptsPage() {
                 <span role="status" className={`save-status ${saveStatus}`}>
                   {saveStatus === "saving" && "保存中…"}
                   {saveStatus === "saved" && <><Check aria-hidden="true" size={13} />已保存</>}
-                  {saveStatus === "error" && "保存失败，将保留当前内容"}
+                  {saveStatus === "delete-error" && "删除失败，请重试"}
+                  {saveStatus === "error" && <>保存失败，已保留当前内容
+                    <button type="button" onClick={() => void flushPrompt()}>重试保存</button>
+                    <button type="button" onClick={() => { if (window.confirm("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
+                  </>}
                   {saveStatus === "idle" && (draft.id ? "修改后自动保存" : "输入正文后自动保存")}
                 </span>
                 <div>
@@ -466,22 +524,32 @@ export function PromptsPage() {
                     {copyStatus === "copied" ? <Check aria-hidden="true" size={15} /> : <Clipboard aria-hidden="true" size={15} />}
                     {copyStatus === "copied" ? "已复制" : copyStatus === "error" ? "复制失败" : "复制正文"}
                   </button>
-                  <button type="button" className="icon-button danger" disabled={!draft.id}
+                  <button type="button" className="icon-button danger" disabled={!draft.id || saving}
                     onClick={() => void deletePrompt()} aria-label="删除提示词"><Trash2 aria-hidden="true" size={16} /></button>
                 </div>
               </div>
-              <input className="prompt-title-input" aria-label="提示词标题" autoFocus={!draft.id} value={draft.title} placeholder="未命名提示词"
+              <input className="prompt-title-input" aria-label="提示词标题" autoFocus value={draft.title} placeholder="未命名提示词"
                 onChange={(event) => changeDraft({ title: event.target.value })} />
               <div className="prompt-content-toolbar">
-                <span>正文</span>
+                <div className="editor-mode-switch" role="group" aria-label="正文显示方式">
+                  <button type="button" className={preview ? "" : "active"} aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
+                  <button type="button" className={preview ? "active" : ""} aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
+                </div>
                 <button type="button" className="prompt-format-button" disabled={!draft.content.trim() || formatStatus === "loading"}
                   onClick={() => void formatPrompt()}>
                   <Sparkles aria-hidden="true" size={13} className={formatStatus === "loading" ? "spinning" : ""} />
                   {formatStatus === "loading" ? "正在校正…" : "AI 校正格式"}
                 </button>
               </div>
-              <textarea className="prompt-content-input" aria-label="提示词正文" value={draft.content}
-                placeholder="在这里写下提示词正文…" onChange={(event) => changeDraft({ content: event.target.value })} />
+              {preview ? (
+                <section className="markdown-preview" aria-label="提示词预览">
+                  {draft.content.trim() ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+                    img: ({ alt }) => <span>{alt || "图片"}</span>,
+                    a: ({ children }) => <span>{children}</span>,
+                  }}>{draft.content}</ReactMarkdown> : <p>输入正文后即可预览。</p>}
+                </section>
+              ) : <textarea className="prompt-content-input" aria-label="提示词正文" value={draft.content}
+                placeholder="输入提示词…" onChange={(event) => changeDraft({ content: event.target.value })} />}
               {formatMessage && <p role="status" className={`prompt-format-message ${formatStatus}`}>{formatMessage}</p>}
               {formatPreview && formatStatus === "ready" && (
                 <section className="prompt-format-preview" aria-label="格式校正预览">
@@ -496,7 +564,7 @@ export function PromptsPage() {
                 </section>
               )}
               <div className="prompt-detail-grid">
-                <div className="field-label">标签 <span>选择已有标签，或输入名称创建</span>
+                <div className="field-label">标签
                   <div className="tag-combobox" onBlur={(event) => {
                     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTagPickerOpen(false);
                   }}>
@@ -509,7 +577,7 @@ export function PromptsPage() {
                         aria-expanded={tagPickerOpen} aria-controls="prompt-tag-options"
                         onFocus={() => setTagPickerOpen(true)} onChange={(event) => { setTagQuery(event.target.value); setTagPickerOpen(true); }}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter") { event.preventDefault(); addTag(tagQuery); }
+                          if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addTag(tagQuery); }
                         }} />
                     </div>
                     {tagPickerOpen && <div id="prompt-tag-options" className="tag-options" role="group" aria-label="可用标签">
@@ -519,17 +587,17 @@ export function PromptsPage() {
                       </label>)}
                       {tagQuery.trim() && !allTags.some((tag) => tag.toLocaleLowerCase() === tagQuery.trim().toLocaleLowerCase()) &&
                         <button type="button" className="create-tag-option" onMouseDown={(event) => event.preventDefault()} onClick={() => addTag(tagQuery)}><Plus aria-hidden="true" size={13} />创建“{tagQuery.trim()}”</button>}
-                      {matchingTags.length === 0 && !tagQuery.trim() && <p>还没有可复用的标签</p>}
+                      {matchingTags.length === 0 && !tagQuery.trim() && <p>暂无标签</p>}
                     </div>}
                   </div>
                 </div>
                 <label className="favorite-field">
                   <input type="checkbox" checked={draft.isFavorite} onChange={(event) => changeDraft({ isFavorite: event.target.checked })} />
-                  <Star aria-hidden="true" size={15} />收藏这条提示词
+                  <Star aria-hidden="true" size={15} />收藏
                 </label>
               </div>
               <label className="field-label prompt-notes">备注
-                <textarea rows={3} value={draft.notes} placeholder="记录使用场景或注意事项"
+                <textarea rows={2} value={draft.notes}
                   onChange={(event) => changeDraft({ notes: event.target.value })} />
               </label>
             </div>

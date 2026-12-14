@@ -1,0 +1,27 @@
+.skills-page .skill-card-grid { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); grid-auto-rows: auto; }
+.skills-page .skill-card { display: flex; flex-direction: column; }
+.skills-page .skill-card-summary { flex: 1; grid-template-columns: 32px minmax(0, 1fr) 16px; gap: 10px; padding: 15px; }
+.skills-page .skill-card-icon,
+.skills-page .skill-card-cover { width: 32px; height: 32px; border-radius: 7px; }
+.skills-page .skill-card-title { font-size: 16px; overflow-wrap: anywhere; }
+.skills-page .skill-card-description { min-height: 0; font-size: 14px; color: var(--text-muted); overflow-wrap: anywhere; }
+.skills-page .skill-card-tags { height: auto; padding-bottom: 10px; }
+.skills-page .skill-card-tags span { display: block; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.skills-page .skill-card-resources { height: auto; padding-bottom: 10px; }
+.skills-page .skill-card-open { color: var(--text-muted); }
+.skills-page .skill-card-actions > button:first-child { color: var(--accent); }
+.skill-origin { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text-muted); font-size: 14px; }
+.skill-card .skill-origin { padding: 0 15px 10px; }
+.skill-origin > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.skill-origin time { flex: none; font-variant-numeric: tabular-nums; }
+.skill-collection-info .skill-origin { justify-content: flex-start; margin-top: 3px; }
+.skill-more { position: relative; margin-left: auto; }
+.skill-more .skill-associate { position: absolute; bottom: calc(100% + 4px); right: 0; padding: 8px 12px; white-space: nowrap; box-shadow: var(--soft-shadow); background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+.skills-page .skill-card-skeleton { min-height: 155px; }
+.skills-page .skill-import-ai { grid-column: 2 / -1; display: flex; gap: 7px; align-items: center; color: var(--text-muted); font-size: 12px; cursor: pointer; }
+.skill-github-import .skill-import-ai input { width: auto; accent-color: var(--accent); }
+.skill-github-import .skill-import-ai input:focus-visible { outline: 2px solid var(--accent); }
+.skill-suggestion p,
+.skill-suggested-tags { margin: 0; padding: 10px 12px; font-size: 13px; font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
+.skill-suggested-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.skill-suggested-tags button { max-width: 100%; }
