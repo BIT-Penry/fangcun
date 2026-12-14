@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookmarksProvider } from "../features/bookmarks/BookmarksContext";
 import type { BookmarksStore } from "../features/bookmarks/types";
 import { NewsProvider } from "../features/news/NewsContext";
@@ -90,11 +90,18 @@ function renderShell() {
 }
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", window.sessionStorage);
+    localStorage.setItem("fangcun.guide.startup", "once");
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it("renders the minimal navigation and changes pages", async () => {
     const user = userEvent.setup();
     renderShell();
 
     const navigation = screen.getByRole("navigation", { name: "主导航" });
+    expect(screen.queryByRole("dialog", { name: "方寸新手引导" })).toBeNull();
     expect(within(navigation).getByRole("link", { name: "首页" })).toHaveAttribute("aria-current", "page");
     expect(within(navigation).getByRole("link", { name: "书签" })).toBeInTheDocument();
     expect(within(navigation).getByRole("link", { name: "提示词" })).toBeInTheDocument();

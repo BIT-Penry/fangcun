@@ -7,9 +7,6 @@ import { tip } from "./tips";
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", window.sessionStorage);
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 
 afterEach(() => {
