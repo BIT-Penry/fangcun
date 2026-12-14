@@ -1,11 +1,11 @@
-import { type Explanation, type Paper, type Subscription, latestPapers, paperKey, validId } from "./papers";
+import { type Explanation, type Paper, type Subscription, latestPapers, paperDays, paperKey, validId } from "./papers";
 
 export const TOPICS_KEY = "fangcun:papers:subscriptions:v1";
 const CACHE_KEY = "fangcun:papers:cache:v1";
 export const UNREAD_KEY = "fangcun:papers:unread";
 
 export interface PaperCache {
-  feeds: Record<string, { date: string; papers: Paper[]; partial?: boolean; related?: Paper[]; retryAt?: number }>;
+  feeds: Record<string, { date: string; papers: Paper[]; partial?: boolean; related?: Paper[]; relatedPartial?: boolean; retryAt?: number }>;
   explanations: Record<string, Explanation>;
   read: string[];
 }
@@ -14,7 +14,7 @@ export function readTopics(): Subscription[] {
   const topics = JSON.parse(localStorage.getItem(TOPICS_KEY) ?? "[]");
   if (!Array.isArray(topics) || !topics.every((t) => t && typeof t.id === "string"
     && [t.name, t.keywords, t.exclude, t.categories].every((s) => typeof s === "string")
-    && [1, 3, 7].includes(t.days))) throw new Error("无法读取本地订阅");
+    && paperDays.includes(t.days))) throw new Error("无法读取本地订阅");
   return topics;
 }
 
@@ -39,10 +39,10 @@ export function readCache(subscriptions: Subscription[]): PaperCache {
   } catch { return empty; }
 }
 
-// Keep only records still referenced by an active subscription, keyed by version.
+// Retain recent read IDs across time-window changes. Only current papers contribute to unread counts.
 export function compactCache(cache: PaperCache) {
   const keys = new Set(Object.values(cache.feeds).flatMap((feed) => feed.papers.map(paperKey)));
-  const read = cache.read.filter((key) => keys.has(key));
+  const read = Object.keys(cache.feeds).length ? cache.read.filter((key, index) => keys.has(key) || index >= cache.read.length - 1000) : [];
   // Suggestions can be explained, but never contribute to subscription read counts.
   for (const feed of Object.values(cache.feeds)) feed.related?.forEach((p) => keys.add(paperKey(p)));
   const explanations = Object.fromEntries(Object.entries(cache.explanations).filter(([key]) => keys.has(key)));

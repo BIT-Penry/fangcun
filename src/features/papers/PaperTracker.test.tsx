@@ -229,12 +229,73 @@ describe("arXiv subscriptions", () => {
 
   it("shows a retry, not zero matches, for an unavailable search with no cache", async () => {
     localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
-    vi.mocked(invoke).mockRejectedValueOnce("arXiv 繁忙").mockResolvedValueOnce(feed());
+    vi.mocked(invoke).mockRejectedValueOnce("arXiv 繁忙").mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed());
     renderTracker();
     expect(await screen.findByRole("alert")).toHaveTextContent("arXiv 繁忙");
     expect(screen.queryByText(/0 篇|暂无匹配/)).toBeNull();
     await userEvent.click(button("重试"));
-    expect(await screen.findByText("这段时间暂无匹配论文")).toBeVisible();
+    expect(await screen.findByText("近 7 天无相关论文")).toBeVisible();
+  });
+
+  it("ranks title matches before newer abstract-only suggestions and caches the ranking", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 14 }]));
+    const recent = entry(1).replace("Navigation &amp; Mapping", "Aerial tasks").replace("We study", "UAV");
+    const older = entry(1, 10, "2512.00888").replace("Navigation &amp; Mapping", "UAV Navigation");
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(recent, older));
+    const view = renderTracker();
+    await screen.findByText(/2 篇相关论文/);
+    expect(screen.getAllByRole("article")[0]).toHaveTextContent("UAV Navigation");
+    view.unmount();
+    renderTracker();
+    expect(screen.getByText(/2 篇相关论文/)).toBeVisible();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a read marker when switching between 30 and 14 days", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, keywords: "robot", id: "one", days: 30 }]));
+    vi.mocked(invoke).mockResolvedValue(feed(entry(1, 20)));
+    renderTracker();
+    await userEvent.click(await screen.findByRole("button", { name: title }));
+    for (const days of [14, 30]) {
+      await userEvent.click(button("编辑订阅"));
+      await userEvent.click(button(days + " 天"));
+      await userEvent.click(button("保存并检索"));
+      expect(readTopics()[0].days).toBe(days);
+      if (days === 14) await screen.findByText("近 14 天无精确匹配");
+    }
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+  });
+
+  it("automatically broadens an empty result without changing subscriptions or unread counts", async () => {
+    const sub = { ...topic, id: "one", days: 7, keywords: "UAV, drone\nvisual navigation, dynamic obstacle avoidance" };
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([sub]));
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(entry(1), entry(1, 9, "2512.00888")));
+    renderTracker();
+    expect(await screen.findByText(/1 篇相关论文/)).toBeVisible();
+    expect(invoke).toHaveBeenLastCalledWith("fetch_arxiv_papers", {
+      query: buildQuery({ ...sub, keywords: "UAV, drone\nnavigation, avoidance" }), categories: ["cs.RO", "cs.CV"],
+    });
+    await userEvent.click(button(title));
+    expect(readTopics()).toEqual([sub]);
+    expect(readCache(readTopics()).feeds.one.papers).toEqual([]);
+    expect(readCache(readTopics()).read).toEqual([]);
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+  });
+
+  it("keeps an exact empty feed intact when a broader search fails or has no recent results", async () => {
+    const sub = { ...topic, id: "one", days: 3 };
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([sub]));
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockRejectedValueOnce("arXiv 繁忙")
+      .mockResolvedValueOnce(feed(entry(1, 5)));
+    renderTracker();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("arXiv 繁忙");
+    await userEvent.click(button("查找相关论文"));
+    expect(await screen.findByText("近 3 天无相关论文")).toBeVisible();
+    expect(readCache(readTopics()).feeds.one.papers).toEqual([]);
+    expect(readTopics()).toEqual([sub]);
+    expect(button("调整检索条件")).toBeVisible();
   });
 
   it("separates related daily papers from subscriptions and retries the original query", async () => {
@@ -286,12 +347,12 @@ describe("arXiv subscriptions", () => {
 
   it("distinguishes an empty issue from a completed empty search", async () => {
     localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
-    vi.mocked(invoke).mockResolvedValueOnce(daily("Robots")).mockResolvedValueOnce(feed());
+    vi.mocked(invoke).mockResolvedValueOnce(daily("Robots")).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed());
     renderTracker();
     expect(await screen.findByText("最新一期暂无匹配")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     await userEvent.click(button("重试完整检索"));
-    expect(await screen.findByText("这段时间暂无匹配论文")).toBeVisible();
+    expect(await screen.findByText("近 7 天无相关论文")).toBeVisible();
     expect(screen.queryByText("重试完整检索")).toBeNull();
   });
 

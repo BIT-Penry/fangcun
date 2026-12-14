@@ -8,7 +8,7 @@ import { useBookmarksStore } from "../bookmarks/BookmarksContext";
 import { DuplicateBookmarkError } from "../bookmarks/BookmarksRepository";
 import type { HomeStore } from "../home/HomeRepository";
 import { compactCache, readCache, readTopics, TOPICS_KEY, writeCache } from "./paperStorage";
-import { buildQuery, explainPaper, fetchPapers, latestPapers, paperKey, paperUrl, type Explanation, type Paper, type Subscription } from "./papers";
+import { buildQuery, explainPaper, fetchPapers, latestPapers, paperKey, paperUrl, rankRelated, relatedKeywords, type Explanation, type Paper, type Subscription } from "./papers";
 import { TopicEditor } from "./TopicEditor";
 import "./papers.css";
 
@@ -54,13 +54,13 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
   const allPapers = useMemo(() => latestPapers(Object.values(cache.feeds).flatMap((feed) => feed.papers)), [cache.feeds]);
   const feed = selected && cache.feeds[selected.id];
   const papers = selected ? feed?.papers ?? [] : allPapers;
-  const related = !papers.length && feed?.partial ? feed.related ?? [] : [];
+  const related = !papers.length && feed ? feed.related ?? [] : [];
   const showingRelated = related.length > 0;
   const ids = [...allPapers, ...related].map((p) => p.id).join(",");
   const failed = visible.filter((topic) => failures[topic.id]);
   const partial = visible.filter((topic) => cache.feeds[topic.id]?.partial);
   const retryable = partial.filter((topic) => !failures[topic.id]);
-  const suggestions = selected ? [] : partial.filter((topic) => cache.feeds[topic.id]?.related?.length);
+  const suggestions = selected ? [] : visible.filter((topic) => cache.feeds[topic.id]?.related?.length);
   const empty = !papers.length && !showingRelated;
   const searchComplete = !refreshing && !failed.length && visible.every((topic) => cache.feeds[topic.id]);
   const isRead = (paper: Paper) => cache.read.includes(paperKey(paper));
@@ -98,6 +98,33 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  const attempted = useRef(new WeakSet());
+  useEffect(() => {
+    if (!shown || editing || refreshing || !selected || !feed || feed.date !== localDateKey()
+      || feed.partial || feed.papers.length || feed.related || failures[selected.id]
+      || relatedKeywords(selected.keywords) === selected.keywords || attempted.current.has(feed)) return;
+    attempted.current.add(feed);
+    void findRelated(selected);
+  }, [shown, editing, refreshing, selected, feed, failures]);
+
+  async function findRelated(topic: Subscription) {
+    setError("");
+    setRefreshing(topic.id);
+    try {
+      const result = await fetchPapers({ ...topic, keywords: relatedKeywords(topic.keywords) });
+      const related = rankRelated(result.papers, topic);
+      if (result.partial && !related.length) {
+        setError("仅查到最新一期，未找到相关论文");
+        return;
+      }
+      setCache((current) => ({ ...current, feeds: {
+        ...current.feeds, [topic.id]: { ...current.feeds[topic.id], related, relatedPartial: result.partial },
+      } }));
+    } catch (cause) {
+      setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "相关论文检索失败");
+    } finally { setRefreshing(""); }
+  }
 
   async function refresh(targets: Subscription[], reset = false) {
     setError("");
@@ -195,7 +222,14 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
     void openExternalUrl(paperUrl(paper.id, pdf), browser).then(() => markRead(paper)).catch(() => setError("未能打开链接，请检查浏览器设置"));
   }
 
-  return <div className="paper-panel">
+  return <div className="paper-panel" onClickCapture={(event) => {
+    // Keep the visible part of the panel when a long feed shrinks to a form or empty state.
+    const panel = event.currentTarget;
+    const scroller = panel.closest(".app-content");
+    if (!scroller) return;
+    const top = Math.max(panel.getBoundingClientRect().top, scroller.getBoundingClientRect().top);
+    panel.style.minHeight = Math.max(0, scroller.getBoundingClientRect().bottom - top - 24) + "px";
+  }}>
     {error && <div className="paper-row paper-alert" role="alert">{error}<button onClick={() => setError("")}>知道了</button></div>}
     {editing ? <TopicEditor topics={topics} initial={editing === "new" ? undefined : editing} service={service}
       onCancel={() => { setEditing(null); setError(""); }}
@@ -214,8 +248,9 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
           className="icon-button" onClick={() => void refresh(visible)}><RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /></button>
         <button className="button-primary" disabled={!!refreshing} onClick={() => { setError(""); setEditing("new"); }}><Plus size={15} />新建订阅</button>
       </div>
-      {(!!refreshing || papers.length > 0 || partial.length > 0) && <div className="paper-row paper-count" role="status">
+      {(!!refreshing || papers.length > 0 || showingRelated || partial.length > 0) && <div className="paper-row paper-count" role="status">
         {refreshing ? <span>正在检索 arXiv「{topics.find((t) => t.id === refreshing)?.name}」…{showingRelated && " · 相关论文"}</span>
+          : showingRelated && !partial.length ? <span>近 {selected?.days} 天无精确匹配 · {feed?.relatedPartial && "最新一期 "}{related.length} 篇相关论文</span>
           : !papers.length ? <span>最新一期暂无匹配{showingRelated && ` · ${related.length} 篇相关论文`}</span>
           : <span>{partial.length ? "部分结果（最新一期与缓存） · " : selected ? `近 ${selected.days} 天 · ` : ""}{papers.length} 篇{unread > 0 && ` · ${unread} 篇未读`}</span>}
         {!refreshing && retryable.length > 0 && <button onClick={() => void refresh(retryable)}>重试完整检索</button>}
@@ -229,8 +264,12 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
       </div>)}
       {empty && refreshing && <div className="home-news-skeleton" aria-label="正在查询 arXiv"><span /><span /><span /></div>}
       {empty && searchComplete && <section className="paper-empty">
-        {!partial.length && <><BookOpen size={30} /><h2>这段时间暂无匹配论文</h2></>}
-        {selected && <button className="button-secondary" onClick={() => setEditing(selected)}>调整检索条件</button>}
+        {!partial.length && <><BookOpen size={30} /><h2>{selected ? `近 ${selected.days} 天无${feed?.related ? "相关论文" : "精确匹配"}` : "这段时间暂无匹配论文"}</h2></>}
+        {selected && <div className="paper-row">
+          {!partial.length && !feed?.related && relatedKeywords(selected.keywords) !== selected.keywords &&
+            <button className="button-primary" onClick={() => void findRelated(selected)}>查找相关论文</button>}
+          <button className="button-secondary" onClick={() => setEditing(selected)}>调整检索条件</button>
+        </div>}
         {suggestions.map((topic) =>
           <button key={topic.id} className="button-secondary" onClick={() => setActive(topic.id)}>查看「{topic.name}」相关论文</button>)}
       </section>}

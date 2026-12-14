@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Check, Sparkles, Trash2, X } from "lucide-react";
-import { buildQuery, suggestTopic, type Subscription } from "./papers";
+import { buildQuery, paperDays, suggestTopic, type Subscription } from "./papers";
 
 const examples = [
   { name: "无人机导航", keywords: "UAV, drone, quadrotor\nnavigation, obstacle avoidance", categories: "cs.RO, cs.CV" },
@@ -98,7 +98,7 @@ export function TopicEditor({ initial, topics, service, onSave, onRemove, onCanc
       <div className="paper-row">
         <strong>最近更新</strong>
         <div className="home-news-tabs" role="group" aria-label="最近更新">
-          {([1, 3, 7] as const).map((days) => <button key={days} type="button" className={draft.days === days ? "home-news-tab active" : "home-news-tab"}
+          {paperDays.map((days) => <button key={days} type="button" className={draft.days === days ? "home-news-tab active" : "home-news-tab"}
             aria-pressed={draft.days === days} onClick={() => setDraft({ ...draft, days })}>{days} 天</button>)}
         </div>
       </div>

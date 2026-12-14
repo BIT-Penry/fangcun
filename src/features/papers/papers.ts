@@ -7,9 +7,11 @@ export interface TopicDraft {
   categories: string;
 }
 
+export const paperDays = [1, 3, 7, 14, 30] as const;
+
 export interface Subscription extends TopicDraft {
   id: string;
-  days: 1 | 3 | 7;
+  days: typeof paperDays[number];
 }
 
 export interface Explanation {
@@ -104,15 +106,34 @@ export function latestPapers(papers: Paper[]) {
   return [...byId.values()].sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
 }
 
+// Keep every keyword group, but allow shorter phrases in suggestions only.
+export function relatedKeywords(keywords: string) {
+  return keywords.replace(/[^,，、;；\n]+/g, (term) => term.trim().match(/\s+([a-z]{4,})$/i)?.[1] ?? term);
+}
+
+const normalize = (text: string) => " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
+
+export function rankRelated(papers: Paper[], topic: Subscription) {
+  const groups = topic.keywords.split("\n").map(splitList).filter((group) => group.length);
+  // One score per group so a long list of synonyms cannot dominate the ranking.
+  return latestPapers(papers).map((paper) => {
+    const title = normalize(paper.title);
+    const summary = normalize(paper.summary);
+    const score = groups.reduce((sum, group) => sum + Math.max(...group.map((term) => {
+      const exact = normalize(term);
+      const shorter = normalize(relatedKeywords(term));
+      return title.includes(exact) ? 5 : title.includes(shorter) ? 3
+        : summary.includes(exact) ? 2 : summary.includes(shorter) ? 1 : 0;
+    })), 0);
+    return { paper, score };
+  }).sort((a, b) => b.score - a.score).slice(0, 5).map(({ paper }) => paper);
+}
+
 // Daily category feeds have no keyword search. Keep OR within a line and AND between lines.
 function filterDaily(papers: Paper[], topic: Subscription, related = false) {
-  const normalize = (text: string) => " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
-  const groups = topic.keywords.split("\n").map(splitList).filter((group) => group.length)
-    .map((group) => group.map((term) => {
-      // Only for suggestions, allow the last word of a phrase ("visual navigation" → "navigation").
-      const suffix = related && term.match(/\s+([a-z]{4,})$/i);
-      return normalize(suffix ? suffix[1] : term);
-    }));
+  const keywords = related ? relatedKeywords(topic.keywords) : topic.keywords;
+  const groups = keywords.split("\n").map(splitList).filter((group) => group.length)
+    .map((group) => group.map(normalize));
   const excluded = splitList(topic.exclude).map(normalize);
   return papers.filter((paper) => {
     const title = normalize(paper.title);
@@ -135,7 +156,7 @@ export async function fetchPapers(subscription: Subscription, cached: Paper[] = 
   return {
     partial: daily,
     papers: results,
-    related: daily && !results.length ? latestPapers(filterDaily(candidates, subscription, true)).slice(0, 5) : undefined,
+    related: daily && !results.length ? rankRelated(filterDaily(candidates, subscription, true), subscription) : undefined,
   };
 }
 
