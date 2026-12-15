@@ -189,10 +189,10 @@ pub fn restore_preferences(app: &AppHandle) {
             .engine_fast
             .store(saved.engine == "fast", Ordering::SeqCst);
         #[cfg(target_os = "macos")]
-        let can_start = crate::translation_window::macos::trusted(false);
+        let can_start = saved.enabled && crate::translation_window::macos::trusted(false);
         #[cfg(windows)]
-        let can_start = true;
-        if saved.enabled && can_start {
+        let can_start = saved.enabled;
+        if can_start {
             state.enabled.store(true, Ordering::SeqCst);
             ensure_monitor_started(app);
         }
@@ -558,11 +558,6 @@ fn monitor(app: AppHandle) {
         fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
         fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     }
-    // WebView2 must be created off the synchronous command/event thread.
-    #[cfg(windows)]
-    if app.state::<SelectionBarState>().enabled.load(Ordering::SeqCst) {
-        let _ = ensure_panel_created(&app);
-    }
     let mut previous = false;
     let mut ignore_release = false;
     let mut down_cursor: Option<tauri::PhysicalPosition<f64>> = None;
@@ -730,22 +725,26 @@ fn ensure_panel_created(app: &AppHandle) -> Result<WebviewWindow, String> {
     let window = match app.get_webview_window(BAR) {
         Some(window) => window,
         None => {
-            let builder = WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?selectionBar=1".into()));
+            // On Windows this runs on the selection worker only after a real selection or shortcut.
+            let builder = WebviewWindowBuilder::new(
+                app, BAR, WebviewUrl::App("index.html?selectionBar=1".into()),
+            );
             #[cfg(windows)]
             let builder = builder.transparent(true).shadow(false);
-            builder.title("方寸 · 划词浮条")
-            .inner_size(PILL_WIDTH, PILL_HEIGHT)
-            .min_inner_size(130.0, 34.0)
-            .resizable(true)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .focused(false)
-            .focusable(false)
-            .accept_first_mouse(true)
-            .visible(false)
-            .build()
-            .map_err(|_| "无法创建浮条")?
+            builder
+                .title("方寸 · 划词浮条")
+                .inner_size(PILL_WIDTH, PILL_HEIGHT)
+                .min_inner_size(130.0, 34.0)
+                .resizable(true)
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .focused(false)
+                .focusable(false)
+                .accept_first_mouse(true)
+                .visible(false)
+                .build()
+                .map_err(|_| "无法创建浮条")?
         }
     };
     #[cfg(target_os = "macos")]

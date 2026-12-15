@@ -12,6 +12,8 @@ public static class PreviewWindow {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(IntPtr className, string title);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 }
@@ -78,12 +80,12 @@ function Select-SampleText([string]$name) {
 }
 
 function Get-SelectionWindow {
-    $condition = [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, [int]$app.Id)
-    foreach ($candidate in [AutomationElement]::RootElement.FindAll([TreeScope]::Children, $condition)) {
-        $hwnd = [IntPtr]$candidate.Current.NativeWindowHandle
-        if ($hwnd -ne $mainHandle -and [PreviewWindow]::IsWindowVisible($hwnd)) { return $hwnd }
-    }
-    return [IntPtr]::Zero
+    $hwnd = [PreviewWindow]::FindWindow([IntPtr]::Zero, '方寸 · 划词浮条')
+    if ($hwnd -eq [IntPtr]::Zero -or ![PreviewWindow]::IsWindowVisible($hwnd)) { return [IntPtr]::Zero }
+    [uint32]$owner = 0
+    $null = [PreviewWindow]::GetWindowThreadProcessId($hwnd, [ref]$owner)
+    if ($owner -ne $app.Id) { throw 'Unexpected selection window owner' }
+    return $hwnd
 }
 
 function Wait-SelectionWindow {
@@ -166,11 +168,17 @@ try {
     $window = [AutomationElement]::FromHandle($fixture.MainWindowHandle)
     Start-Sleep -Milliseconds 500
     $clipboard = [PreviewWindow]::GetClipboardSequenceNumber()
+    if ((Get-SelectionWindow) -ne [IntPtr]::Zero) { throw 'Selection visible before drag' }
     Select-SampleText 'Password field'
     Start-Sleep -Milliseconds 850
+    if (![AutomationElement]::FocusedElement.Current.IsPassword) { throw 'Password field did not receive focus' }
     if ((Get-SelectionWindow) -ne [IntPtr]::Zero) { throw 'Unexpected bar for password field' }
     Write-Host 'Password exclusion passed'
     Select-SampleText 'Sample text'
+    $sample = Wait-FangcunControl 'Sample text'
+    $ranges = $sample.GetCurrentPattern([TextPattern]::Pattern).GetSelection()
+    if ($ranges.Length -ne 1 -or $ranges[0].GetText(-1).Trim() -ne '方寸划词测试') { throw 'Incomplete sample selection' }
+    Write-Host 'External UI Automation text selection confirmed'
     $handle = Wait-SelectionWindow
     $window = [AutomationElement]::FromHandle($handle)
     $null = Wait-FangcunControl '查词'
@@ -194,7 +202,11 @@ try {
     if ([PreviewWindow]::GetClipboardSequenceNumber() -ne $clipboard) { throw 'Clipboard changed' }
     Write-Host 'Mouse selection, source focus, translation result, dismissal, Ctrl+Alt+T and clipboard preservation passed'
 } catch {
-    if ($window -and !$app.HasExited -and (!$fixture -or $handle -ne $mainHandle)) { Save-FangcunWindow 'failure' }
+    if ($fixture -and !$fixture.HasExited -and $handle -eq $mainHandle) {
+        $handle = $fixture.MainWindowHandle
+        $window = [AutomationElement]::FromHandle($handle)
+    }
+    if ($window -and !$app.HasExited) { Save-FangcunWindow 'failure' }
     throw
 } finally {
     if ($fixture -and !$fixture.HasExited) { $fixture.Kill() }
