@@ -4,11 +4,23 @@
 
 ## 开始使用
 
+### Windows 开发预览
+
+`main` 展示稳定版，`dev/macos` 和 `codex/windows` 分别用于 Mac 和 Windows 开发。两端共用的功能改动应在两个开发分支间同步，验证后再合入稳定版。
+
+推送到 `codex/windows` 会触发 [Windows preview](https://github.com/BIT-Penry/fangcun/actions/workflows/windows-preview.yml?query=branch%3Acodex%2Fwindows)。登录 GitHub，打开最近一次成功的运行，在 **Artifacts** 下载文件。构建产物保留 7 天。
+
+- **在 Mac 上看界面**　下载 `Windows-screenshots`，解压后查看安装在 Windows 上的实际应用窗口截图。
+- **在 Windows x64 上试用**　下载 `Fangcun-Windows-x64-preview`，解压后可在测试环境安装。预览包未签名，暂不支持自动更新、全局划词和本机文字识别。
+- **快捷键和数据**　按 Ctrl+K 搜索，按 Ctrl+Enter 翻译。多个 AI 服务商的配置由 DPAPI 按当前 Windows 用户加密，保存在本机，迁移数据库备份后需重新配置。
+
+以下安装和更新说明针对 macOS 稳定版。
+
 ### 安装与升级
 
 从 v0.4.0 起，可在「设置 → 关于」检查更新。默认启动时检查，成功后 24 小时内跳过自动检查。自动下载默认关闭，可单独开启。下载并通过验签后，保存工作再点「安装并重启」。退出方寸会清除本次下载的内存副本。
 
-在屏幕左上角的苹果菜单中打开「关于本机」，确认「芯片」一栏显示 Apple M 系列。当前没有 Intel Mac、Windows 或 Linux 安装包。
+在屏幕左上角的苹果菜单中打开「关于本机」，确认「芯片」一栏显示 Apple M 系列。当前稳定版仅提供 Apple 芯片 Mac 安装包。
 
 **从旧版升级？** 先保存正在编辑的内容，在「设置 → 数据与恢复」中点击「创建数据库备份」，确认备份已保存后退出方寸。从 v0.4.0、v0.3.1、v0.3.0、v0.2.0 或 v0.2.0-beta.3 升级会沿用本机数据库，无需手动导入。更早版本如有日记或待办，请先阅读[旧版数据说明](#数据保存与联网行为)。
 
