@@ -243,7 +243,7 @@ function Reader({ qr = false }: { qr?: boolean }) {
 
 export function OcrPage() {
   if (isWindows()) {
-    return <ToolPage id="ocr" note="Windows 预览版暂不支持本机文字识别">
+    return <ToolPage id="ocr" note="Windows 暂不支持本机文字识别">
       <p>当前版本无法在本机提取图片文字。图片不会上传。</p>
     </ToolPage>;
   }

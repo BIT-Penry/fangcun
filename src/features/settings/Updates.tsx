@@ -84,7 +84,7 @@ export function UpdateSettings({ version, onRetry }: { version?: string; onRetry
         <div className="about-version">
           <span>{version ? `版本 ${version}` : onRetry ? "无法读取版本信息" : "正在读取版本信息…"}</span>
           {onRetry && <button type="button" onClick={onRetry}>重新读取</button>}
-          {isWindows() ? <span>Windows 预览版 · 手动更新</span> : <button type="button" disabled={!!busy} onClick={() => {
+          {isWindows() ? <span>Windows · 手动更新</span> : <button type="button" disabled={!!busy} onClick={() => {
             if (ready && !window.confirm("请先保存正在编辑的内容。现在安装并重启方寸？")) return;
             void run(ready ? "install" : release ? "download" : "check");
           }}>

@@ -403,7 +403,7 @@ describe("SettingsPage", () => {
       await screen.findByText("尚未配置 AI 服务");
       expect(screen.getByText(/Windows DPAPI/)).toHaveTextContent("不包含在备份中");
       await user.click(screen.getByRole("link", { name: "关于" }));
-      expect(screen.getByText(/Windows 预览版/)).toBeVisible();
+      expect(screen.getByText("Windows · 手动更新")).toBeVisible();
       expect(screen.queryByRole("button", { name: "检查更新" })).toBeNull();
     } finally {
       platform.mockRestore();

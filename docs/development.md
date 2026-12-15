@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- macOS with Xcode Command Line Tools
+- macOS with Xcode Command Line Tools or Windows x64 with the MSVC C++ build tools, Windows SDK and WebView2
 - Node.js 22 (matches CI)
 - pnpm 10 (matches CI)
 - stable Rust toolchain
@@ -33,7 +33,13 @@ CI runs frontend tests, type checking, the frontend build, `cargo check`, and Ru
 
 `src-tauri/Cargo.lock` is committed. Use `--locked` in local and CI checks so dependency resolution stays reproducible.
 
-## Package
+## Package on Windows
+
+Use `pnpm tauri build` for a local NSIS build. For distribution, use the [Windows workflow](../.github/workflows/windows-preview.yml) on `codex/windows`. It collects notices for x86_64-pc-windows-msvc, bundles them with LICENSE, compares the installed files and exercises the installed app. Include `[readers]` in the commit message to run the Chrome, Edge and SumatraPDF selection tests.
+
+Download the installer, Windows-notices and Windows-screenshots artifacts within seven days. Publish the tested EXE as `Fangcun_<version>_windows_x64-setup.exe` alongside the Mac assets from the same source. Add the EXE and the Windows notice files to SHA256SUMS.txt before publishing. The Windows installer has no publisher signature and uses manual updates.
+
+## Package on macOS
 
 `pnpm tauri build --bundles app,dmg`
 
@@ -65,7 +71,7 @@ Migration 12 removes the journal and todo tables. The main window now calls `bac
 
 Development and installed builds with the same application identifier may access the same local data. Back up before testing imports, restores, deletion, or migrations, or use an isolated test account. Never commit your personal database as a fixture.
 
-AI credentials are persisted in macOS Keychain and are not part of database backups. Do not include real API keys in logs or issues.
+AI credentials use macOS Keychain or per-user Windows DPAPI. Database backups exclude credentials. Do not include real API keys in logs or issues.
 
 ## Preparing a public test release
 
