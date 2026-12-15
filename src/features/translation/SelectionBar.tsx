@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { shortcut } from "../../shared/shortcut";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -294,7 +295,7 @@ export function SelectionBar() {
   const runPastedText = async (pasted: string, mode: "translate" | "dictionary" | "auto") => {
     const clean = pasted.trim();
     if (!clean) {
-      setError("剪贴板暂无可翻译的文本，请先在网页或 PDF 中按 ⌘C 复制。");
+      setError(`剪贴板暂无可翻译的文本，请先在网页或 PDF 中按 ${shortcut("C")} 复制。`);
       return;
     }
     reset({ keepPinned: pinned, keepAutoTranslate: pinned, keepTarget: true, keepUnwrap: true });
@@ -313,7 +314,7 @@ export function SelectionBar() {
       const pasted = await navigator.clipboard.readText();
       await runPastedText(pasted, mode);
     } catch {
-      setError("无法读取剪贴板，请直接在此卡片内按 ⌘V 粘贴。");
+      setError(`无法读取剪贴板，请直接在此卡片内按 ${shortcut("V")} 粘贴。`);
     }
   };
 

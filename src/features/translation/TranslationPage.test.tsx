@@ -49,17 +49,24 @@ it("does not send a Chinese title as a chat request when Chinese is selected", a
 });
 
 describe("TranslationPage", () => {
-  it("keeps manual translation and engine switching available without system selection on Windows", async () => {
+  it("offers opt-in Windows selection and engine switching without macOS permissions", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     try {
       renderPage();
       await screen.findByText("DeepSeek · test-model");
-      expect(screen.queryByRole("button", { name: "划词设置" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "划词设置" }));
+      expect(screen.getByText("Ctrl+Alt+T")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "申请辅助功能权限" })).toBeNull();
+      expect(screen.getByRole("switch", { name: "启用划词浮条" })).toHaveAttribute("aria-checked", "false");
       expect(screen.getByText("Ctrl+Enter")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "有道极速" }));
       expect(await screen.findByText("无需 API Key")).toBeVisible();
       expect(setSelectionBarPreferences).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, engine: "fast" }));
-      expect(getShortcutStatus).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("switch", { name: "启用划词浮条" }));
+      await waitFor(() => expect(screen.getByRole("switch", { name: "启用划词浮条" })).toHaveAttribute("aria-checked", "true"));
+      expect(setSelectionBarPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, triggerMode: "pill", engine: "fast" }));
+      expect(setShortcutEnabled).not.toHaveBeenCalled();
+      expect(startTranslation).not.toHaveBeenCalled();
     } finally {
       platform.mockRestore();
     }

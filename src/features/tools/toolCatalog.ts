@@ -4,7 +4,7 @@ export const CATEGORIES = ["阅读与语言", "图像与公式", "写作与开�
 type Category = typeof CATEGORIES[number];
 
 export const TOOLS = [
-  { id: "translation", name: "翻译", group: "阅读与语言", detail: isWindows() ? "中英互译、截图翻译与查词" : "中英互译、截图翻译与全局划词", access: "联网 · 有道或 AI", aliases: "translate" },
+  { id: "translation", name: "翻译", group: "阅读与语言", detail: "中英互译、截图翻译与全局划词", access: "联网 · 有道或 AI", aliases: "translate" },
   { id: "formula", name: "公式识别", group: "图像与公式", detail: "从截图提取可编辑的 LaTeX", access: "需支持图片的 AI 模型", aliases: "数学 数学公式 math" },
   { id: "ocr", name: "文字识别", group: "图像与公式", detail: isWindows() ? "Windows 预览版暂不可用" : "从图片提取中英文", aliases: "OCR 截图 扫描" },
   { id: "dictionary", name: "查词", group: "阅读与语言", detail: "音标、释义与例句", access: "联网 · 有道或 AI", aliases: "dictionary 词典 原句" },

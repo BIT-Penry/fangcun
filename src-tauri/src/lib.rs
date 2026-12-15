@@ -26,7 +26,7 @@ pub fn run() {
         .manage(translation_window::TranslationWindowState::default())
         .manage(selection_bar::SelectionBarState::default())
         .setup(|app| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
             #[cfg(target_os = "macos")]
             app.handle().plugin(tauri_nspanel::init())?;
@@ -37,6 +37,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 ai_service::translation::cancel_window(window.label());
+                #[cfg(windows)]
+                if window.label() == "main" {
+                    if let Some(bar) = window.app_handle().get_webview_window("selection-bar") {
+                        let _ = bar.destroy();
+                    }
+                }
                 if window.label() == "translation" {
                     translation_window::clear_selection(window.app_handle());
                 }

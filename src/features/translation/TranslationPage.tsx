@@ -196,7 +196,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (popup || isWindows()) return;
+    if (popup) return;
     let alive = true;
     const refresh = () => {
       void getShortcutStatus().then((value) => { if (alive) setShortcut(value); })
@@ -408,7 +408,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
           </div>
           <div className="language-studio-right">
             <button className="button-secondary" onClick={() => void openTranslationPopup().catch((e) => setError(messageOf(e)))}><AppWindow size={15} aria-hidden="true" />打开浮窗</button>
-            {!isWindows() && <button className="button-secondary" {...tip("selection")} onClick={openShortcutSettings}><SlidersHorizontal size={15} aria-hidden="true" />划词设置</button>}
+            <button className="button-secondary" {...tip("selection")} onClick={openShortcutSettings}><SlidersHorizontal size={15} aria-hidden="true" />划词设置</button>
           </div>
         </header>
       )}
@@ -530,7 +530,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       {error && <p className="translation-error" role="alert">{error}</p>}
 
       <div className="translation-options">
-        {!popup && !isWindows() && <details ref={shortcutDetails} className="translation-shortcut" aria-label="划词与快捷键" onToggle={revealOptions}>
+        {!popup && <details ref={shortcutDetails} className="translation-shortcut" aria-label="划词与快捷键" onToggle={revealOptions}>
           <summary className="translation-option-row">
             <MousePointer2 size={18} aria-hidden="true" />
             <strong>划词与快捷键</strong>
@@ -541,10 +541,11 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             <section className="translation-shortcut-row">
               <details className="translation-access">
                 <summary aria-label="取词权限说明" title="查看取词方式与发送范围">取词权限<Info size={16} aria-hidden="true" /></summary>
-                <p id="selection-access">方寸用 macOS 辅助功能读取选中文字。读取失败时会临时复制选区，再尝试恢复剪贴板。</p>
+                <p id="selection-access">{isWindows() ? "方寸通过 Windows 辅助功能读取前台应用的选中文字，跳过密码框，不改写剪贴板。部分应用不提供选区，可复制后手动粘贴。" : "方寸用 macOS 辅助功能读取选中文字。读取失败时会临时复制选区，再尝试恢复剪贴板。"}</p>
                 <p>点击图标或按快捷键后，{selectionRecipient}。划词即译和浮窗自动连读会自动发送新选区。</p>
               </details>
-              {shortcut?.supported && (
+              {isWindows() && shortcut?.supported && <span className="translation-permission-badge ready">无需额外授权</span>}
+              {!isWindows() && shortcut?.supported && (
                 shortcut.accessibilityGranted ? <span className="translation-permission-badge ready" title="辅助功能已就绪">已授权</span> : (
                   <button
                     type="button"
@@ -619,7 +620,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             </section>
 
             <section className="translation-shortcut-row">
-              <h4 title="选中文字后按快捷键，在光标旁查看译文">划词快捷键 <kbd>⌘⇧T</kbd></h4>
+              <h4 title="选中文字后按快捷键，在光标旁查看译文">划词快捷键 <kbd>{isWindows() ? "Ctrl+Alt+T" : "⌘⇧T"}</kbd></h4>
               <button
                 type="button"
                 className="selection-switch"
@@ -632,7 +633,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             </section>
           </div>
 
-          {shortcut && !shortcut.supported && <p className="translation-permission">系统划词仅支持 macOS。</p>}
+          {shortcut && !shortcut.supported && <p className="translation-permission">当前系统暂不支持划词。</p>}
         </details>}
 
         <details className="translation-background" onToggle={revealOptions}>

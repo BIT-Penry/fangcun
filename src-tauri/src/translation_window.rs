@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 const POPUP: &str = "translation";
 #[cfg(target_os = "macos")]
 const SHORTCUT: &str = "CommandOrControl+Shift+T";
+#[cfg(windows)]
+const SHORTCUT: &str = "Control+Alt+T";
 
 #[derive(Clone, Default, Serialize)]
 pub struct Selection {
@@ -33,16 +35,19 @@ pub struct ShortcutStatus {
 
 #[tauri::command]
 pub fn translation_shortcut_status(app: AppHandle) -> ShortcutStatus {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
         ShortcutStatus {
             supported: true,
             enabled: app.global_shortcut().is_registered(SHORTCUT),
+            #[cfg(target_os = "macos")]
             accessibility_granted: macos::trusted(false),
+            #[cfg(windows)]
+            accessibility_granted: true,
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = app;
         ShortcutStatus {
@@ -73,14 +78,20 @@ pub fn request_translation_accessibility() -> bool {
 
 #[tauri::command]
 pub fn set_translation_shortcut(app: AppHandle, enabled: bool) -> Result<ShortcutStatus, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
         let was_enabled = app.global_shortcut().is_registered(SHORTCUT);
         if enabled && !was_enabled {
             app.global_shortcut()
                 .on_shortcut(SHORTCUT, |app, _, event| {
-                    if event.state() == ShortcutState::Pressed {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    #[cfg(windows)]
+                    crate::selection_bar::request_shortcut(app);
+                    #[cfg(target_os = "macos")]
+                    {
                         let selection = macos::selected_text();
                         let cursor = app
                             .cursor_position()
@@ -100,7 +111,7 @@ pub fn set_translation_shortcut(app: AppHandle, enabled: bool) -> Result<Shortcu
                         });
                     }
                 })
-                .map_err(|_| "快捷键 ⌘⇧T 注册失败，可能已被其他应用占用")?;
+                .map_err(|_| "快捷键注册失败，可能已被其他应用占用")?;
         } else if !enabled && was_enabled {
             app.global_shortcut()
                 .unregister(SHORTCUT)
@@ -125,7 +136,7 @@ pub fn set_translation_shortcut(app: AppHandle, enabled: bool) -> Result<Shortcu
         }
         Ok(translation_shortcut_status(app))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (app, enabled);
         Err("当前仅 macOS 支持系统划词；你仍可在工具箱中翻译".into())
@@ -133,7 +144,7 @@ pub fn set_translation_shortcut(app: AppHandle, enabled: bool) -> Result<Shortcu
 }
 
 pub fn restore_shortcut(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if let Ok(path) = app.path().app_config_dir() {
         if std::fs::read_to_string(path.join("translation-shortcut.json"))
             .ok()
@@ -144,7 +155,7 @@ pub fn restore_shortcut(app: &AppHandle) {
             let _ = set_translation_shortcut(app.clone(), true);
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = app;
 }
 
@@ -185,7 +196,7 @@ pub(crate) fn show_selection_popup(app: &AppHandle, selected: Result<String, Str
 }
 
 #[tauri::command]
-pub fn open_translation_popup(app: AppHandle) -> Result<(), String> {
+pub async fn open_translation_popup(app: AppHandle) -> Result<(), String> {
     let hint = if cfg!(windows) {
         "按 Ctrl+V 粘贴文本，然后按 Ctrl+Enter 翻译。"
     } else {
@@ -215,8 +226,21 @@ pub fn clear_selection(app: &AppHandle) {
     }
 }
 
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) fn is_meaningful_mouse_selection(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphabetic()) {
+        return false;
+    }
+    if trimmed.is_ascii() {
+        return trimmed.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2;
+    }
+    true
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) mod macos {
+    use super::is_meaningful_mouse_selection;
     use core_foundation::{
         array::CFArray,
         base::{CFType, CFTypeRef, TCFType},
@@ -343,17 +367,6 @@ pub(crate) mod macos {
             return (true, true);
         }
         (true, false)
-    }
-
-    pub(crate) fn is_meaningful_mouse_selection(text: &str) -> bool {
-        let trimmed = text.trim();
-        if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphabetic()) {
-            return false;
-        }
-        if trimmed.is_ascii() {
-            return trimmed.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2;
-        }
-        true
     }
 
     pub(crate) fn is_ignored_mouse_role(role: &str, dragged: bool) -> bool {

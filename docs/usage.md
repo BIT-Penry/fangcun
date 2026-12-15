@@ -11,7 +11,8 @@
 推送到 `codex/windows` 会触发 [Windows preview](https://github.com/BIT-Penry/fangcun/actions/workflows/windows-preview.yml?query=branch%3Acodex%2Fwindows)。登录 GitHub，打开最近一次成功的运行，在 **Artifacts** 下载文件。构建产物保留 7 天。
 
 - **在 Mac 上看界面**　下载 `Windows-screenshots`，解压后查看安装在 Windows 上的实际应用窗口截图。
-- **在 Windows x64 上试用**　下载 `Fangcun-Windows-x64-preview`，解压后可在测试环境安装。预览包未签名，暂不支持自动更新、全局划词和本机文字识别。
+- **在 Windows x64 上试用**　下载 `Fangcun-Windows-x64-preview`，解压后可在测试环境安装。预览包未签名，暂不支持自动更新和本机文字识别。
+- **全局划词**　在「工具箱 → 翻译 → 划词设置」中开启浮条。在支持 Windows 辅助功能的应用中拖选或双击文字，点「译」或「词」查看结果，按 Esc 关闭。也可单独开启 Ctrl+Alt+T。取词不会改写剪贴板，密码框会被跳过。按快捷键或开启「划词即译」时，选区会直接发给当前翻译服务。
 - **快捷键和数据**　按 Ctrl+K 搜索，按 Ctrl+Enter 翻译。多个 AI 服务商的配置由 DPAPI 按当前 Windows 用户加密，保存在本机，迁移数据库备份后需重新配置。
 
 以下安装和更新说明针对 macOS 稳定版。

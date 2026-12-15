@@ -388,8 +388,8 @@ export function SettingsPage() {
             <Link className="button-secondary" to="/tools/translation#selection">前往翻译<ChevronRight aria-hidden="true" size={15} /></Link>
           </div>
           <details className="preference-help">
-            <summary>辅助功能与剪贴板<ChevronDown size={16} aria-hidden="true" /></summary>
-            <p>方寸用 macOS 辅助功能读取选中文字。读取失败时会临时复制选区，再尝试恢复剪贴板。</p>
+            <summary>{windows ? "Windows 取词与隐私" : "辅助功能与剪贴板"}<ChevronDown size={16} aria-hidden="true" /></summary>
+            <p>{windows ? "方寸通过 Windows 辅助功能读取前台应用的选中文字，跳过密码框，不改写剪贴板。部分应用不提供选区，可复制后手动粘贴。" : "方寸用 macOS 辅助功能读取选中文字。读取失败时会临时复制选区，再尝试恢复剪贴板。"}</p>
           </details>
           <details className="preference-help">
             <summary>划词会发送哪些内容？<ChevronDown size={16} aria-hidden="true" /></summary>

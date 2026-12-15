@@ -5,6 +5,9 @@ use std::sync::{
 };
 use tauri::{AppHandle, Emitter, Listener, Manager, WebviewWindow};
 
+#[cfg(windows)]
+mod win;
+
 const BAR: &str = "selection-bar";
 const PILL_WIDTH: f64 = 136.0;
 const PILL_HEIGHT: f64 = 36.0;
@@ -79,6 +82,8 @@ pub struct SelectionBarState {
     started: AtomicBool,
     pinned: AtomicBool,
     shortcut_active: AtomicBool,
+    #[cfg(windows)]
+    shortcut_pending: AtomicBool,
     trigger_instant: AtomicBool,
     unwrap_pdf: AtomicBool,
     engine_fast: AtomicBool,
@@ -93,6 +98,8 @@ impl Default for SelectionBarState {
             started: AtomicBool::new(false),
             pinned: AtomicBool::new(false),
             shortcut_active: AtomicBool::new(false),
+            #[cfg(windows)]
+            shortcut_pending: AtomicBool::new(false),
             trigger_instant: AtomicBool::new(false),
             unwrap_pdf: AtomicBool::new(true),
             engine_fast: AtomicBool::new(false),
@@ -139,13 +146,26 @@ fn save_preferences_file(app: &AppHandle, prefs: &SelectionBarPreferences) -> Re
         .map_err(|_| "划词设置保存失败，请重试".to_string())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn ensure_monitor_started(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = ensure_panel_created(&handle);
+        });
+    }
     let state = app.state::<SelectionBarState>();
     if !state.started.swap(true, Ordering::SeqCst) {
         let handle = app.clone();
         std::thread::spawn(move || monitor(handle));
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn request_shortcut(app: &AppHandle) {
+    app.state::<SelectionBarState>().shortcut_pending.store(true, Ordering::SeqCst);
+    ensure_monitor_started(app);
 }
 
 pub fn restore_preferences(app: &AppHandle) {
@@ -169,13 +189,12 @@ pub fn restore_preferences(app: &AppHandle) {
             .engine_fast
             .store(saved.engine == "fast", Ordering::SeqCst);
         #[cfg(target_os = "macos")]
-        if saved.enabled && crate::translation_window::macos::trusted(false) {
+        let can_start = crate::translation_window::macos::trusted(false);
+        #[cfg(windows)]
+        let can_start = true;
+        if saved.enabled && can_start {
             state.enabled.store(true, Ordering::SeqCst);
             ensure_monitor_started(app);
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                let _ = ensure_panel_created(&handle);
-            });
         }
     }
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -232,6 +251,9 @@ fn dismiss(app: &AppHandle) {
             error: String::new(),
         };
         let _ = window.emit("selection-bar-reset", payload);
+        #[cfg(windows)]
+        let _ = win::set_visible(&window, false);
+        #[cfg(not(windows))]
         let _ = window.hide();
     }
 }
@@ -283,24 +305,14 @@ pub fn set_selection_bar_preferences(
     if window.label() != "main" {
         return Err("请在主窗口设置划词浮条".into());
     }
-    #[cfg(windows)]
-    {
-        let _ = (trigger_mode, unwrap_pdf);
-        if enabled {
-            return Err("Windows 预览版暂不支持全局划词".into());
-        }
-        if let Some(engine) = engine {
-            set_selection_bar_engine(window, app.clone(), engine)?;
-        }
-        Ok(get_selection_bar_preferences(app))
-    }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (app, enabled, trigger_mode, unwrap_pdf, engine);
         Err("当前仅支持 macOS".into())
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
+        #[cfg(target_os = "macos")]
         if enabled && !crate::translation_window::macos::trusted(false) {
             return Err("请先在系统设置中授予方寸辅助功能权限，再开启划词取词".into());
         }
@@ -336,10 +348,6 @@ pub fn set_selection_bar_preferences(
         }
         if enabled {
             ensure_monitor_started(&app);
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                let _ = ensure_panel_created(&handle);
-            });
         }
         Ok(next)
     }
@@ -415,7 +423,7 @@ pub async fn save_selection_vocabulary(
 }
 
 #[tauri::command]
-pub fn selection_bar_action(
+pub async fn selection_bar_action(
     window: WebviewWindow,
     app: AppHandle,
     action: String,
@@ -432,7 +440,7 @@ pub fn selection_bar_action(
     if action == "open_studio" {
         let text = state.text.lock().map_err(|_| "无法读取选区")?.clone();
         let selected = if text.is_empty() {
-            Err("粘贴文本后点击翻译，或在其他应用选中文字后按 ⌘⇧T。".into())
+            Err("请先选中文字，或粘贴文本后点击翻译。".into())
         } else {
             Ok(text.clone())
         };
@@ -515,7 +523,7 @@ pub fn selection_bar_resize(window: WebviewWindow, height: f64) -> Result<(), St
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn show_from_shortcut(
     app: &AppHandle,
     selected: Result<String, String>,
@@ -531,7 +539,7 @@ pub(crate) fn show_from_shortcut(
     present_panel(app, text, error, cursor, true)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[allow(dead_code)]
 pub(crate) fn show_from_shortcut(
     _app: &AppHandle,
@@ -541,13 +549,19 @@ pub(crate) fn show_from_shortcut(
     Err("当前仅支持 macOS".into())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn monitor(app: AppHandle) {
     use std::time::{Duration, Instant};
+    #[cfg(target_os = "macos")]
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
         fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+    }
+    // WebView2 must be created off the synchronous command/event thread.
+    #[cfg(windows)]
+    if app.state::<SelectionBarState>().enabled.load(Ordering::SeqCst) {
+        let _ = ensure_panel_created(&app);
     }
     let mut previous = false;
     let mut ignore_release = false;
@@ -556,27 +570,46 @@ fn monitor(app: AppHandle) {
 
     loop {
         let state = app.state::<SelectionBarState>();
+        #[cfg(windows)]
+        if state.shortcut_pending.swap(false, Ordering::SeqCst) {
+            if let Ok(cursor) = app.cursor_position() {
+                if let Err(error) = show_from_shortcut(&app, win::selected_text(None), cursor) {
+                    eprintln!("划词浮窗无法显示: {error}");
+                    dismiss(&app);
+                }
+            }
+        }
         let enabled = state.enabled.load(Ordering::SeqCst);
         let shortcut_active = state.shortcut_active.load(Ordering::SeqCst);
         let active_watch = enabled || shortcut_active;
-        std::thread::sleep(Duration::from_millis(if active_watch { 35 } else { 300 }));
+        #[cfg(windows)]
+        let delay = if active_watch { 20 } else { 100 };
+        #[cfg(target_os = "macos")]
+        let delay = if active_watch { 35 } else { 300 };
+        std::thread::sleep(Duration::from_millis(delay));
         if !active_watch {
             previous = false;
             down_cursor = None;
             continue;
         }
         // Only Escape's state is inspected; no typed characters are captured.
-        if unsafe { CGEventSourceKeyState(0, 53) } {
-            dismiss(&app);
-        }
-        let down = unsafe { CGEventSourceButtonState(0, 0) };
+        #[cfg(target_os = "macos")]
+        let (down, escape) = unsafe {
+            (CGEventSourceButtonState(0, 0), CGEventSourceKeyState(0, 53))
+        };
+        #[cfg(windows)]
+        let (down, escape) = (win::mouse_down(), win::escape_down());
         let visible = app
             .get_webview_window(BAR)
             .is_some_and(|window| window.is_visible().unwrap_or(false));
+        if escape && visible {
+            dismiss(&app);
+        }
         let pinned = state.pinned.load(Ordering::SeqCst) && visible;
 
         if down && !previous {
             down_cursor = app.cursor_position().ok();
+            #[cfg(target_os = "macos")]
             if enabled {
                 crate::translation_window::macos::prepare_browser_accessibility();
             }
@@ -594,7 +627,7 @@ fn monitor(app: AppHandle) {
                     _ => false,
                 }
             });
-            if !ignore_release && !pinned {
+            if visible && !ignore_release && !pinned {
                 dismiss(&app);
             }
         }
@@ -617,12 +650,16 @@ fn monitor(app: AppHandle) {
 
             if dragged || multi_click {
                 std::thread::sleep(Duration::from_millis(25));
-                if let (Ok(text), Ok(cursor)) = (
-                    crate::translation_window::macos::external_selected_text(dragged),
-                    app.cursor_position(),
-                ) {
+                #[cfg(target_os = "macos")]
+                let selected = crate::translation_window::macos::external_selected_text(dragged);
+                #[cfg(windows)]
+                let selected = match up_cursor {
+                    Some(pos) if state.enabled.load(Ordering::SeqCst) => win::selected_text(Some(pos)),
+                    _ => Err(String::new()),
+                };
+                if let (Ok(text), Some(cursor)) = (selected, up_cursor) {
                     let handle = app.clone();
-                    let _ = app.run_on_main_thread(move || {
+                    let show = move || {
                         if !selection_bar_enabled(handle.clone()) {
                             return;
                         }
@@ -636,7 +673,11 @@ fn monitor(app: AppHandle) {
                             eprintln!("划词浮条无法显示: {error}");
                             dismiss(&handle);
                         }
-                    });
+                    };
+                    #[cfg(target_os = "macos")]
+                    let _ = app.run_on_main_thread(show);
+                    #[cfg(windows)]
+                    show();
                 }
             }
         } else if previous && !down {
@@ -680,15 +721,19 @@ fn apply_panel_corner_radius(window: &WebviewWindow, radius: f64) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn ensure_panel_created(app: &AppHandle) -> Result<WebviewWindow, String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
+    #[cfg(target_os = "macos")]
     use tauri_nspanel::{ManagerExt, WebviewWindowExt};
 
     let window = match app.get_webview_window(BAR) {
         Some(window) => window,
-        None => WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?selectionBar=1".into()))
-            .title("方寸 · 划词浮条")
+        None => {
+            let builder = WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?selectionBar=1".into()));
+            #[cfg(windows)]
+            let builder = builder.transparent(true).shadow(false);
+            builder.title("方寸 · 划词浮条")
             .inner_size(PILL_WIDTH, PILL_HEIGHT)
             .min_inner_size(130.0, 34.0)
             .resizable(true)
@@ -700,8 +745,10 @@ fn ensure_panel_created(app: &AppHandle) -> Result<WebviewWindow, String> {
             .accept_first_mouse(true)
             .visible(false)
             .build()
-            .map_err(|_| "无法创建浮条")?,
+            .map_err(|_| "无法创建浮条")?
+        }
     };
+    #[cfg(target_os = "macos")]
     if app.get_webview_panel(BAR).is_err() {
         let panel = window
             .to_panel::<SelectionPanel>()
@@ -728,7 +775,7 @@ fn ensure_panel_created(app: &AppHandle) -> Result<WebviewWindow, String> {
     Ok(window)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn present_panel(
     app: &AppHandle,
     text: String,
@@ -736,6 +783,7 @@ fn present_panel(
     cursor: tauri::PhysicalPosition<f64>,
     instant: bool,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
     use tauri_nspanel::ManagerExt;
 
     let window = ensure_panel_created(app)?;
@@ -796,6 +844,7 @@ fn present_panel(
         window
             .set_size(tauri::LogicalSize::new(target_w, target_h))
             .map_err(|_| "无法调整浮条尺寸")?;
+        #[cfg(target_os = "macos")]
         apply_panel_corner_radius(&window, if expanded { 13.0 } else { PILL_HEIGHT / 2.0 });
         window
             .set_position(tauri::PhysicalPosition::new(x as i32, y as i32))
@@ -815,10 +864,15 @@ fn present_panel(
     window
         .emit("selection-bar-reset", payload)
         .map_err(|_| "无法重置浮条")?;
-    let panel = app
-        .get_webview_panel(BAR)
-        .map_err(|_| "无法读取浮条面板")?;
-    panel.set_level(101);
-    panel.order_front_regardless();
+    #[cfg(target_os = "macos")]
+    {
+        let panel = app
+            .get_webview_panel(BAR)
+            .map_err(|_| "无法读取浮条面板")?;
+        panel.set_level(101);
+        panel.order_front_regardless();
+    }
+    #[cfg(windows)]
+    win::set_visible(&window, true)?;
     Ok(())
 }
