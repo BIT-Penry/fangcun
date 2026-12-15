@@ -43,7 +43,15 @@ public static class ReaderCheck {
 
 function Get-ReaderCapture([string]$file) {
     $front = [PreviewWindow]::GetForegroundWindow()
-    if ($front -ne $readerHandle -and $front -ne (Get-SelectionWindow)) { throw 'Unexpected foreground' }
+    if ($front -ne $readerHandle -and $front -ne (Get-SelectionWindow)) {
+        [uint32]$frontOwner = 0
+        $null = [PreviewWindow]::GetWindowThreadProcessId($front, [ref]$frontOwner)
+        if ($frontOwner -ne $reader.Id -and $frontOwner -ne $app.Id) {
+            $ownerProcess = Get-Process -Id $frontOwner -ErrorAction SilentlyContinue
+            throw "Unexpected foreground ($($ownerProcess.ProcessName))"
+        }
+        Write-Host "READER $name different window, sameReader=$($frontOwner -eq $reader.Id) sameApp=$($frontOwner -eq $app.Id)"
+    }
     $bounds = [AutomationElement]::FromHandle($readerHandle).Current.BoundingRectangle
     $r = [Drawing.Rectangle]::Intersect([Windows.Forms.Screen]::PrimaryScreen.WorkingArea,
         [Drawing.Rectangle]::new($bounds.X, $bounds.Y, $bounds.Width, $bounds.Height))
@@ -64,19 +72,27 @@ function Get-ReaderCapture([string]$file) {
 function Select-ReaderLine($line) {
     if ([PreviewWindow]::GetForegroundWindow() -ne $readerHandle) { throw 'Reader not focused' }
     $y = [int]($line.Top + $line.Height / 2)
-    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($line.Right, $y)
+    $start = $line.Right
+    $end = $line.Left - 5
+    if ($name -in 'edge-pdf', 'sumatra') {
+        # Start on the first glyph and drag forward through the last punctuation mark.
+        $start = $line.Left + 1
+        $end = $line.Right + 12
+    }
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($start, $y)
     Start-Sleep -Milliseconds 120
     [PreviewWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     try {
         Start-Sleep -Milliseconds 120
-        for ($i = 1; $i -le 15; $i++) {
-            $x = $line.Right - [int](($line.Width + 5) * $i / 15)
+        for ($i = 1; $i -le 36; $i++) {
+            $x = $start + [int](($end - $start) * $i / 36)
             [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($x, $y)
             [PreviewWindow]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
             Start-Sleep -Milliseconds 32
         }
-        # Give PDF viewers time to update the selection before releasing the first glyph.
+        # Give PDF viewers time to update the selection before releasing the mouse.
         Start-Sleep -Milliseconds 250
+        if ($name -eq 'sumatra') { Get-ReaderCapture "$name-drag-$attempt" }
     } finally { [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 }
 
@@ -113,6 +129,21 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         $null = [ReaderCheck]::ShowWindow($readerHandle,3)
         $null = [ReaderCheck]::SetForegroundWindow($readerHandle)
         Start-Sleep -Milliseconds 1500
+        if ($name -eq 'sumatra') {
+            Start-Sleep -Seconds 4
+            $null = [ReaderCheck]::SetForegroundWindow($readerHandle)
+            Start-Sleep -Milliseconds 400
+            Get-ReaderCapture "$name-open"
+            $front = [PreviewWindow]::GetForegroundWindow()
+            if ($front -ne $readerHandle) {
+                [uint32]$owner = 0
+                $null = [PreviewWindow]::GetWindowThreadProcessId($front, [ref]$owner)
+                if ($owner -eq $reader.Id) {
+                    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+        }
         $stage = 'locate'
         for ($i = 0; $i -lt 12; $i++) {
             $line = Get-ReaderCapture
@@ -137,6 +168,10 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             Get-ReaderCapture "$name-selected-$attempt"
             $handle = Get-SelectionWindow
             if ($handle -ne [IntPtr]::Zero) { break }
+            if ([PreviewWindow]::GetForegroundWindow() -ne $readerHandle) {
+                $null = [ReaderCheck]::SetForegroundWindow($readerHandle)
+                Start-Sleep -Milliseconds 500
+            }
         }
         if ($handle -eq [IntPtr]::Zero) {
             if ([PreviewWindow]::GetForegroundWindow() -ne $readerHandle) { throw 'Lost source focus' }
@@ -181,14 +216,36 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         $zh = ($visible | Where-Object { $_ -match '太阳|日出|日落' }) -join ' '
         Write-Host "READER $name mode=$mode fullSource=$($words.Contains($sampleText)) result=$zh"
         Get-ReaderCapture "$name-result"
-        if (!$words.Contains($sampleText)) { throw 'Source did not match the two sentences' }
+        if (!$words.Contains($sampleText)) {
+            # On the disposable test desktop only, compare the viewer's own copy with its UIA range.
+            # Record only a boolean, and only after the translation is finished.
+            if ([PreviewWindow]::GetForegroundWindow() -eq $readerHandle) {
+                $before = [PreviewWindow]::GetClipboardSequenceNumber()
+                [Windows.Forms.SendKeys]::SendWait('^c')
+                Start-Sleep -Milliseconds 500
+                if ([PreviewWindow]::GetClipboardSequenceNumber() -ne $before) {
+                    Write-Host "READER $name viewerCopiedFullSample=$([Windows.Forms.Clipboard]::GetText().Trim() -ceq $sampleText)"
+                }
+            }
+            throw 'Source did not match the two sentences'
+        }
         if ($zh -notmatch '东' -or $zh -notmatch '西') { throw 'Chinese translation needs inspection' }
         if ($mode -eq 'manual-paste') { throw 'Only manual paste translated the sample' }
         Write-Host "READER $name PASS $mode"
     } catch {
         Write-Warning "READER $name FAILED at $stage ($mode) $($_.Exception.Message)"
         if ($readerHandle -ne [IntPtr]::Zero) {
-            try { Get-ReaderCapture "$name-check" } catch { Write-Warning 'Reader not foreground' }
+            try { Get-ReaderCapture "$name-check" } catch {
+                Write-Warning 'Capturing only the reader window after focus changed'
+                if ([PreviewWindow]::IsWindowVisible($readerHandle)) {
+                    $saved = $handle
+                    try {
+                        $handle = $readerHandle
+                        $window = [AutomationElement]::FromHandle($handle)
+                        Save-FangcunWindow "$name-window"
+                    } finally { $handle = $saved }
+                }
+            }
         }
         $failed.Add($name)
     } finally {
