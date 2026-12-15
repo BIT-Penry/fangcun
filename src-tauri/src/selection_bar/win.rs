@@ -203,36 +203,51 @@ enum Selection {
     Pdf(Viewer),
 }
 
-// The nested document belongs to Edge's built-in viewer. Page titles and filenames
-// are not sufficient: a web page can call itself "paper.pdf".
-fn edge_pdf(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement) -> bool {
-    let mut current = element.clone();
+// Match the browser's own PDF extension, never a page title or a .pdf filename.
+fn viewer_document(element: &IUIAutomationElement) -> bool {
     unsafe {
+        element.CurrentControlType().ok() == Some(UIA_DocumentControlTypeId)
+            && element.CurrentIsPassword().is_ok_and(|p| !p.as_bool())
+            && element
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|value| value.CurrentValue())
+                .is_ok_and(|url| {
+                    url.to_string().starts_with(
+                        "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/edge_pdf/",
+                    )
+                })
+    }
+}
+
+fn edge_pdf(
+    walker: &IUIAutomationTreeWalker,
+    element: &IUIAutomationElement,
+    shortcut: bool,
+) -> bool {
+    unsafe {
+        if element.CurrentControlType().ok() != Some(UIA_DocumentControlTypeId) {
+            return false;
+        }
+        // After closing a card, keyboard focus may be on the viewer or the outer
+        // document. Those nodes can expose a zero-length UIA selection.
+        if shortcut
+            && (viewer_document(element)
+                || walker
+                    .GetFirstChildElement(element)
+                    .is_ok_and(|child| viewer_document(&child)))
+        {
+            return true;
+        }
+        let mut current = element.clone();
         for _ in 0..3 {
-            if current.CurrentControlType().ok() != Some(UIA_DocumentControlTypeId) {
-                break;
-            }
             let Ok(parent) = walker.GetParentElement(&current) else {
                 break;
             };
-            if parent.CurrentControlType().ok() != Some(UIA_DocumentControlTypeId)
-                || parent
-                    .CurrentIsPassword()
-                    .map(|p| p.as_bool())
-                    .unwrap_or(true)
-            {
+            if parent.CurrentControlType().ok() != Some(UIA_DocumentControlTypeId) {
                 break;
             }
-            if let Ok(url) = parent
-                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-                .and_then(|value| value.CurrentValue())
-            {
-                if url
-                    .to_string()
-                    .starts_with("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/edge_pdf/")
-                {
-                    return true;
-                }
+            if viewer_document(&parent) {
+                return true;
             }
             current = parent;
         }
@@ -286,6 +301,9 @@ fn read_range(
             if sumatra {
                 return Ok(Selection::Pdf(Viewer::Sumatra));
             }
+            if cursor.is_none() && edge_pdf(&walker, &element, true) {
+                return Ok(Selection::Pdf(Viewer::Edge));
+            }
             if let Ok(pattern) =
                 element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             {
@@ -301,7 +319,7 @@ fn read_range(
                 if GetForegroundWindow() != foreground || raw.is_empty() {
                     return Err(UNAVAILABLE.into());
                 }
-                if edge_pdf(&walker, &element) {
+                if cursor.is_some() && edge_pdf(&walker, &element, false) {
                     return Ok(Selection::Pdf(Viewer::Edge));
                 }
                 return Ok(Selection::Text(raw.to_string()));

@@ -234,9 +234,12 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             Click-SelectionControl '关闭浮条'
             Start-Sleep -Milliseconds 550
             if (!(Test-ReaderFocus)) { throw 'Lost focus after translation' }
+            $before = [PreviewWindow]::GetClipboardSequenceNumber()
             [Windows.Forms.SendKeys]::SendWait('^%t')
             $handle = Wait-SelectionWindow
             $window = [AutomationElement]::FromHandle($handle)
+            $focus = [AutomationElement]::FocusedElement.Current
+            Write-Host "READER $name shortcut $($focus.ControlType.ProgrammaticName) $($focus.ClassName) $($focus.AutomationId) copied=$($before -ne [PreviewWindow]::GetClipboardSequenceNumber())"
             $null = Wait-FangcunControl '复制译文'
             Start-Sleep -Milliseconds 450
             Click-SelectionControl '原文'
