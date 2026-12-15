@@ -1,2 +1,4 @@
 # SQLx checksums must match when a backup moves between macOS and Windows.
 src-tauri/migrations/*.sql text eol=lf
+
+scripts/fangcun-reading.pdf binary

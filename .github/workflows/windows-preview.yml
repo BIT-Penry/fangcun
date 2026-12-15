@@ -47,7 +47,9 @@ jobs:
           if (!$runtime) { throw "Missing WebView2 runtime after setup" }
           $runtime.VersionInfo.FileVersion
       - name: Exercise the installed app and capture its window
-        timeout-minutes: 4
+        timeout-minutes: 9
+        env:
+          FANGCUN_TEST_READERS: ${{ contains(github.event.head_commit.message, '[readers]') }}
         shell: powershell
         run: ./scripts/windows-preview.ps1
       - uses: actions/upload-artifact@v7

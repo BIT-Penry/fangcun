@@ -228,6 +228,16 @@ try {
     $null = Wait-FangcunControl '方寸划词测试'
     if ([PreviewWindow]::GetClipboardSequenceNumber() -ne $clipboard) { throw 'Clipboard changed' }
     Write-Host 'Mouse selection, source focus, translation result, dismissal, Ctrl+Alt+T and clipboard preservation passed'
+
+    # Only [readers] preview commits send the fixed public English sample to the live service.
+    if ($env:FANGCUN_TEST_READERS -eq 'true') {
+        Click-SelectionControl '关闭浮条'
+        $fixture.Kill()
+        $fixture = $null
+        $handle = $mainHandle
+        $window = [AutomationElement]::FromHandle($handle)
+        . "$PSScriptRoot\windows-readers.ps1"
+    }
 } catch {
     if ($fixture -and !$fixture.HasExited -and $handle -eq $mainHandle) {
         $handle = $fixture.MainWindowHandle
