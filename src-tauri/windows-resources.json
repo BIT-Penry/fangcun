@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../output/release/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    }
+  }
+}

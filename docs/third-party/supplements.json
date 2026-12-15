@@ -222,5 +222,14 @@
       "unic-ident-copyright.txt"
     ],
     "selectedLicense": "MIT"
+  },
+  "cargo: webview2-com@0.38.2": {
+    "files": ["webview2-rs.txt"]
+  },
+  "cargo: webview2-com-macros@0.8.1": {
+    "files": ["webview2-rs.txt"]
+  },
+  "cargo: webview2-com-sys@0.38.2": {
+    "files": ["webview2-rs.txt"]
   }
 }

@@ -28,12 +28,25 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
+      - run: cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+      - run: node scripts/release-notices.mjs x86_64-pc-windows-msvc
       - id: build
-        run: pnpm tauri build --ci
+        run: |
+          $review = Get-Content output/release/notice-review.json -Raw | ConvertFrom-Json
+          if ($review.missingLicenseFiles.Count) { throw "Missing notices: $($review.missingLicenseFiles)" }
+          pnpm tauri build --ci --config src-tauri/windows-resources.json
       - uses: actions/upload-artifact@v7
         with:
           name: Fangcun-Windows-x64-preview
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows-notices
+          path: |
+            output/release/THIRD_PARTY_NOTICES.txt
+            output/release/notice-review.json
           if-no-files-found: error
           retention-days: 7
       - name: Install the preview and verify WebView2
@@ -43,6 +56,10 @@ jobs:
           $installer = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\Fangcun" -PassThru -Wait
           if ($installer.ExitCode -ne 0) { throw "Installer failed ($($installer.ExitCode))" }
           Get-Item "$env:RUNNER_TEMP\Fangcun\fangcun.exe"
+          foreach ($file in 'LICENSE', 'output/release/THIRD_PARTY_NOTICES.txt') {
+            $installed = Join-Path "$env:RUNNER_TEMP\Fangcun" (Split-Path $file -Leaf)
+            if ((Get-FileHash $installed).Hash -ne (Get-FileHash $file).Hash) { throw "Incorrect bundled $file" }
+          }
           $runtime = Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue
           if (!$runtime) { throw "Missing WebView2 runtime after setup" }
           $runtime.VersionInfo.FileVersion
