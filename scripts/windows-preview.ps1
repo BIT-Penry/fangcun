@@ -26,7 +26,15 @@ function Wait-FangcunControl([string]$name) {
 
 function Invoke-FangcunControl([string]$name) {
     $element = Wait-FangcunControl $name
-    $element.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    $pattern = $null
+    # WebView2 exposes aria-pressed buttons such as the translation engine as toggles.
+    if ($element.TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($element.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Toggle()
+    } else {
+        throw "Cannot activate control: $name"
+    }
 }
 
 function Save-FangcunWindow([string]$name) {
