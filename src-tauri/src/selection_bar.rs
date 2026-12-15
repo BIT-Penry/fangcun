@@ -84,6 +84,8 @@ pub struct SelectionBarState {
     shortcut_active: AtomicBool,
     #[cfg(windows)]
     shortcut_pending: AtomicBool,
+    #[cfg(windows)]
+    source: Mutex<Option<(isize, u32)>>,
     trigger_instant: AtomicBool,
     unwrap_pdf: AtomicBool,
     engine_fast: AtomicBool,
@@ -100,6 +102,8 @@ impl Default for SelectionBarState {
             shortcut_active: AtomicBool::new(false),
             #[cfg(windows)]
             shortcut_pending: AtomicBool::new(false),
+            #[cfg(windows)]
+            source: Mutex::new(None),
             trigger_instant: AtomicBool::new(false),
             unwrap_pdf: AtomicBool::new(true),
             engine_fast: AtomicBool::new(false),

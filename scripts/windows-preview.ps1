@@ -196,10 +196,12 @@ try {
     $null = Wait-FangcunControl '复制译文'
     $null = Wait-FangcunControl '方寸划词测试'
     Save-FangcunWindow '11-selection-result'
+    Write-Host "Source focused before dismissal: $([PreviewWindow]::GetForegroundWindow() -eq $fixture.MainWindowHandle)"
     Invoke-FangcunControl '关闭浮条'
     Start-Sleep -Milliseconds 500
     if ([PreviewWindow]::IsWindowVisible($handle)) { throw 'Selection did not close' }
     if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Fixture lost focus after close' }
+    Write-Host 'Selection dismissed, source still focused'
     [Windows.Forms.SendKeys]::SendWait('^a')
     Start-Sleep -Milliseconds 200
     [Windows.Forms.SendKeys]::SendWait('^%t')

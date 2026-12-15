@@ -1,5 +1,6 @@
+use tauri::Manager;
 use windows::Win32::{
-    Foundation::POINT,
+    Foundation::{HWND, POINT},
     System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED,
@@ -10,8 +11,9 @@ use windows::Win32::{
         },
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON},
         WindowsAndMessaging::{
-            GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, ShowWindow,
-            WindowFromPoint, GA_ROOT, SW_HIDE, SW_SHOWNOACTIVATE,
+            GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+            SetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT, SWP_HIDEWINDOW,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         },
     },
 };
@@ -26,11 +28,40 @@ pub(super) fn escape_down() -> bool {
 
 pub(super) fn set_visible(window: &tauri::WebviewWindow, visible: bool) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|_| "无法定位划词浮窗")?;
-    // Show without taking focus or clearing the source application's selection.
+    let state = window.state::<super::SelectionBarState>();
+    let mut source = state.source.lock().map_err(|_| "无法记录选区窗口")?;
     unsafe {
-        let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        let active = GetForegroundWindow();
+        let mut pid = 0;
+        if visible {
+            if GetWindowThreadProcessId(active, Some(&mut pid)) != 0 && pid != std::process::id() {
+                *source = Some((active.0 as isize, pid));
+            }
+        } else if let Some((handle, original_pid)) = source.take() {
+            // WebView2 may activate the panel when a button is invoked. Never override an app switch.
+            let previous = HWND(handle as _);
+            if active == hwnd
+                && GetWindowThreadProcessId(previous, Some(&mut pid)) != 0
+                && pid == original_pid
+                && IsWindowVisible(previous).as_bool()
+                && !IsIconic(previous).as_bool()
+            {
+                let _ = SetForegroundWindow(previous);
+            }
+        }
+        drop(source);
+        // SW_HIDE can activate another window. Keep the foreground unchanged in both directions.
+        let flags = SWP_NOACTIVATE
+            | SWP_NOMOVE
+            | SWP_NOSIZE
+            | SWP_NOZORDER
+            | if visible {
+                SWP_SHOWWINDOW
+            } else {
+                SWP_HIDEWINDOW
+            };
+        SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).map_err(|_| "无法切换划词浮窗".into())
     }
-    Ok(())
 }
 
 const UNAVAILABLE: &str = "未读取到选中文字。请在支持取词的应用中选择文本，或复制后点击粘贴。";
