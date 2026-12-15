@@ -62,6 +62,8 @@ try {
     }
     if ($handle -eq [IntPtr]::Zero) { throw 'Fangcun window did not appear' }
     $window = [AutomationElement]::FromHandle($handle)
+    # Keep the pointer off the tool tiles so hover hints do not cover the preview.
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(2, 2)
     Invoke-FangcunControl '跳过'
     $null = Wait-FangcunControl '添加资料'
     Save-FangcunWindow '01-home'
@@ -78,6 +80,28 @@ try {
     $inputBox.GetCurrentPattern([ValuePattern]::Pattern).SetValue('颜色')
     $null = Wait-FangcunControl '打开工具 颜色工具'
     Save-FangcunWindow '04-search'
+
+    Invoke-FangcunControl '关闭搜索'
+    Invoke-FangcunControl '打开二维码'
+    $qr = Wait-FangcunControl '二维码内容'
+    $qr.GetCurrentPattern([ValuePattern]::Pattern).SetValue('方寸 Windows 预览')
+    $null = Wait-FangcunControl '生成的二维码'
+    Save-FangcunWindow '05-qr'
+
+    Invoke-FangcunControl '工具箱'
+    Invoke-FangcunControl '打开翻译'
+    Invoke-FangcunControl '跳过'
+    Invoke-FangcunControl '有道极速'
+    $null = Wait-FangcunControl '无需 API Key'
+    Save-FangcunWindow '06-translation'
+
+    Invoke-FangcunControl '设置'
+    $null = Wait-FangcunControl '默认浏览器'
+    Save-FangcunWindow '07-settings'
+    Invoke-FangcunControl '智能服务'
+    Invoke-FangcunControl '跳过'
+    $null = Wait-FangcunControl '尚未配置 AI 服务'
+    Save-FangcunWindow '08-ai'
 } catch {
     if ($window -and !$app.HasExited) { Save-FangcunWindow 'failure' }
     throw
