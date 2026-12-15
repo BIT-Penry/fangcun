@@ -70,11 +70,13 @@ function Select-ReaderLine($line) {
     try {
         Start-Sleep -Milliseconds 120
         for ($i = 1; $i -le 15; $i++) {
-            $x = $line.Right - [int](($line.Width - 1) * $i / 15)
+            $x = $line.Right - [int](($line.Width + 5) * $i / 15)
             [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($x, $y)
             [PreviewWindow]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
             Start-Sleep -Milliseconds 32
         }
+        # Give PDF viewers time to update the selection before releasing the first glyph.
+        Start-Sleep -Milliseconds 250
     } finally { [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 }
 
@@ -87,16 +89,23 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         $item = Get-Item $exe
         Write-Host "READER $name version=$($item.VersionInfo.ProductVersion)"
         if ($name -eq 'sumatra') {
-            $arguments = @('-zoom', '"fit width"', ('"' + $file + '"'))
+            $arguments = @('"' + $file + '"')
         } else {
             $arguments = @('--no-first-run','--no-default-browser-check','--start-maximized',
                 "--user-data-dir=$env:RUNNER_TEMP\profile-$name",([uri]$file).AbsoluteUri)
         }
-        $null = Start-Process -FilePath $item.FullName -ArgumentList $arguments
+        $process = Start-Process -FilePath $item.FullName -ArgumentList $arguments -PassThru
+        $reader = $null
         for ($i = 0; $i -lt 50; $i++) {
             Start-Sleep -Milliseconds 300
-            $reader = Get-Process -Name $item.BaseName -ErrorAction SilentlyContinue |
-                Where-Object { $_.MainWindowTitle -match 'fangcun[ -]reading' } | Select-Object -First 1
+            if ($name -eq 'sumatra') {
+                # The portable viewer can show only its app name in the window title.
+                $process.Refresh()
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $reader = $process }
+            } else {
+                $reader = Get-Process -Name $item.BaseName -ErrorAction SilentlyContinue |
+                    Where-Object { $_.MainWindowTitle -match 'fangcun[ -]reading' } | Select-Object -First 1
+            }
             if ($reader) { break }
         }
         if (!$reader) { throw 'Sample window did not open' }
@@ -112,13 +121,22 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         }
         if ($line.Width -lt 200 -or $line.Height -lt 5) { throw 'Sample line not visible' }
         $stage = 'selection'
-        Select-ReaderLine $line
-        Start-Sleep -Milliseconds 900
-        Get-ReaderCapture "$name-selected"
-        $handle = Get-SelectionWindow
-        if ($handle -eq [IntPtr]::Zero) {
-            Start-Sleep -Milliseconds 1100
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            if ($attempt -eq 2) {
+                Write-Host "READER $name no bar on first drag, reselecting"
+                $mode = 'second-drag'
+                if ([PreviewWindow]::GetForegroundWindow() -ne $readerHandle) { throw 'Lost source focus' }
+                [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(($line.Right + 22), $line.Top)
+                [PreviewWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 110
+                [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 650
+            }
+            Select-ReaderLine $line
+            Start-Sleep -Milliseconds 2000
+            Get-ReaderCapture "$name-selected-$attempt"
             $handle = Get-SelectionWindow
+            if ($handle -ne [IntPtr]::Zero) { break }
         }
         if ($handle -eq [IntPtr]::Zero) {
             if ([PreviewWindow]::GetForegroundWindow() -ne $readerHandle) { throw 'Lost source focus' }
@@ -128,14 +146,35 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             $handle = Wait-SelectionWindow
         }
         $window = [AutomationElement]::FromHandle($handle)
-        if ($mode -eq 'drag') { Click-SelectionControl '翻译' }
-        $stage = 'read source'
-        $null = Wait-FangcunControl '原文'
-        Click-SelectionControl '原文'
-        $null = Wait-FangcunControl '收起原文'
+        Start-Sleep -Milliseconds 450
+        if ($mode -ne 'shortcut') {
+            Click-SelectionControl '翻译'
+        } elseif ($window.FindFirst([TreeScope]::Descendants, [PropertyCondition]::new([AutomationElement]::NameProperty, '粘贴并翻译'))) {
+            # Manual fallback is a separate diagnostic. Never count it as direct selection.
+            Get-ReaderCapture "$name-no-selection"
+            $stage = 'manual copy'
+            Click-SelectionControl '关闭浮条'
+            Start-Sleep -Milliseconds 550
+            if ([PreviewWindow]::GetForegroundWindow() -ne $readerHandle) { throw 'Lost source focus' }
+            $before = [PreviewWindow]::GetClipboardSequenceNumber()
+            [Windows.Forms.SendKeys]::SendWait('^c')
+            Start-Sleep -Milliseconds 500
+            if ([PreviewWindow]::GetClipboardSequenceNumber() -eq $before -or
+                [Windows.Forms.Clipboard]::GetText().Trim() -cne $sampleText) { throw 'Copy did not match the public sample' }
+            $mode = 'manual-paste'
+            [Windows.Forms.SendKeys]::SendWait('^%t')
+            $handle = Wait-SelectionWindow
+            $window = [AutomationElement]::FromHandle($handle)
+            Start-Sleep -Milliseconds 550
+            Click-SelectionControl '粘贴并翻译'
+        }
         $stage = 'live translation'
         $null = Wait-FangcunControl '复制译文'
-        Start-Sleep -Milliseconds 400
+        Start-Sleep -Milliseconds 450
+        $stage = 'read source'
+        Click-SelectionControl '原文'
+        $null = Wait-FangcunControl '收起原文'
+        Start-Sleep -Milliseconds 450
         $textType = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Text)
         $visible = $window.FindAll([TreeScope]::Descendants, $textType) | ForEach-Object { $_.Current.Name }
         $words = ($visible -join ' ') -replace '\s+', ' '
@@ -144,6 +183,7 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         Get-ReaderCapture "$name-result"
         if (!$words.Contains($sampleText)) { throw 'Source did not match the two sentences' }
         if ($zh -notmatch '东' -or $zh -notmatch '西') { throw 'Chinese translation needs inspection' }
+        if ($mode -eq 'manual-paste') { throw 'Only manual paste translated the sample' }
         Write-Host "READER $name PASS $mode"
     } catch {
         Write-Warning "READER $name FAILED at $stage ($mode) $($_.Exception.Message)"
@@ -165,16 +205,38 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
 $failed = [Collections.Generic.List[string]]::new()
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-Test-Reader 'chrome' $chrome $sampleHtml
-Test-Reader 'edge' $edge $sampleHtml
-Test-Reader 'chrome-pdf' $chrome $samplePdf
-Test-Reader 'edge-pdf' $edge $samplePdf
-
 $zip = "$env:RUNNER_TEMP\sumatra.zip"
 curl.exe -fsSL --max-time 55 -o $zip 'https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.zip'
 if ($LASTEXITCODE -ne 0 -or (Get-FileHash $zip).Hash -ne '98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544') {
     throw 'Could not verify the portable SumatraPDF package'
 }
 Expand-Archive $zip "$env:RUNNER_TEMP\sumatra"
-Test-Reader 'sumatra' "$env:RUNNER_TEMP\sumatra\SumatraPDF-3.6.1-64.exe" $samplePdf
+$sumatra = "$env:RUNNER_TEMP\sumatra\SumatraPDF-3.6.1-64.exe"
+
+# Restart the test app between readers so the same sample never hits its in-memory cache.
+foreach ($test in @(
+    @('chrome', $chrome, $sampleHtml),
+    @('edge', $edge, $sampleHtml),
+    @('chrome-pdf', $chrome, $samplePdf),
+    @('edge-pdf', $edge, $samplePdf),
+    @('sumatra', $sumatra, $samplePdf)
+)) {
+    if ($test[0] -ne 'chrome') {
+        $app.Kill()
+        $app.WaitForExit()
+        $app = Start-Process "$env:RUNNER_TEMP\Fangcun\fangcun.exe" -PassThru
+        for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+            if ($app.HasExited) { throw 'Fangcun exited on restart' }
+            $mainHandle = $app.MainWindowHandle
+            if ($mainHandle -ne [IntPtr]::Zero) { break }
+        }
+        if ($mainHandle -eq [IntPtr]::Zero) { throw 'Missing Fangcun window on restart' }
+        $handle = $mainHandle
+        $window = [AutomationElement]::FromHandle($handle)
+        Start-Sleep -Milliseconds 900
+    }
+    Test-Reader @test
+}
 if ($failed.Count) { throw "Reader checks failed: $($failed -join ', ')" }
