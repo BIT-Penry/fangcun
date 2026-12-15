@@ -66,13 +66,16 @@ function Select-SampleText([string]$name) {
     $rect = (Wait-FangcunControl $name).Current.BoundingRectangle
     if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Fixture lost focus' }
     $y = [int]($rect.Top + $rect.Height / 2)
-    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int]$rect.Left + 5, $y)
+    # The first ten pixels are WPF padding. Begin inside the editor, after the text.
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int]$rect.Left + 220, $y)
+    Start-Sleep -Milliseconds 120
     [PreviewWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     try {
         Start-Sleep -Milliseconds 180
-        foreach ($offset in 40, 85, 130, 175, 220) {
+        foreach ($offset in 175, 130, 85, 40, 12) {
             [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int]$rect.Left + $offset, $y)
-            Start-Sleep -Milliseconds 50
+            [PreviewWindow]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 75
         }
     } finally {
         [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
@@ -175,9 +178,12 @@ try {
     if ((Get-SelectionWindow) -ne [IntPtr]::Zero) { throw 'Unexpected bar for password field' }
     Write-Host 'Password exclusion passed'
     Select-SampleText 'Sample text'
+    Start-Sleep -Milliseconds 250
     $sample = Wait-FangcunControl 'Sample text'
     $ranges = $sample.GetCurrentPattern([TextPattern]::Pattern).GetSelection()
-    if ($ranges.Length -ne 1 -or $ranges[0].GetText(-1).Trim() -ne '方寸划词测试') { throw 'Incomplete sample selection' }
+    if ($ranges.Length -ne 1) { throw "Expected one sample selection, got $($ranges.Length)" }
+    $length = $ranges[0].GetText(-1).Trim().Length
+    if ($ranges[0].GetText(-1).Trim() -ne '方寸划词测试') { throw "Incomplete sample selection ($length characters)" }
     Write-Host 'External UI Automation text selection confirmed'
     $handle = Wait-SelectionWindow
     $window = [AutomationElement]::FromHandle($handle)
@@ -194,6 +200,8 @@ try {
     Start-Sleep -Milliseconds 500
     if ([PreviewWindow]::IsWindowVisible($handle)) { throw 'Selection did not close' }
     if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Fixture lost focus after close' }
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    Start-Sleep -Milliseconds 200
     [Windows.Forms.SendKeys]::SendWait('^%t')
     $handle = Wait-SelectionWindow
     $window = [AutomationElement]::FromHandle($handle)
