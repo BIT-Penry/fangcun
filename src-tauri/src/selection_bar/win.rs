@@ -12,8 +12,8 @@ use windows::Win32::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON},
         WindowsAndMessaging::{
             GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT, SWP_HIDEWINDOW,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            SetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT, HWND_TOPMOST,
+            SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         },
     },
 };
@@ -26,41 +26,59 @@ pub(super) fn escape_down() -> bool {
     unsafe { GetAsyncKeyState(VK_ESCAPE.0.into()) < 0 }
 }
 
+// WebView2 may focus the bar as it processes a click. Only return focus if we still own it.
+pub(super) fn restore_focus(window: &tauri::WebviewWindow) {
+    let state = window.state::<super::SelectionBarState>();
+    let Some((handle, original_pid)) = state.source.lock().ok().and_then(|source| *source) else {
+        return;
+    };
+    let Ok(bar) = window.hwnd() else { return };
+    let previous = HWND(handle as _);
+    let mut pid = 0;
+    unsafe {
+        if GetForegroundWindow() == bar
+            && GetWindowThreadProcessId(previous, Some(&mut pid)) != 0
+            && pid == original_pid
+            && IsWindowVisible(previous).as_bool()
+            && !IsIconic(previous).as_bool()
+        {
+            let _ = SetForegroundWindow(previous);
+        }
+    }
+}
+
 pub(super) fn set_visible(window: &tauri::WebviewWindow, visible: bool) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|_| "无法定位划词浮窗")?;
     let state = window.state::<super::SelectionBarState>();
-    let mut source = state.source.lock().map_err(|_| "无法记录选区窗口")?;
-    unsafe {
+    if !visible {
+        restore_focus(window);
+    }
+    let source = unsafe {
         let active = GetForegroundWindow();
         let mut pid = 0;
-        if visible {
-            if GetWindowThreadProcessId(active, Some(&mut pid)) != 0 && pid != std::process::id() {
-                *source = Some((active.0 as isize, pid));
-            }
-        } else if let Some((handle, original_pid)) = source.take() {
-            // WebView2 may activate the panel when a button is invoked. Never override an app switch.
-            let previous = HWND(handle as _);
-            if active == hwnd
-                && GetWindowThreadProcessId(previous, Some(&mut pid)) != 0
-                && pid == original_pid
-                && IsWindowVisible(previous).as_bool()
-                && !IsIconic(previous).as_bool()
-            {
-                let _ = SetForegroundWindow(previous);
-            }
-        }
-        drop(source);
-        // SW_HIDE can activate another window. Keep the foreground unchanged in both directions.
-        let flags = SWP_NOACTIVATE
-            | SWP_NOMOVE
-            | SWP_NOSIZE
-            | SWP_NOZORDER
-            | if visible {
-                SWP_SHOWWINDOW
-            } else {
-                SWP_HIDEWINDOW
-            };
-        SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).map_err(|_| "无法切换划词浮窗".into())
+        (visible
+            && GetWindowThreadProcessId(active, Some(&mut pid)) != 0
+            && pid != std::process::id())
+        .then_some((active.0 as isize, pid))
+    };
+    *state.source.lock().map_err(|_| "无法记录选区窗口")? = source;
+    // Keep the non-activating panel above the source even when it is itself always on top.
+    let (order, flags) = if visible {
+        (Some(HWND_TOPMOST), SWP_SHOWWINDOW)
+    } else {
+        (None, SWP_HIDEWINDOW | SWP_NOZORDER)
+    };
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            order,
+            0,
+            0,
+            0,
+            0,
+            flags | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+        .map_err(|_| "无法切换划词浮窗".into())
     }
 }
 

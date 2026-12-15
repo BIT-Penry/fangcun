@@ -256,7 +256,9 @@ fn dismiss(app: &AppHandle) {
         };
         let _ = window.emit("selection-bar-reset", payload);
         #[cfg(windows)]
-        let _ = win::set_visible(&window, false);
+        let _ = app.run_on_main_thread(move || {
+            let _ = win::set_visible(&window, false);
+        });
         #[cfg(not(windows))]
         let _ = window.hide();
     }
@@ -487,6 +489,8 @@ pub async fn selection_bar_action(
             }
         }
     }
+    #[cfg(windows)]
+    let _ = app.run_on_main_thread(move || win::restore_focus(&window));
     Ok(text)
 }
 

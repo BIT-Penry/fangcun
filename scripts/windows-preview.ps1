@@ -82,6 +82,21 @@ function Select-SampleText([string]$name) {
     }
 }
 
+function Click-SelectionControl([string]$name) {
+    $rect = (Wait-FangcunControl $name).Current.BoundingRectangle
+    $point = [Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
+    if (!$window.Current.BoundingRectangle.Contains($point.X, $point.Y)) { throw 'Button outside selection window' }
+    [Windows.Forms.Cursor]::Position = $point
+    Start-Sleep -Milliseconds 90
+    [PreviewWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 120
+    } finally {
+        [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    }
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(2, 2)
+}
+
 function Get-SelectionWindow {
     $hwnd = [PreviewWindow]::FindWindow([IntPtr]::Zero, '方寸 · 划词浮条')
     if ($hwnd -eq [IntPtr]::Zero -or ![PreviewWindow]::IsWindowVisible($hwnd)) { return [IntPtr]::Zero }
@@ -192,15 +207,17 @@ try {
     if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Selection stole focus' }
 
     # Same-language fast translation returns locally, without depending on a network provider.
-    Invoke-FangcunControl '翻译'
+    Click-SelectionControl '翻译'
     $null = Wait-FangcunControl '复制译文'
     $null = Wait-FangcunControl '方寸划词测试'
     Save-FangcunWindow '11-selection-result'
-    Write-Host "Source focused before dismissal: $([PreviewWindow]::GetForegroundWindow() -eq $fixture.MainWindowHandle)"
-    Invoke-FangcunControl '关闭浮条'
+    $beforeClose = [PreviewWindow]::GetForegroundWindow()
+    Write-Host "Focused after translation: source=$($beforeClose -eq $fixture.MainWindowHandle) bar=$($beforeClose -eq $handle) main=$($beforeClose -eq $mainHandle)"
+    Click-SelectionControl '关闭浮条'
     Start-Sleep -Milliseconds 500
     if ([PreviewWindow]::IsWindowVisible($handle)) { throw 'Selection did not close' }
-    if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Fixture lost focus after close' }
+    $afterClose = [PreviewWindow]::GetForegroundWindow()
+    if ($afterClose -ne $fixture.MainWindowHandle) { throw "Fixture lost focus after close: bar=$($afterClose -eq $handle) main=$($afterClose -eq $mainHandle)" }
     Write-Host 'Selection dismissed, source still focused'
     [Windows.Forms.SendKeys]::SendWait('^a')
     Start-Sleep -Milliseconds 200
