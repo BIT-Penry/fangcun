@@ -11,6 +11,9 @@ using System.Runtime.InteropServices;
 public static class PreviewWindow {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 }
 '@
 
@@ -55,6 +58,41 @@ function Save-FangcunWindow([string]$name) {
     } finally {
         $image.Dispose()
     }
+}
+
+function Select-SampleText([string]$name) {
+    $rect = (Wait-FangcunControl $name).Current.BoundingRectangle
+    if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Fixture lost focus' }
+    $y = [int]($rect.Top + $rect.Height / 2)
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int]$rect.Left + 5, $y)
+    [PreviewWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 180
+        foreach ($offset in 40, 85, 130, 175, 220) {
+            [Windows.Forms.Cursor]::Position = [Drawing.Point]::new([int]$rect.Left + $offset, $y)
+            Start-Sleep -Milliseconds 50
+        }
+    } finally {
+        [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    }
+}
+
+function Get-SelectionWindow {
+    $condition = [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, [int]$app.Id)
+    foreach ($candidate in [AutomationElement]::RootElement.FindAll([TreeScope]::Children, $condition)) {
+        $hwnd = [IntPtr]$candidate.Current.NativeWindowHandle
+        if ($hwnd -ne $mainHandle -and [PreviewWindow]::IsWindowVisible($hwnd)) { return $hwnd }
+    }
+    return [IntPtr]::Zero
+}
+
+function Wait-SelectionWindow {
+    for ($i = 0; $i -lt 60; $i++) {
+        $hwnd = Get-SelectionWindow
+        if ($hwnd -ne [IntPtr]::Zero) { return $hwnd }
+        Start-Sleep -Milliseconds 200
+    }
+    throw 'No visible selection window'
 }
 
 $outputDir = (New-Item -ItemType Directory -Force -Path 'output/playwright/windows').FullName
@@ -102,6 +140,12 @@ try {
     Invoke-FangcunControl '有道极速'
     $null = Wait-FangcunControl '无需 API Key'
     Save-FangcunWindow '06-translation'
+    Invoke-FangcunControl '划词设置'
+    Invoke-FangcunControl '开启划词快捷键'
+    $null = Wait-FangcunControl '关闭划词快捷键'
+    Invoke-FangcunControl '启用划词浮条'
+    Start-Sleep -Milliseconds 650
+    Save-FangcunWindow '09-selection-settings'
 
     Invoke-FangcunControl '设置'
     $null = Wait-FangcunControl '默认浏览器'
@@ -110,9 +154,49 @@ try {
     Invoke-FangcunControl '跳过'
     $null = Wait-FangcunControl '尚未配置 AI 服务'
     Save-FangcunWindow '08-ai'
+
+    $mainHandle = $handle
+    $fixture = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList '-NoProfile', '-STA', '-File', "$PSScriptRoot\windows-selection-fixture.ps1"
+    for ($i = 0; $i -lt 60; $i++) {
+        $fixture.Refresh()
+        if ($fixture.HasExited) { throw 'Fixture exited early' }
+        if ($fixture.MainWindowHandle -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $window = [AutomationElement]::FromHandle($fixture.MainWindowHandle)
+    Start-Sleep -Milliseconds 500
+    $clipboard = [PreviewWindow]::GetClipboardSequenceNumber()
+    Select-SampleText 'Password field'
+    Start-Sleep -Milliseconds 850
+    if ((Get-SelectionWindow) -ne [IntPtr]::Zero) { throw 'Unexpected bar for password field' }
+    Write-Host 'Password exclusion passed'
+    Select-SampleText 'Sample text'
+    $handle = Wait-SelectionWindow
+    $window = [AutomationElement]::FromHandle($handle)
+    $null = Wait-FangcunControl '查词'
+    Save-FangcunWindow '10-selection-pill'
+    if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Selection stole focus' }
+
+    # Same-language fast translation returns locally, without depending on a network provider.
+    Invoke-FangcunControl '翻译'
+    $null = Wait-FangcunControl '复制译文'
+    $null = Wait-FangcunControl '方寸划词测试'
+    Save-FangcunWindow '11-selection-result'
+    Invoke-FangcunControl '关闭浮条'
+    Start-Sleep -Milliseconds 500
+    if ([PreviewWindow]::IsWindowVisible($handle)) { throw 'Selection did not close' }
+    if ([PreviewWindow]::GetForegroundWindow() -ne $fixture.MainWindowHandle) { throw 'Fixture lost focus after close' }
+    [Windows.Forms.SendKeys]::SendWait('^%t')
+    $handle = Wait-SelectionWindow
+    $window = [AutomationElement]::FromHandle($handle)
+    $null = Wait-FangcunControl '复制译文'
+    $null = Wait-FangcunControl '方寸划词测试'
+    if ([PreviewWindow]::GetClipboardSequenceNumber() -ne $clipboard) { throw 'Clipboard changed' }
+    Write-Host 'Mouse selection, source focus, translation result, dismissal, Ctrl+Alt+T and clipboard preservation passed'
 } catch {
-    if ($window -and !$app.HasExited) { Save-FangcunWindow 'failure' }
+    if ($window -and !$app.HasExited -and (!$fixture -or $handle -ne $mainHandle)) { Save-FangcunWindow 'failure' }
     throw
 } finally {
+    if ($fixture -and !$fixture.HasExited) { $fixture.Kill() }
     if (!$app.HasExited) { $app.Kill() }
 }
