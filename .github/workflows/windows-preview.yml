@@ -46,11 +46,10 @@ jobs:
           $runtime = Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue
           if (!$runtime) { throw "Missing WebView2 runtime after setup" }
           $runtime.VersionInfo.FileVersion
-      - name: Capture the running app in WebView2
+      - name: Exercise the installed app and capture its window
         timeout-minutes: 4
-        run: |
-          npm install --prefix scripts --ignore-scripts --no-save --no-package-lock playwright-core@1.58.2
-          node scripts/windows-preview.mjs
+        shell: powershell
+        run: ./scripts/windows-preview.ps1
       - uses: actions/upload-artifact@v7
         if: "!cancelled() && hashFiles('output/playwright/windows/*.png') != ''"
         with:
