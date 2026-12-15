@@ -24,7 +24,7 @@ use windows::{
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
                 KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
-                VK_SHIFT,
+                VK_SHIFT, VK_T,
             },
             WindowsAndMessaging::{
                 GetGUIThreadInfo, GetWindowTextW, GetWindowThreadProcessId, GUITHREADINFO,
@@ -112,7 +112,12 @@ impl Drop for SavedFormat {
 }
 
 fn snapshot(owner: HWND) -> Option<(u32, Vec<SavedFormat>)> {
-    let _lock = Clipboard::open(owner)?;
+    let _lock = (0..6).find_map(|attempt| {
+        if attempt != 0 {
+            sleep(Duration::from_millis(10));
+        }
+        Clipboard::open(owner)
+    })?;
     let mut saved = Vec::new();
     let mut budget = 16 * 1024 * 1024usize;
     let mut format = 0;
@@ -204,10 +209,18 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     }
 }
 
-pub(super) fn copy_selection(viewer: Viewer, source: HWND, owner: HWND) -> Option<String> {
+pub(super) fn copy_selection(
+    viewer: Viewer,
+    source: HWND,
+    owner: HWND,
+    shortcut: bool,
+) -> Result<String, &'static str> {
+    const INTERRUPTED: &str = "取词期间焦点或操作发生变化，请重新选中 PDF 文字。";
+    const CHANGED: &str = "剪贴板已被其他操作更新，已停止取词。";
+    const NOT_COPIED: &str = "PDF 阅读器未复制出文字，请重新选择或手动粘贴。";
     let process = pid(source);
-    let focus = focused_window()?;
-    let exe = executable(process)?;
+    let focus = focused_window().ok_or(INTERRUPTED)?;
+    let exe = executable(process).ok_or(super::UNAVAILABLE)?;
     match viewer {
         Viewer::Edge if exe == "msedge.exe" => {}
         Viewer::Sumatra
@@ -217,7 +230,7 @@ pub(super) fn copy_selection(viewer: Viewer, source: HWND, owner: HWND) -> Optio
                     window_class(focus).as_str(),
                     "SUMATRA_PDF_FRAME" | "SUMATRA_PDF_CANVAS"
                 ) => {}
-        _ => return None,
+        _ => return Err(super::UNAVAILABLE),
     }
     let still_focused = || {
         external_window() == Some(source)
@@ -225,21 +238,32 @@ pub(super) fn copy_selection(viewer: Viewer, source: HWND, owner: HWND) -> Optio
             && pid(source) == process
     };
     let modifiers_down = || {
-        [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_C]
+        [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_C, VK_T]
             .iter()
             .any(|k| (unsafe { GetAsyncKeyState(k.0.into()) }) < 0)
     };
     // Ctrl+Alt+T is delivered on key-down. Never release the user's own keys.
-    for _ in 0..30 {
-        if !modifiers_down() {
-            break;
+    if shortcut {
+        for _ in 0..90 {
+            if !modifiers_down() {
+                break;
+            }
+            if !still_focused() || mouse_down() || escape_down() {
+                return Err(INTERRUPTED);
+            }
+            sleep(Duration::from_millis(10));
         }
-        sleep(Duration::from_millis(10));
+        // Let the reader process key-up before it receives the separate copy gesture.
+        sleep(Duration::from_millis(90));
     }
-    if !still_focused() || modifiers_down() || mouse_down() || escape_down() {
-        return None;
+    if !still_focused() || mouse_down() || escape_down() {
+        return Err(INTERRUPTED);
     }
-    let (before, saved) = snapshot(owner)?;
+    if modifiers_down() {
+        return Err("请先松开快捷键，再尝试取词。");
+    }
+    let (before, saved) = snapshot(owner)
+        .ok_or("剪贴板正忙或含有无法安全还原的内容。可复制文字后在下方按 Ctrl+V。")?;
     let keys = [
         key(VK_CONTROL, false),
         key(VK_C, false),
@@ -247,14 +271,14 @@ pub(super) fn copy_selection(viewer: Viewer, source: HWND, owner: HWND) -> Optio
         key(VK_CONTROL, true),
     ];
     unsafe {
-        if !still_focused()
-            || modifiers_down()
-            || mouse_down()
-            || escape_down()
-            || GetClipboardSequenceNumber() != before
-            || SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32
-        {
-            return None;
+        if !still_focused() || modifiers_down() || mouse_down() || escape_down() {
+            return Err(INTERRUPTED);
+        }
+        if GetClipboardSequenceNumber() != before {
+            return Err(CHANGED);
+        }
+        if SendInput(&keys, size_of::<INPUT>() as i32) != keys.len() as u32 {
+            return Err("未能在 PDF 阅读器中执行复制，请手动粘贴。");
         }
 
         for _ in 0..50 {
@@ -266,22 +290,46 @@ pub(super) fn copy_selection(viewer: Viewer, source: HWND, owner: HWND) -> Optio
                 continue;
             };
             // SumatraPDF 3.6.1 opens the clipboard with NULL. Edge uses its own window.
-            let from_reader = match GetClipboardOwner() {
-                Ok(window) => pid(window) == process,
-                Err(_) => viewer == Viewer::Sumatra && still_focused(),
-            };
-            if !from_reader {
-                return None;
+            let writer = GetClipboardOwner().ok().map(pid);
+            if !can_restore(viewer, process, writer, still_focused()) {
+                return Err(CHANGED);
             }
             let selection = unicode_text(&lock);
             // Keep the clipboard locked between ownership check and restoration.
             let restored = restore(&lock, saved);
             drop(lock);
-            if !restored || !still_focused() || mouse_down() || escape_down() {
-                return None;
+            if !restored {
+                return Err("未能完整还原剪贴板，请检查剪贴板内容。");
             }
-            return selection;
+            if !still_focused() || mouse_down() || escape_down() {
+                return Err(INTERRUPTED);
+            }
+            return selection.ok_or(NOT_COPIED);
         }
     }
-    None
+    Err(NOT_COPIED)
+}
+
+fn can_restore(viewer: Viewer, source: u32, writer: Option<u32>, focused: bool) -> bool {
+    match writer {
+        Some(id) => id == source,
+        None => viewer == Viewer::Sumatra && focused,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_overwrites_a_different_apps_copy() {
+        for viewer in [Viewer::Edge, Viewer::Sumatra] {
+            assert!(!can_restore(viewer, 10, Some(11), true));
+            assert!(!can_restore(viewer, 10, Some(11), false));
+            assert!(!can_restore(viewer, 10, None, false));
+            assert!(can_restore(viewer, 10, Some(10), true));
+        }
+        assert!(!can_restore(Viewer::Edge, 10, None, true));
+        assert!(can_restore(Viewer::Sumatra, 10, None, true));
+    }
 }

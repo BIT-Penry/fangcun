@@ -182,7 +182,7 @@ impl Reader {
                     .get_webview_window("main")
                     .and_then(|window| window.hwnd().ok())
                     .ok_or(UNAVAILABLE)?;
-                pdf_copy::copy_selection(viewer, foreground, owner).ok_or(UNAVAILABLE)?
+                pdf_copy::copy_selection(viewer, foreground, owner, cursor.is_none())?
             }
         };
         if raw.chars().count() > 8_000 {
