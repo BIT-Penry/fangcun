@@ -1,160 +1,188 @@
-# <img src="src-tauri/icons/icon.png" width="42" align="center" alt=""> 方寸 · Fangcun
+<div align="center">
+  <img src="src-tauri/icons/icon.png" width="88" alt="方寸图标">
+  <h1>方寸 · Fangcun</h1>
+  <p>方寸之间，自有天地。</p>
+  <p><strong>把散在不同浏览器里的书签收在 Mac 上，用你选的浏览器打开。</strong></p>
+  <p>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.0/Fangcun_0.5.0_aarch64.dmg"><strong>下载 v0.5.0 · Apple 芯片 Mac</strong></a>  ·
+    <a href="#安装与升级">安装与升级</a>  ·
+    <a href="docs/usage.md">使用指南</a>  ·
+    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.0">更新日志</a>
+  </p>
+</div>
 
-**方寸之间，自有天地。**
+**“上次那个能从图片里提取配色的网站，叫什么来着？”**
 
-方寸是一款免费开源的 Mac 本地工作台，无需注册。你可以在这里统一管理书签、追踪新论文、为图表配色。
+我经常在 Safari 和 Chrome 之间切换。两个浏览器都能搜书签，可一旦忘了存在哪个浏览器、哪层文件夹，就得挨个找。方寸最早就是为了解决这件事。
 
-**[下载 v0.4.0 · Apple 芯片 Mac（DMG）](https://github.com/BIT-Penry/fangcun/releases/download/v0.4.0/Fangcun_0.4.0_aarch64.dmg)** · [安装与升级](#安装与升级) · [使用指南](docs/usage.md)
+现在，打开「智能寻签」，说说你记得的用途。方寸先在本机找出候选。想让 AI 帮你挑，可以先看一遍候选资料，移除不想发送的条目，再点「确认发送」。
 
-**明明收藏过，到底存在哪个浏览器里了？**
+![从方寸首页进入书签，输入“从图片提取配色的网站”，从两条本地候选中找回 ColorKit](docs/assets/screens/finder.gif)
 
-我平时换着用好几个浏览器。每个都能搜书签，可一旦忘了存在哪儿，就得挨个搜，再翻一层层文件夹。我做方寸，最初就想把书签放在一个地方，自己选用哪个浏览器打开，省得来回同步。
+方寸免费开源，无需注册。除了书签，还能保存提示词和 Agent Skill、追踪 arXiv 论文、翻译和制作图表配色。下方演示使用示例资料，AI 回复、译文和网络检测结果均为模拟数据。
 
-后来，我把常用的提示词和技能也放了进来。现在按 `⌘K` 搜「论文」，就能一起找到收藏的写作指南、润色提示词、阅读技能和图表配色工具。
+[书签与搜索](#书签与搜索) · [论文与简报](#论文与简报) · [工具箱](#工具箱) · [数据与隐私](#数据与隐私) · [参与开发](#参与开发)
 
-![在方寸按 ⌘K 搜索「论文」，选中「论文摘要润色」并按 ⌘C 复制](docs/assets/screens/search.gif)
+## 安装与升级
 
-[书签与提示词](#书签与提示词) · [技能库](#技能库) · [论文追踪](#论文追踪) · [每日简报](#每日简报) · [工具箱](#工具箱) · [论文图表配色](#论文图表配色) · [智能服务](#智能服务)
+- **第一次安装**　下载 [DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.0/Fangcun_0.5.0_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.0/Fangcun_0.5.0_aarch64.app.zip)，按[安装指南](docs/usage.md#安装与升级)核对校验值，将「方寸」拖入「应用程序」。
+- **已安装 v0.4.0**　在「设置 → 关于」检查更新，下载并通过验签后，保存工作再点「安装并重启」。
+- **已安装 v0.3.1 或更早版本**　先在「设置 → 数据与恢复」创建备份，退出应用后手动安装。v0.3.x 的资料会沿用，无需重新导入。更早版本请先查看[旧版数据说明](docs/usage.md#数据保存与联网行为)。
 
-演示使用示例论文和简报，译文、公式识别结果及 AI 回复均为预设内容。
-
-## 书签与提示词
-
-**忘了网站叫什么？** 在「智能寻签」里输入「从图片提取配色的网站」。方寸先在本机查找，你可以补充线索，也可以核对候选后让 AI 精选。
-
-1. **把书签放在一起。** 从各个浏览器分别导出书签 HTML 文件，在「书签 → 导入 HTML」中逐个导入。方寸保留原来的文件夹层级，导入前可以查看重复和无效链接。
-2. **指定打开方式。** 在「设置 → 通用 → 默认浏览器」中选择跟随系统，或指定 Safari、Chrome、Edge、Firefox。这个选择对方寸里的所有书签生效。
-3. **用关键词找回网页。** 比如一篇文章叫《界面的颜色与层次》，简介里写了「配色原则」。按 `⌘K` 搜「配色」就能找到它，点「打开网页」即可。网址、标签和文件夹名也能搜。
-
-以后遇到想留的网页，直接在方寸里「添加书签」，常用的可以置顶到侧栏。方寸独立保存这份收藏，不会改写或自动同步各浏览器里的书签。
+> 当前安装包仅适用于 Apple 芯片 Mac，未经 Apple Developer ID 签名和公证。若系统无法验证开发者，请阅读[首次打开指引](docs/usage.md#首次打开时提示无法验证开发者)。若提示应用已损坏或含有恶意软件，请停止安装。
 
 <details>
-<summary>书签 · 在「学术写作」文件夹里置顶 Zotero</summary>
+<summary>第一次用方寸？看看新版的分步引导</summary>
 
-![从链接列表切换到文件夹，置顶 Zotero，返回全部书签查看常用置顶](docs/assets/screens/bookmark-folders.gif)
+引导会带你进入实际页面。每组默认只出现一次，可勾选「下次仍显示」。在「设置 → 通用」可以重看或关闭引导，也可以单独关闭悬停提示。
+
+![首次进入工具箱，跟随引导认识分类和搜索框](docs/assets/screens/guide.gif)
 
 </details>
 
-提示词可以按标签整理，编辑时自动保存，支持 Markdown 预览。在全局搜索里用 `↑` `↓` 选中提示词或书签，按 `⌘C` 就能复制提示词正文或网页链接。
+## 书签与搜索
+
+1. 从浏览器导出书签 HTML 文件，在「书签 → 导入 HTML」中逐个导入。原来的文件夹层级会保留，导入前可检查重复和无效链接。
+2. 在「设置 → 通用 → 默认浏览器」选择 Safari、Chrome、Edge、Firefox 或跟随系统。以后点开方寸里的书签，就用你选的浏览器。
+3. 按 `⌘K` 搜索书签、提示词、技能、工具和设置。用方向键选中书签或提示词，按 `⌘C` 复制链接或正文。
+
+方寸独立保存导入的书签，不会改写浏览器里的收藏。以后想在不同浏览器之间共用一个链接，直接把它存进方寸即可。
 
 <details>
-<summary>提示词 · 按标签分组，复制「图表检查」正文</summary>
+<summary>全局搜索 · 输入「论文」，直接复制摘要润色提示词</summary>
 
-![将提示词从最近更新切换为按标签分组，复制设计分组里的图表检查指令](docs/assets/screens/prompt-groups.gif)
+![按下 ⌘K，输入论文，用方向键选中论文摘要润色并按 ⌘C 复制](docs/assets/screens/search.gif)
 
 </details>
 
-## 技能库
-
-从 GitHub、Markdown 或 ZIP 导入 Agent Skill，正文、脚本和参考资料一起保存。更新前可以对比正文变化，导入时不会执行脚本。
-
 <details>
-<summary>打开 paper-reader，查看阅读笔记模板并复制正文</summary>
+<summary>常用书签 · 把 Zotero 置顶到侧栏</summary>
 
-![从技能库打开 paper-reader，查看研究问题、方法与证据、局限三个部分并复制正文](docs/assets/screens/skill-reader.gif)
+![在文件夹视图打开学术写作，置顶 Zotero，再回到全部书签](docs/assets/screens/bookmark-folders.gif)
 
 </details>
 
-## 论文追踪
-
-在首页按关键词和学科订阅 arXiv，查看近 1、3、7、14 或 30 天更新的论文。每天首次展开时自动刷新，修订版会重新标为未读。订阅和阅读都无需 AI。
-
-遇到 arXiv 限流时，填写了学科代码的订阅会尝试查看最新一期。打开具体订阅时，如果没有精确匹配，方寸会尝试放宽英文短语，按相关性单独列出最多 5 篇论文。它们不计入未读数，你也可以随时重试完整检索。
-
-**先读摘要，再决定要不要打开 PDF。** 点击「AI 解读」，查看研究问题、方法和贡献。解读保存在本机，值得细读的论文可以直接收藏到书签。
-
-![展开室内导航论文，逐项查看中文解读，再将论文存入书签](docs/assets/screens/paper-reading.gif)
-
 <details>
-<summary>新建订阅 · 用一句话生成英文检索词</summary>
+<summary>提示词 · 按标签整理常用指令，随手复制</summary>
 
-输入「关注移动机器人在室内的视觉导航，排除综述论文」，核对 AI 生成的关键词、排除词和学科代码，选好时间范围，点击「保存并检索」。
-
-![用中文描述研究方向，生成并核对检索条件，查看近 3 天的论文](docs/assets/screens/paper-subscription.gif)
+![切换到按标签分组，复制图表检查提示词](docs/assets/screens/prompt-groups.gif)
 
 </details>
 
-生成检索词时，方寸只向 AI 服务商发送你填写的研究方向。解读时只发送所选论文的标题和摘要。[查看订阅规则与解读重试方法](docs/usage.md#论文追踪)
+<details>
+<summary>技能库 · 打开 paper-reader，查看和复制阅读笔记模板</summary>
 
-## 每日简报
+可以从 GitHub、Markdown 或 ZIP 导入技能。更新前可对比正文变化，导入时不会执行脚本。
 
-在首页按「基模与AI」「具身智能」「低空经济」筛选技术动态。当天的简报可以离线回看，自动刷新和 AI 摘要可在「自定义首页」里开启。
+![从技能库打开 paper-reader，查看研究问题、方法与证据、局限并复制正文](docs/assets/screens/skill-reader.gif)
+
+</details>
+
+## 论文与简报
+
+在首页打开「论文追踪」，按研究方向订阅 arXiv。输入英文关键词和学科代码即可检索，无需 AI。看到感兴趣的标题，展开读摘要，再决定是否打开 PDF 或收藏到书签。
 
 <details>
-<summary>筛选具身智能资讯，收藏文章</summary>
+<summary>新建订阅 · 用中文描述研究方向，生成英文检索词</summary>
 
-![切到具身智能，收藏一篇室内导航文章，再回到全部简报查看收藏标记](docs/assets/screens/daily-brief.gif)
+![在首页新建订阅，生成关键词，排除综述，检索近三天的论文](docs/assets/screens/paper-subscription.gif)
+
+</details>
+
+<details>
+<summary>AI 解读 · 从一篇摘要中读出研究问题、方法和贡献</summary>
+
+解读时只发送所选论文的标题与摘要，同一版本的完整解读会保存在本机。[查看检索规则与重试方法](docs/usage.md#论文追踪)
+
+![展开室内导航论文，查看中文解读，收起后保留一句话结论](docs/assets/screens/paper-reading.gif)
+
+</details>
+
+<details>
+<summary>每日简报 · 筛选具身智能资讯，收藏到书签</summary>
+
+在「自定义首页」中开启简报，可按基模与 AI、具身智能、低空经济筛选，离线也能回看当天的缓存。
+
+![切到具身智能，收藏有关室内导航的文章，再查看全部简报](docs/assets/screens/daily-brief.gif)
 
 </details>
 
 ## 工具箱
 
-在工具箱按 `/` 搜索，点击图钉把常用工具置顶。除了下面的示例，还可以[查看全部 13 个工具](docs/assets/screens/tools.png)。
+[14 个工具](docs/assets/screens/tools.png)可以按用途搜索。按 `/` 输入关键词，只有一个结果时按回车就能打开。常用工具可以置顶。
 
-### 英文翻译
+| 想做的事 | 打开这些工具 |
+| --- | --- |
+| 读外文资料 | 翻译、查词、单词本 |
+| 整理图片和公式 | 文字识别、公式识别、图片处理 |
+| 写作与开发 | 文本处理、Markdown、JSON 工具 |
+| 制图和日常操作 | 颜色工具、二维码、时间转换 |
+| 了解当前网络 | 网速测量、IP 纯净度 |
 
-粘贴英文段落，按 `⌘ Return` 翻译，左右对照阅读。遇到生词，可以选中查词，连同原句一起存进单词本。
+**给论文折线图配色**时，先选主色，切换到柱状图或表格看效果，再打开灰度预览，看看黑白打印时能否分清各组。满意后可以直接复制 Matplotlib 或 LaTeX 代码。
 
-![粘贴介绍正态分布的英文段落，查看逐步显示的中文译文并复制](docs/assets/screens/translation.gif)
-
-### 数学公式识别
-
-拖入公式截图，识别为可编辑的 LaTeX。修改源码时，右侧预览同步更新。核对后可按行内公式、独立公式或 `equation` 环境复制。
-
-![将标准正态分布的密度函数截图转成 LaTeX，把 p(x) 改为 f(x)，预览并复制独立公式](docs/assets/screens/formula.gif)
-
-翻译需要联网，公式识别需要配置支持图片输入的 AI 模型。
-
-### PDF 断行合并
-
-从 PDF 复制的文字经常在句子中间换行。打开「文本处理」，粘贴原文，就能在右侧看到合并后的段落。整个过程在本机完成。
+![在颜色工具里选青绿，切换柱状图、灰度和表格，最后回到折线图](docs/assets/screens/color-palette.gif)
 
 <details>
-<summary>粘贴摘录，合并断行并保留分段</summary>
+<summary>AI 配色 · 保留朱砂主色，给另外三条曲线配冷色</summary>
 
-![打开文本处理，粘贴两段摘录，核对合并后的段落并复制结果](docs/assets/screens/pdf-text.gif)
+![输入配色需求，从三组推荐中选中烟岚，预览并保存到我的色板](docs/assets/screens/ai-palette.gif)
 
 </details>
 
-### 论文图表配色
+<details>
+<summary>翻译 · 按 ⌘ Return 翻译英文段落，复制译文</summary>
 
-选择预设或从图片提取主色，保留主色换一组搭配。在折线图、柱状图或表格中预览，切到灰度检查黑白打印效果，再复制为 Matplotlib 或 LaTeX 代码。
+有道极速无需 API Key。也可以选用自己的 AI 服务，或开启划词浮条，在其他应用里查词和翻译。
 
-![从朱砂切换到青绿，保留主色更换配色，查看柱状图与灰度效果，复制 Matplotlib 配色代码](docs/assets/screens/color-palette.gif)
+![打开翻译工作台，粘贴室内导航的英文段落，查看逐步显示的译文并复制](docs/assets/screens/translation.gif)
 
-#### AI 推荐
+</details>
 
-想保留朱砂色主线，给三条对照曲线换上深浅不同的冷色？在「AI 推荐」里写下需求，选择「保留主色」，就能在图表上逐组试色，选好后保存到「我的色板」。
+<details>
+<summary>文本处理 · 合并从 PDF 复制的断行，保留段落</summary>
 
-![输入配色需求，试用第一组推荐，比较三组折线图效果，最后保存「暮色鸢尾」色板](docs/assets/screens/ai-palette.gif)
+![对比开关前后的英文段落并复制本机处理结果](docs/assets/screens/pdf-text.gif)
 
-配置支持流式输出的 AI 服务后，第一组配色出现时就能试色。[查看图片取色、图表预览与色板导出方法](docs/usage.md#论文图表配色)
+</details>
 
-### 其他工具
+<details>
+<summary>公式识别 · 把截图转成 LaTeX，边修改边预览</summary>
 
-- **图像处理**　提取中英文文字，压缩图片、转换格式，生成和识别二维码。
-- **写作与开发**　预览 Markdown 和数学公式，校验并格式化 JSON。
-- **日常工具**　取色、换算时区、测量网速。
+需在智能服务中选择支持图片输入的模型。
 
-## 智能服务
+![识别正态分布密度函数，把 p(x) 改为 f(x)，预览并复制独立公式](docs/assets/screens/formula.gif)
 
-管理书签、搜索资料、订阅 arXiv 和预览图表配色都不需要 API Key。
+</details>
 
-想让 AI 补充书签简介、解读论文摘要或推荐配色，可以在「设置 → 智能服务」选择服务商，填入自己的 API Key，选好模型后点击「验证并启用」。也可以接入兼容 OpenAI 的接口。[查看服务商与模型配置](docs/usage.md#ai-服务配置)
+<details>
+<summary>网速测量 · 依次查看延迟、下载和上传</summary>
+
+测量会访问 Cloudflare 并消耗网络流量。演示中的数值仅用于说明界面。
+
+![测速表盘依次显示三个阶段，完成后查看延迟与双向带宽](docs/assets/screens/speed.gif)
+
+</details>
+
+<details>
+<summary>IP 纯净度 · 切换节点后，看看公网出口有没有变化</summary>
+
+点「检测本机 IP」才会向 [IPLogs](https://iplogs.com/docs) 发起查询。公网地址默认隐藏。切换节点后留在同一页，点「重新检测」即可比较出口。代理特征分越高，说明代理特征越明显。近期滥用记录单独列出。
+
+使用分流时，方寸和浏览器可能走不同出口。点「用 IP.SB 对照」会打开浏览器，比较前请先核对两边的地址。
+
+![用两组示例数据演示出口变化，地址始终隐藏](docs/assets/screens/ip.gif)
+
+</details>
 
 ## 数据与隐私
 
-在线翻译和 AI 功能会把相关内容发送给所选服务商，第三方服务可能收费。
+- **本机保存**　书签、提示词、技能和单词本可以离线使用。数据库 ZIP 备份不含论文订阅、解读、色板和 AI 凭据。[查看备份范围](docs/usage.md#数据保存与联网行为)
+- **按需联网**　翻译、论文检索、简报和网络检测会访问各自的服务。智能寻签先在本机搜索，确认后才将问题和选定的候选资料发给 AI。
+- **自选模型**　在「设置 → 智能服务」配置服务商，也支持自定义 OpenAI 兼容接口。API Key 保存在 macOS 钥匙串，第三方服务可能收费。[配置方法](docs/usage.md#ai-服务配置)
 
-书签、提示词、技能和单词本都能离线使用，可导出 ZIP 备份。论文订阅、阅读记录、解读和本地色板不包含在数据库备份中。[查看联网范围与备份内容](docs/usage.md#数据保存与联网行为)
+## 参与开发
 
-## 安装与升级
+欢迎[反馈问题或建议](https://github.com/BIT-Penry/fangcun/issues/new/choose)。请先隐藏截图中的私密网址、个人资料和密钥。
 
-当前安装包仅适用于 **Apple 芯片 Mac**。从旧版升级到 v0.4.0 需手动安装。请先在「设置 → 数据与恢复」创建备份，再退出方寸。后续可在「设置 → 关于」检查更新。
-
-1. 从 [GitHub 发布页](https://github.com/BIT-Penry/fangcun/releases/tag/v0.4.0) 下载 DMG，按[安装指南](docs/usage.md#安装与升级)核对文件。
-2. 打开 DMG，将「方寸」拖入「应用程序」，再从那里启动。
-
-> v0.4.0 未经 Apple Developer ID 签名和公证。若 macOS 无法验证开发者，请查看[首次打开指引](docs/usage.md#首次打开时提示无法验证开发者)。若提示应用已损坏或含有恶意软件，请停止安装。
-
-[常用快捷键](docs/usage.md#常用快捷键) · [反馈问题](https://github.com/BIT-Penry/fangcun/issues/new/choose) · [从源码运行](docs/usage.md#从源码运行) · [开发指南](docs/development.md) · [MIT 许可](LICENSE)
+[从源码运行](docs/usage.md#从源码运行) · [开发与测试](docs/development.md) · [常用快捷键](docs/usage.md#常用快捷键) · [MIT 许可](LICENSE)
