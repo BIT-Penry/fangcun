@@ -28,22 +28,36 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --ci
+      - id: build
+        run: pnpm tauri build --ci
       - uses: actions/upload-artifact@v7
         with:
           name: Fangcun-Windows-x64-preview
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
+      - name: Install the preview and verify WebView2
+        timeout-minutes: 5
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          $installer = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\Fangcun" -PassThru -Wait
+          if ($installer.ExitCode -ne 0) { throw "Installer failed ($($installer.ExitCode))" }
+          Get-Item "$env:RUNNER_TEMP\Fangcun\fangcun.exe"
+          $runtime = Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue
+          if (!$runtime) { throw "Missing WebView2 runtime after setup" }
+          $runtime.VersionInfo.FileVersion
       - name: Capture the running app in WebView2
+        timeout-minutes: 4
         run: |
           npm install --prefix scripts --ignore-scripts --no-save --no-package-lock playwright-core@1.58.2
           node scripts/windows-preview.mjs
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: "!cancelled() && hashFiles('output/playwright/windows/*.png') != ''"
         with:
           name: Windows-screenshots
           path: output/playwright/windows/*.png
           if-no-files-found: error
           retention-days: 7
-      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Test Windows backend
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml

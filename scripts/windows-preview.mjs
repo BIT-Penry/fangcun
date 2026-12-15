@@ -10,7 +10,7 @@ if (process.platform !== "win32" || process.env.RUNNER_ENVIRONMENT !== "github-h
 }
 const output = "output/playwright/windows";
 mkdirSync(output, { recursive: true });
-const app = spawn("src-tauri/target/release/fangcun.exe", [], {
+const app = spawn(path.join(process.env.RUNNER_TEMP, "Fangcun", "fangcun.exe"), [], {
   stdio: "inherit",
   env: {
     ...process.env,
@@ -22,15 +22,22 @@ const app = spawn("src-tauri/target/release/fangcun.exe", [], {
 let browser;
 let page;
 try {
-  // The WebView2 endpoint and its first page become available asynchronously.
-  for (let attempt = 0; attempt < 60 && !page; attempt++) {
+  // Wait for the installed app's own WebView2 runtime before attaching Playwright.
+  for (let attempt = 0; attempt < 60; attempt++) {
     if (app.exitCode !== null) throw new Error(`Fangcun exited early (${app.exitCode})`);
-    await delay(500);
-    browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 2000 })
-      .catch(() => null);
-    page = browser?.contexts()[0]?.pages().find(p => /^https?:\/\/tauri\.localhost\//.test(p.url()));
+    try {
+      browser = await chromium.connectOverCDP("http://localhost:9222", { timeout: 5000 });
+      break;
+    } catch (error) {
+      if (!error.message.includes("ECONNREFUSED") || attempt === 59) throw error;
+      await delay(500);
+    }
   }
-  if (!page) throw new Error("Fangcun WebView2 did not load");
+  const context = browser.contexts()[0];
+  page = context.pages()[0] ?? await context.waitForEvent("page");
+  console.log("WebView2", browser.version(), "initial page", page.url());
+  page.on("pageerror", error => console.error(error.message));
+  await page.waitForURL(/^https?:\/\/tauri\.localhost(?:\/|$)/);
   const capture = name => page.screenshot({ path: `${output}/${name}.png`, animations: "disabled" });
   const skipGuide = () => page.getByRole("button", { name: "跳过", exact: true }).click();
   const navigate = name => page.getByRole("navigation", { name: "主导航" })
@@ -53,7 +60,10 @@ try {
   await page.getByRole("heading", { name: "工具箱", exact: true }).waitFor();
   await capture("04-tools");
 } catch (error) {
-  if (page && !page.isClosed()) await page.screenshot({ path: `${output}/failure.png` });
+  if (page && !page.isClosed()) {
+    console.error("Page on failure:", page.url(), await page.title());
+    await page.screenshot({ path: `${output}/failure.png` });
+  }
   throw error;
 } finally {
   app.kill();
