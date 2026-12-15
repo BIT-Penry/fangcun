@@ -20,12 +20,6 @@
   color-scheme: light;
 }
 
-:root[data-platform="windows"] {
-  --font-cjk: "Microsoft YaHei UI", "Microsoft YaHei", "DengXian";
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", var(--font-cjk), "Segoe UI Emoji", sans-serif;
-  --font-mono: "Cascadia Mono", Consolas, var(--font-cjk), monospace;
-}
-
 :root,
 :root[data-theme="light"] {
   --canvas: #fcfbf9;
