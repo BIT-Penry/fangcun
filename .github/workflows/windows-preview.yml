@@ -12,7 +12,72 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  reader-check:
+    if: contains(github.event.head_commit.message, '[reader-check]')
+    runs-on: windows-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect the Edge PDF fixture on a clean Windows host
+        shell: powershell
+        run: |
+          using namespace System.Windows.Automation
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, WindowsBase
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class WindowInfo {
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
+              [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr w);
+              [DllImport("user32.dll")] public static extern bool CloseClipboard();
+              [DllImport("user32.dll")] public static extern uint EnumClipboardFormats(uint n);
+              [DllImport("user32.dll")] public static extern int GetClipboardFormatName(uint n, System.Text.StringBuilder s,int l);
+          }
+          '@
+          [Windows.Forms.Clipboard]::SetText('Fangcun fixture')
+          if ([WindowInfo]::OpenClipboard([IntPtr]::Zero)) {
+              $format = 0
+              while ($true) {
+                  $format = [WindowInfo]::EnumClipboardFormats($format)
+                  if (!$format) { break }
+                  $s = [System.Text.StringBuilder]::new(120)
+                  $null = [WindowInfo]::GetClipboardFormatName($format,$s,120)
+                  Write-Host "SAMPLE FORMAT $format $s"
+              }
+              $null = [WindowInfo]::CloseClipboard()
+          }
+          $file = (Get-Item scripts/fangcun-reading.pdf).FullName
+          Start-Process -FilePath "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ArgumentList '--no-first-run','--no-default-browser-check','--start-maximized',"--user-data-dir=$env:RUNNER_TEMP\probe",([uri]$file).AbsoluteUri
+          Start-Sleep -Seconds 10
+          $w = Get-Process -Name msedge | Where-Object { $_.MainWindowTitle -match 'fangcun[ -]reading' } | Select-Object -First 1
+          if (!$w) { throw 'Missing sample' }
+          $root = [AutomationElement]::FromHandle($w.MainWindowHandle)
+          Write-Host "SAMPLE TITLE $($root.Current.Name)"
+          for ($i = 0; $i -lt 3; $i++) {
+              $hit = [AutomationElement]::FromPoint([Windows.Point]::new(350,282))
+              Start-Sleep -Milliseconds 750
+          }
+          $cond = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty,[ControlType]::Document)
+          $docs = $root.FindAll([TreeScope]::Descendants,$cond)
+          foreach ($doc in $docs) {
+              $c = $doc.Current
+              $value=$null
+              $url=''
+              if ($doc.TryGetCurrentPattern([ValuePattern]::Pattern,[ref]$value)) { $url=$value.Current.Value }
+              $first=[TreeWalker]::ControlViewWalker.GetFirstChild($doc)
+              Write-Host "SAMPLE DOC $($c.ClassName) $($c.AutomationId) $($c.LocalizedControlType) $($c.Name) url=$url first=$($first.Current.AutomationId) $($first.Current.ClassName) $($first.Current.Name)"
+          }
+          for ($i=0;$i -lt 14 -and $hit;$i++){
+              $c=$hit.Current
+              Write-Host "SAMPLE NODE $($c.ClassName) $($c.ControlType.ProgrammaticName) $($c.AutomationId) $($c.Name)"
+              if ($c.ControlType -eq [ControlType]::Window) { break }
+              $hit=[TreeWalker]::ControlViewWalker.GetParent($hit)
+          }
   preview:
+    if: "!contains(github.event.head_commit.message, '[reader-check]')"
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
