@@ -49,6 +49,22 @@ it("does not send a Chinese title as a chat request when Chinese is selected", a
 });
 
 describe("TranslationPage", () => {
+  it("keeps manual translation and engine switching available without system selection on Windows", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      renderPage();
+      await screen.findByText("DeepSeek · test-model");
+      expect(screen.queryByRole("button", { name: "划词设置" })).toBeNull();
+      expect(screen.getByText("Ctrl+Enter")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "有道极速" }));
+      expect(await screen.findByText("无需 API Key")).toBeVisible();
+      expect(setSelectionBarPreferences).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, engine: "fast" }));
+      expect(getShortcutStatus).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("opens the selection settings directly without changing preferences or sending text", async () => {
     render(<MemoryRouter initialEntries={["/tools/translation#selection"]}><TranslationPage /></MemoryRouter>);
     expect(await screen.findByRole("switch", { name: "开启划词快捷键" })).toBeVisible();

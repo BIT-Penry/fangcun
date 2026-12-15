@@ -1,3 +1,5 @@
+import { isWindows } from "../../shared/platform";
+import { shortcut } from "../../shared/shortcut";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Clipboard, Copy, Download, ImagePlus, Link2, Link2Off, QrCode, RotateCcw, ScanText, Upload, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -120,7 +122,7 @@ export function ImageWell({ source, preview, kind }: { source: Source; preview?:
         }}>
         {picture ? <img src={preview || picture.image.src} alt={preview ? "处理后图片" : "原图预览"} /> : <>
           <span className="picture-sheet"><Icon size={36} strokeWidth={1.5} /></span>
-          <strong>{dragging ? "松开以载入图片" : "拖入图片，或按 ⌘ V 粘贴"}</strong>
+          <strong>{dragging ? "松开以载入图片" : `拖入图片，或按 ${shortcut("V")} 粘贴`}</strong>
           <small>PNG · JPEG · WebP　最多 16 MB</small>
           <span className="button-secondary"><Upload size={15} />选择图片</span>
         </>}
@@ -204,7 +206,10 @@ function Recognition({ picture, qr }: { picture: Picture | null; qr: boolean }) 
     let active = true;
     setError("");
     setBusy(true);
-    void picture.file.arrayBuffer().then(buffer => invoke<string>(qr ? "read_qr_code" : "recognize_text", new Uint8Array(buffer)))
+    const request = qr && isWindows()
+      ? import("./windowsQr").then(({ readQr }) => readQr(picture.image))
+      : picture.file.arrayBuffer().then(buffer => invoke<string>(qr ? "read_qr_code" : "recognize_text", new Uint8Array(buffer)));
+    void request
       .then(result => { if (active) setText(result); })
       .catch(reason => { if (active) setError(typeof reason === "string" ? reason : "识别失败，请换一张清晰的图片重试。"); })
       .finally(() => { if (active) setBusy(false); });
@@ -237,6 +242,11 @@ function Reader({ qr = false }: { qr?: boolean }) {
 }
 
 export function OcrPage() {
+  if (isWindows()) {
+    return <ToolPage id="ocr" note="Windows 预览版暂不支持本机文字识别">
+      <p>当前版本无法在本机提取图片文字。图片不会上传。</p>
+    </ToolPage>;
+  }
   return <ToolPage id="ocr" note="中英文 · 本机识别 · macOS 11 及以上"><Reader /></ToolPage>;
 }
 
@@ -253,7 +263,10 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
     if (!text.trim() || tooLong) return;
     let active = true;
     const timeout = setTimeout(() => {
-      void invoke<string>("generate_qr_code", { text })
+      const request = isWindows()
+        ? import("./windowsQr").then(({ generateQr }) => generateQr(text))
+        : invoke<string>("generate_qr_code", { text });
+      void request
         .then(value => { if (active) setUrl(value); })
         .catch(reason => { if (active) setError(typeof reason === "string" ? reason : "无法生成二维码，请检查输入内容。"); });
     }, 200);
@@ -273,7 +286,7 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
               } catch { if (field.current?.value === "") setPasteError(true); }
             }}><Clipboard size={14} />粘贴</button>}
         </header>
-        {pasteError && <p role="alert">无法访问剪贴板，请按 ⌘ V 粘贴。</p>}
+        {pasteError && <p role="alert">无法访问剪贴板，请按 {shortcut("V")} 粘贴。</p>}
         <textarea ref={field} aria-label="二维码内容" value={text} onChange={event => { setPasteError(false); change(event.target.value); }} spellCheck={false} placeholder="输入或粘贴内容，自动生成二维码" />
         <footer>{length > 0 && <small>{length} / {MAX_QR_BYTES} 字节</small>}{tooLong && <p role="alert">内容过长，请缩短后重试。</p>}</footer>
       </section>
@@ -295,7 +308,7 @@ export function QrPage() {
   const [read, setRead] = useState(false);
   const [text, setText] = useState("");
   return (
-    <ToolPage id="qr" note={read ? "本机识别 · macOS 11 及以上" : "本机生成 · PNG"} actions={
+    <ToolPage id="qr" note={read ? (isWindows() ? "本机识别" : "本机识别 · macOS 11 及以上") : "本机生成 · PNG"} actions={
       <div className="view-toggle picture-modes" role="group" aria-label="二维码工具">
         <button className={!read ? "active" : ""} aria-pressed={!read} onClick={() => setRead(false)}>生成二维码</button>
         <button className={read ? "active" : ""} aria-pressed={read} onClick={() => setRead(true)}>识别二维码</button>

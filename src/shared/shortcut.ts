@@ -1,3 +1,6 @@
+import { isWindows } from "./platform";
+
 export function shortcut(key: string) {
-  return navigator.platform.startsWith("Win") ? `Ctrl+${key}` : `⌘${key}`;
+  if (isWindows()) return `Ctrl+${key}`;
+  return key === "Enter" ? "⌘ ↵" : `⌘${key}`;
 }

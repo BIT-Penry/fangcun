@@ -1,5 +1,6 @@
 import type { ThemePreference } from "../../app/theme/theme";
 import type { BrowserPreference } from "../openExternal";
+import { isWindows } from "../platform";
 import type { DatabasePort } from "../db/types";
 
 const THEMES: readonly ThemePreference[] = ["light", "dark", "system"];
@@ -31,6 +32,7 @@ export class SettingsRepository {
       ["browser"],
     );
     const value = rows[0]?.value;
+    if (value === "safari" && isWindows()) return "system";
     return BROWSERS.includes(value as BrowserPreference) ? value as BrowserPreference : "system";
   }
 

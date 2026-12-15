@@ -1,3 +1,4 @@
+import { shortcut } from "../../shared/shortcut";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import {
   ArrowLeft,
@@ -340,7 +341,7 @@ export function FormulaPage() {
               <div className="formula-image-meta"><span>{imageName}</span><span>{imagePreparation}</span></div>
             </> : <div className="formula-dropzone-empty">
               <span className="formula-paste-icon"><ClipboardPaste aria-hidden="true" size={24} /></span>
-              <strong>拖入截图，或按 <kbd>⌘V</kbd> 粘贴</strong>
+              <strong>拖入截图，或按 <kbd>{shortcut("V")}</kbd> 粘贴</strong>
               <span>支持 PNG · JPG · WEBP · BMP · 最大 8 MB</span>
             </div>}
           </div>

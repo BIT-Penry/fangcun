@@ -1,3 +1,4 @@
+import { isWindows } from "../../shared/platform";
 import { useEffect, useRef, useState } from "react";
 import { Globe2, Pin, Search, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -66,7 +67,7 @@ export function ToolboxPage() {
           data-guide="tool" aria-description={large ? access : `${tool.detail} · ${access}`}>
           <img src={`/tool-art/${tool.id}.svg`} alt="" draggable={false} />
           <div className="tool-copy">
-            <h2>{tool.name}{!large && "access" in tool &&
+            <h2>{tool.name}{isWindows() && tool.id === "ocr" && <small className="utility-muted">暂不可用</small>}{!large && "access" in tool &&
               <Globe2 className="tool-network" size={14} aria-hidden="true" />}</h2>
             <div id={`tool-${tool.id}`} className={large || search ? undefined : "sr-only"}>
               <p>{tool.detail}</p>

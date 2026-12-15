@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@nuintun/qrcode':
+        specifier: 5.1.0
+        version: 5.1.0
       '@tauri-apps/api':
         specifier: ^2
         version: 2.11.1
@@ -424,6 +427,9 @@ packages:
     cpu: [x64]
     os: [linux]
     libc: [glibc]
+
+  '@nuintun/qrcode@5.1.0':
+    resolution: {integrity: sha512-81U6XzUEUEjzGsUFndW0Kcf36wvMfmdN1mA6uaI/HpYTYwKnNovrBEAJ6KgTxijhEIkFrCTUrKCf2PpaXZWD8g==}
 
   '@rolldown/pluginutils@1.0.0-beta.27':
     resolution: {integrity: sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA==}
@@ -1621,6 +1627,9 @@ packages:
   trough@2.2.0:
     resolution: {integrity: sha512-tmMpK00BjZiUyVyvrBK7knerNgmgvcV/KLVyuma/SC+TQN167GrMRciANTz09+k3zW8L8t60jWO1GpfkZdjTaw==}
 
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
   typescript@5.8.3:
     resolution: {integrity: sha512-p1diW6TqL9L07nNxvRMM7hMMw4c5XOo/1ibL4aAIGmSAt9slTE1Xgw5KWuof2uTOvCg9BY7ZRi+GaF+7sfgPeQ==}
     engines: {node: '>=14.17'}
@@ -2053,6 +2062,10 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
+
+  '@nuintun/qrcode@5.1.0':
+    dependencies:
+      tslib: 2.9.1
 
   '@rolldown/pluginutils@1.0.0-beta.27': {}
 
@@ -3432,6 +3445,8 @@ snapshots:
   trim-lines@3.0.1: {}
 
   trough@2.2.0: {}
+
+  tslib@2.9.1: {}
 
   typescript@5.8.3: {}
 

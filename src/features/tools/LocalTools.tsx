@@ -1,3 +1,4 @@
+import { shortcut } from "../../shared/shortcut";
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { CalendarClock, Check, Clipboard, Clock3, Copy, Download, Globe2, Palette, Pipette, RotateCcw } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -64,7 +65,7 @@ function Workspace({ input, change, title, example, placeholder, outputTitle, ou
             }}><Clipboard size={14} />粘贴</button>
           </>}
         </header>
-        {pasteFailed && <p className="utility-error" role="alert">无法访问剪贴板，请在输入框中按 ⌘ V。</p>}
+        {pasteFailed && <p className="utility-error" role="alert">无法访问剪贴板，请在输入框中按 {shortcut("V")}。</p>}
         <textarea ref={source} id="utility-source" className={code ? "utility-code" : undefined} value={input} spellCheck={false}
           onChange={(event) => update(event.target.value)} placeholder={placeholder} />
       </section>

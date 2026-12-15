@@ -1,3 +1,4 @@
+import { isWindows } from "../../shared/platform";
 import { tip } from "../guide/tips";
 import { FeatureGuide, GuideSettings } from "../guide/Guide";
 import { UpdateSettings } from "./Updates";
@@ -53,6 +54,7 @@ const BROWSER_OPTIONS: readonly { value: BrowserPreference; label: string }[] = 
 
 export function SettingsPage() {
   const { hash } = useLocation();
+  const windows = isWindows();
   const section = SECTIONS.find(({ id }) => hash === `#${id}`) ?? SECTIONS[0];
   const { preference, setPreference, saveStatus } = useTheme();
   const { preference: browserPreference, setPreference: setBrowserPreference, saveStatus: browserSaveStatus } = useBrowserPreference();
@@ -87,7 +89,7 @@ export function SettingsPage() {
       id: card, label: config.displayName, domain: config.baseUrl, icon: "", logo: readLogo(id), tone: readIconColor(id), ...config,
     })), AI_PRESETS.find((preset) => preset.id === "custom")!];
   const [aiStatus, setAiStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
-  const [aiMessage, setAiMessage] = useState("正在检查钥匙串…");
+  const [aiMessage, setAiMessage] = useState("正在读取智能服务配置…");
   const [aiModels, setAiModels] = useState<string[]>([]);
   const [aiModelsLoading, setAiModelsLoading] = useState(false);
   const [aiAttempt, setAiAttempt] = useState(0);
@@ -122,7 +124,7 @@ export function SettingsPage() {
     if (section.id !== "ai" || savedAiConfig) return;
     let active = true;
     setAiStatus("loading");
-    setAiMessage("正在检查钥匙串…");
+    setAiMessage("正在读取智能服务配置…");
     void getAiServiceConfig(true)
       .then((config) => {
         if (!active) return;
@@ -142,10 +144,10 @@ export function SettingsPage() {
       .catch(() => {
         if (!active) return;
         setAiStatus("error");
-        setAiMessage("无法读取 macOS 钥匙串");
+        setAiMessage(windows ? "无法读取加密配置，请检查文件和 Windows 登录用户" : "无法读取 macOS 钥匙串");
       });
     return () => { active = false; };
-  }, [section.id, savedAiConfig, aiAttempt]);
+  }, [section.id, savedAiConfig, aiAttempt, windows]);
 
   function loadTextModel(config: Pick<AiServiceConfig, "provider" | "model" | "translationModel">) {
     const mode = textModelMode(config);
@@ -370,7 +372,7 @@ export function SettingsPage() {
             </div>
             <select data-tour="browser" aria-label="默认浏览器" title="浏览器不可用时，用系统默认浏览器打开书签" value={browserPreference} disabled={browserSaveStatus === "saving"}
               onChange={(event) => void setBrowserPreference(event.target.value as BrowserPreference)}>
-              {BROWSER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {BROWSER_OPTIONS.filter(option => !windows || option.value !== "safari").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </div>
           <GuideSettings disabled={editingConnection || aiStatus === "saving" || backupStatus === "working"} />
@@ -523,7 +525,7 @@ export function SettingsPage() {
               <details className="preference-help provider-scope">
                 <summary>模型与数据使用说明<ChevronDown size={16} aria-hidden="true" /></summary>
                 <p>截图翻译和公式识别需要主模型支持图片。文本翻译可选同一服务商的其他模型。</p>
-                <p>整理、摘要、翻译和识别会将相关内容发给所选服务商。API Key 保存在 macOS 钥匙串。</p>
+                <p>整理、摘要、翻译和识别会将相关内容发给所选服务商。{windows ? "API Key 由 Windows DPAPI 按当前用户加密，仅保存在本机，不包含在备份中。" : "API Key 保存在 macOS 钥匙串。"}</p>
               </details>
             </div>
           )}

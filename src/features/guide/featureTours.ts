@@ -1,3 +1,4 @@
+import { isWindows } from "../../shared/platform";
 import {
   BookOpen, ChartColumn, Copy, ImageUp, KeyRound, Layers, Link2, MessageSquareText,
   Palette, Search, SlidersHorizontal, Sparkles, type LucideIcon,
@@ -27,7 +28,9 @@ export const featureTours = {
   translation: [
     { target: '[data-tour="translation-image"]', icon: ImageUp, title: "图片里的字也能翻译",
       body: "选一张截图，或直接在原文区粘贴图片。截图翻译需要支持图片的 AI 模型。" },
-    { target: '[data-guide="selection"]', icon: SlidersHorizontal, title: "在其他应用里划词",
+    isWindows() ? { target: "#translation-source", icon: Copy, title: "粘贴后直接翻译",
+      body: "按 Ctrl+V 粘贴原文，再按 Ctrl+Enter 翻译。也可以选中原文中的单词，查词并收藏。" }
+    : { target: '[data-guide="selection"]', icon: SlidersHorizontal, title: "在其他应用里划词",
       body: "打开划词设置，授权后可以启用划词浮条或快捷键。选中一段文字，就能在原处看译文。" },
   ],
   palette: [

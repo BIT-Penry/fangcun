@@ -392,6 +392,24 @@ describe("SettingsPage", () => {
     }
   });
 
+  it("offers Windows browsers and explains encrypted AI storage", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      const user = userEvent.setup();
+      renderSettings(vi.fn());
+      expect(screen.queryByRole("option", { name: "Safari" })).toBeNull();
+      expect(screen.getByRole("option", { name: "Edge" })).toBeInTheDocument();
+      await user.click(screen.getByRole("link", { name: "智能服务" }));
+      await screen.findByText("尚未配置 AI 服务");
+      expect(screen.getByText(/Windows DPAPI/)).toHaveTextContent("不包含在备份中");
+      await user.click(screen.getByRole("link", { name: "关于" }));
+      expect(screen.getByText(/Windows 预览版/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "检查更新" })).toBeNull();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("persists the preferred browser", async () => {
     const user = userEvent.setup();
     const saveBrowser = vi.fn().mockResolvedValue(undefined);

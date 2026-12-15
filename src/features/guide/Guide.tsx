@@ -1,3 +1,4 @@
+import { isWindows } from "../../shared/platform";
 import { shortcut } from "../../shared/shortcut";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -8,7 +9,7 @@ import "./guide.css";
 
 const bookmarkSteps = [
   { target: '.app-sidebar [data-guide="/bookmarks"]', icon: Bookmark, title: "把书签放在一起",
-    body: "把 Safari、Chrome 等浏览器的书签导入方寸，以后只需在一个地方查找。", next: "进入书签" },
+    body: `把 ${isWindows() ? "Edge" : "Safari"}、Chrome 等浏览器的书签导入方寸，以后只需在一个地方查找。`, next: "进入书签" },
   { target: '[data-guide="import"]', icon: Upload, title: "导入浏览器书签",
     body: "从浏览器导出 HTML 文件，再点这里。导入前可以预览文件夹和重复链接。", next: "下一步" },
   { target: '[data-tour="bookmark-search"]', icon: Search, title: "记得几个字就能找",

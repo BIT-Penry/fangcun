@@ -1,3 +1,4 @@
+import { isWindows } from "../../shared/platform";
 import { Clock3, Download, RefreshCw } from "lucide-react";
 import appIcon from "../../../src-tauri/icons/128x128.png";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -55,7 +56,7 @@ export function UpdateNotice() {
   const { pathname, hash } = useLocation();
   const about = pathname === "/settings" && hash === "#about";
   useEffect(() => {
-    if ("__TAURI_INTERNALS__" in window && preference("check") !== "false"
+    if (!isWindows() && "__TAURI_INTERNALS__" in window && preference("check") !== "false"
       && Date.now() - Number(preference("last")) >= 86400000) void run("check", true);
   }, []);
   useEffect(() => {
@@ -83,17 +84,17 @@ export function UpdateSettings({ version, onRetry }: { version?: string; onRetry
         <div className="about-version">
           <span>{version ? `版本 ${version}` : onRetry ? "无法读取版本信息" : "正在读取版本信息…"}</span>
           {onRetry && <button type="button" onClick={onRetry}>重新读取</button>}
-          <button type="button" disabled={!!busy} onClick={() => {
+          {isWindows() ? <span>Windows 预览版 · 手动更新</span> : <button type="button" disabled={!!busy} onClick={() => {
             if (ready && !window.confirm("请先保存正在编辑的内容。现在安装并重启方寸？")) return;
             void run(ready ? "install" : release ? "download" : "check");
           }}>
             {release ? <Download size={15} aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
             {ready ? "安装并重启" : release ? "下载更新" : "检查更新"}
-          </button>
+          </button>}
         </div>
       </div>
     </div>
-    <section className="about-updates" aria-label="软件更新">
+    {!isWindows() && <section className="about-updates" aria-label="软件更新">
       {(release || error || status) && <div className="about-update-status">
         {release && <h2>新版本 {release.version}</h2>}
         {release?.notes && <p>{release.notes}</p>}
@@ -117,6 +118,6 @@ export function UpdateSettings({ version, onRetry }: { version?: string; onRetry
         </label>
       ))}
       {failed && <p role="alert" className="error">无法保存更新偏好</p>}
-    </section>
+    </section>}
   </>;
 }
