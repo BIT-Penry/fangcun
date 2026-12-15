@@ -149,7 +149,7 @@ fn ensure_monitor_started(app: &AppHandle) {
 }
 
 pub fn restore_preferences(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let Ok(dir) = app.path().app_config_dir() else {
             return;
@@ -168,6 +168,7 @@ pub fn restore_preferences(app: &AppHandle) {
         state
             .engine_fast
             .store(saved.engine == "fast", Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
         if saved.enabled && crate::translation_window::macos::trusted(false) {
             state.enabled.store(true, Ordering::SeqCst);
             ensure_monitor_started(app);
@@ -177,7 +178,7 @@ pub fn restore_preferences(app: &AppHandle) {
             });
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = app;
 }
 
@@ -282,7 +283,18 @@ pub fn set_selection_bar_preferences(
     if window.label() != "main" {
         return Err("请在主窗口设置划词浮条".into());
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let _ = (trigger_mode, unwrap_pdf);
+        if enabled {
+            return Err("Windows 预览版暂不支持全局划词".into());
+        }
+        if let Some(engine) = engine {
+            set_selection_bar_engine(window, app.clone(), engine)?;
+        }
+        Ok(get_selection_bar_preferences(app))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (app, enabled, trigger_mode, unwrap_pdf, engine);
         Err("当前仅支持 macOS".into())

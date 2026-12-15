@@ -9,6 +9,11 @@ pub mod translation;
 pub mod palettes;
 pub mod papers;
 
+#[cfg(windows)]
+mod windows_store;
+#[cfg(windows)]
+use windows_store::{delete_password, read_password, write_password};
+
 const KEYCHAIN_SERVICE: &str = "com.fangcun.app";
 const KEYCHAIN_ACCOUNT: &str = "ai-service-config";
 const LEGACY_DEEPSEEK_ACCOUNT: &str = "deepseek-api-key";
@@ -1282,17 +1287,17 @@ fn delete_password(account: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn read_password(_: &str) -> Result<Option<String>, String> {
     Err("当前平台暂不支持安全保存 AI 配置".to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn write_password(_: &str, _: &str) -> Result<(), String> {
     Err("当前平台暂不支持安全保存 AI 配置".to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn delete_password(_: &str) -> Result<(), String> {
     Err("当前平台暂不支持安全保存 AI 配置".to_string())
 }
@@ -1322,7 +1327,7 @@ fn profiles() -> Result<std::sync::MutexGuard<'static, Option<Profiles>>, String
 
 fn decode_profiles(raw: &str) -> Result<Profiles, String> {
     serde_json::from_str(raw).or_else(|_| serde_json::from_str(raw).map(Profiles::legacy))
-        .map_err(|_| "钥匙串中的 AI 配置格式无效".to_string())
+        .map_err(|_| "保存的 AI 配置格式无效".to_string())
 }
 
 fn read_saved_service() -> Result<Option<SavedAiService>, String> {

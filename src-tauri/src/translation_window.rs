@@ -186,10 +186,12 @@ pub(crate) fn show_selection_popup(app: &AppHandle, selected: Result<String, Str
 
 #[tauri::command]
 pub fn open_translation_popup(app: AppHandle) -> Result<(), String> {
-    show_popup(
-        &app,
-        Err("粘贴文本后点击翻译，或在其他应用选中文字后按 ⌘⇧T。".into()),
-    )
+    let hint = if cfg!(windows) {
+        "按 Ctrl+V 粘贴文本，然后按 Ctrl+Enter 翻译。"
+    } else {
+        "粘贴文本后点击翻译，或在其他应用选中文字后按 ⌘⇧T。"
+    };
+    show_popup(&app, Err(hint.into()))
 }
 
 #[tauri::command]

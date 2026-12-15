@@ -1230,6 +1230,7 @@ dependencies = [
  "base64 0.22.1",
  "cc",
  "core-foundation 0.10.1",
+ "dirs",
  "libsqlite3-sys",
  "regex",
  "reqwest",
@@ -1247,7 +1248,10 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-sql",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
+ "windows-registry",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

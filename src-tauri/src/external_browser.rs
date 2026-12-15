@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
 
 #[cfg(target_os = "macos")]
@@ -13,6 +14,29 @@ fn macos_open_args(url: &str, browser: &str) -> Result<Vec<String>, String> {
         _ => return Err("不支持的浏览器".to_string()),
     };
     Ok(vec!["-a".to_string(), app.to_string(), url.to_string()])
+}
+
+#[cfg(windows)]
+fn windows_browser_path(browser: &str) -> Result<std::path::PathBuf, String> {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    let exe = match browser {
+        "chrome" => "chrome.exe",
+        "edge" => "msedge.exe",
+        "firefox" => "firefox.exe",
+        _ => return Err("不支持的浏览器".into()),
+    };
+    // Resolve an installed browser rather than searching the working directory.
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+    [CURRENT_USER, LOCAL_MACHINE]
+        .into_iter()
+        .filter_map(|root| root.open(&key).ok()?.get_string("").ok())
+        .map(|value| std::path::PathBuf::from(value.trim_matches('"')))
+        .find(|path| {
+            path.is_absolute()
+                && path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(exe))
+                && path.is_file()
+        })
+        .ok_or_else(|| "浏览器不可用".into())
 }
 
 #[tauri::command]
@@ -35,11 +59,33 @@ pub fn open_url_with_browser(url: String, browser: String) -> Result<(), String>
             .ok_or_else(|| "浏览器不可用".to_string());
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        if browser == "system" {
+            return tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>)
+                .map_err(|_| "无法启动系统浏览器".to_string());
+        }
+        Command::new(windows_browser_path(&browser)?)
+            .arg(parsed.as_str())
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| "无法启动浏览器".to_string())
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = browser;
         Err("当前平台暂不支持指定浏览器".to_string())
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn rejects_unsupported_browsers_and_non_web_urls() {
+    for browser in ["safari", "other", "chrome.exe"] {
+        assert!(windows_browser_path(browser).is_err());
+    }
+    assert!(open_url_with_browser("file:///example".into(), "system".into()).is_err());
 }
 
 #[cfg(all(test, target_os = "macos"))]

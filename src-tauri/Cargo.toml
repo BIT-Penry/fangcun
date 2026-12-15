@@ -33,6 +33,12 @@ regex = "1"
 reqwest = { version = "0.13", features = ["json"] }
 tokio = { version = "1", features = ["sync", "macros"] }
 
+[target.'cfg(windows)'.dependencies]
+dirs = "6"
+tempfile = "3"
+windows-registry = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 base64 = "0.22"
 security-framework = "3.7"
