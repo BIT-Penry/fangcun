@@ -475,6 +475,20 @@ html.selection-bar-html body {
   margin-top: 10px;
 }
 
+.selection-paste-target {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font: inherit;
+}
+
+.selection-paste-target:focus {
+  outline: 2px solid var(--accent);
+}
+
 .selection-fallback-btn {
   display: inline-flex;
   height: 30px;

@@ -541,7 +541,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             <section className="translation-shortcut-row">
               <details className="translation-access">
                 <summary aria-label="取词权限说明" title="查看取词方式与发送范围">取词权限<Info size={16} aria-hidden="true" /></summary>
-                <p id="selection-access">{isWindows() ? "方寸通过 Windows 辅助功能读取前台应用的选中文字，跳过密码框，不改写剪贴板。部分应用不提供选区，可复制后手动粘贴。" : "方寸用 macOS 辅助功能读取选中文字。读取失败时会临时复制选区，再尝试恢复剪贴板。"}</p>
+                <p id="selection-access">{isWindows() ? "方寸通过 Windows 辅助功能读取选中文字，跳过密码框。仅在 Edge 内置 PDF 和 SumatraPDF 中，可能临时复制选区并尝试还原剪贴板。系统剪贴板历史可能保留选区。" : "方寸用 macOS 辅助功能读取选中文字。读取失败时会临时复制选区，再尝试恢复剪贴板。"}</p>
                 <p>点击图标或按快捷键后，{selectionRecipient}。划词即译和浮窗自动连读会自动发送新选区。</p>
               </details>
               {isWindows() && shortcut?.supported && <span className="translation-permission-badge ready">无需额外授权</span>}

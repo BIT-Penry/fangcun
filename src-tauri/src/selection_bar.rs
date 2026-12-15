@@ -578,7 +578,7 @@ fn monitor(app: AppHandle) {
         #[cfg(windows)]
         if state.shortcut_pending.swap(false, Ordering::SeqCst) {
             if let Ok(cursor) = app.cursor_position() {
-                if let Err(error) = show_from_shortcut(&app, reader.selected_text(None), cursor) {
+                if let Err(error) = show_from_shortcut(&app, reader.selected_text(&app, None), cursor) {
                     eprintln!("划词浮窗无法显示: {error}");
                     dismiss(&app);
                 }
@@ -665,7 +665,9 @@ fn monitor(app: AppHandle) {
                 let selected = crate::translation_window::macos::external_selected_text(dragged);
                 #[cfg(windows)]
                 let selected = match up_cursor {
-                    Some(pos) if state.enabled.load(Ordering::SeqCst) => reader.selected_text(Some(pos)),
+                    Some(pos) if state.enabled.load(Ordering::SeqCst) => {
+                        reader.selected_text(&app, Some(pos))
+                    }
                     _ => Err(String::new()),
                 };
                 if let (Ok(text), Some(cursor)) = (selected, up_cursor) {
@@ -877,7 +879,7 @@ fn present_panel(
         *latest = Some(payload.clone());
     }
     window
-        .emit("selection-bar-reset", payload)
+        .emit("selection-bar-reset", &payload)
         .map_err(|_| "无法重置浮条")?;
     #[cfg(target_os = "macos")]
     {
@@ -888,6 +890,12 @@ fn present_panel(
         panel.order_front_regardless();
     }
     #[cfg(windows)]
-    win::set_visible(&window, true)?;
+    {
+        // A failed shortcut may need a keyboard paste. Only an explicit click can focus it.
+        window
+            .set_focusable(!payload.error.is_empty())
+            .map_err(|_| "无法设置划词窗口焦点")?;
+        win::set_visible(&window, true)?;
+    }
     Ok(())
 }

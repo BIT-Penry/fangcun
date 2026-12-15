@@ -56,6 +56,7 @@ describe("TranslationPage", () => {
       await screen.findByText("DeepSeek · test-model");
       fireEvent.click(screen.getByRole("button", { name: "划词设置" }));
       expect(screen.getByText("Ctrl+Alt+T")).toBeVisible();
+      expect(screen.getByText(/Edge 内置 PDF 和 SumatraPDF/)).toHaveTextContent("剪贴板历史可能保留选区");
       expect(screen.queryByRole("button", { name: "申请辅助功能权限" })).toBeNull();
       expect(screen.getByRole("switch", { name: "启用划词浮条" })).toHaveAttribute("aria-checked", "false");
       expect(screen.getByText("Ctrl+Enter")).toBeVisible();

@@ -244,6 +244,33 @@ it("offers an explicit paste-and-translate fallback when Chrome PDF or canvas bl
   expect(await screen.findByText("我们优化轨迹跟踪。")).toBeInTheDocument();
 });
 
+it("accepts Ctrl+V in the Windows fallback without requesting clipboard access", async () => {
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const readText = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  try {
+    let send: ((event: { payload: unknown }) => void) | undefined;
+    vi.mocked(listen).mockImplementation(async (_event, handler) => {
+      send = handler as typeof send;
+      return () => undefined;
+    });
+    render(<SelectionBar />);
+    act(() => send?.({ payload: { instant: true, error: "未读取到选中文字", engine: "fast" } }));
+    const target = await screen.findByRole("textbox", { name: "手动粘贴选区" });
+    expect(startTranslation).not.toHaveBeenCalled();
+    fireEvent.paste(target, { clipboardData: { getData: () => "The sun rises in the east." } });
+    await waitFor(() => expect(startTranslation).toHaveBeenCalledWith(
+      "The sun rises in the east.", "zh", expect.any(Function), undefined, undefined, "fast",
+    ));
+    expect(readText).not.toHaveBeenCalled();
+  } finally {
+    platform.mockRestore();
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
 it("switches between fast built-in engine and AI engine and persists the choice", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "selection_bar_action") return "Unified 4D latent space.";

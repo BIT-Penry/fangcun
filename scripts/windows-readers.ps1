@@ -99,35 +99,6 @@ function Select-ReaderLine($line) {
     } finally { [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 }
 
-# Diagnose the public sample only; no text or user-supplied paths in the log.
-function Show-ReaderPatterns($line) {
-    $point = [Windows.Point]::new(($line.Left + 56), ($line.Top + 4))
-    $hit = [AutomationElement]::FromPoint($point)
-    foreach ($node in @($hit, [AutomationElement]::FocusedElement)) {
-        $el = $node
-        for ($depth = 0; $depth -lt 14 -and $el; $depth++) {
-            $c = $el.Current
-            $pattern = $null
-            $info = "$($c.ClassName) $($c.ControlType.ProgrammaticName) $($c.LocalizedControlType) $($c.AutomationId)"
-            if ($el.TryGetCurrentPattern([TextPattern]::Pattern, [ref]$pattern)) {
-                $ranges = $pattern.GetSelection()
-                $info += " ranges=$($ranges.Length)"
-                if ($ranges.Length -eq 1) {
-                    $range = $ranges[0].Clone()
-                    $info += " length=$($range.GetText(200).Length) bounds=$($range.GetBoundingRectangles() -join ',')"
-                    if ($name -eq 'edge-pdf') {
-                        $moved = $range.MoveEndpointByUnit([System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start, [System.Windows.Automation.Text.TextUnit]::Character, -1)
-                        $info += " moved=$moved match=$($range.GetText(200).Trim() -ceq $sampleText) newBounds=$($range.GetBoundingRectangles() -join ',')"
-                    }
-                }
-            }
-            Write-Host "PROVIDER $name $depth $info"
-            if ($c.ControlType -eq [ControlType]::Window) { break }
-            $el = [TreeWalker]::ControlViewWalker.GetParent($el)
-        }
-    }
-}
-
 function Test-Reader([string]$name, [string]$exe, [string]$file) {
     $stage = 'launch'
     $readerHandle = [IntPtr]::Zero
@@ -163,13 +134,16 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         Start-Sleep -Milliseconds 1500
         if ($name -eq 'sumatra') { Get-ReaderCapture "$name-open" }
         $stage = 'locate'
-        for ($i = 0; $i -lt 12; $i++) {
+        for ($i = 0; $i -lt 60; $i++) {
             $line = Get-ReaderCapture
             if ($line.Width -gt 200 -and $line.Height -ge 5) { break }
             Start-Sleep -Milliseconds 500
         }
         if ($line.Width -lt 200 -or $line.Height -lt 5) { throw 'Sample line not visible' }
         $stage = 'selection'
+        $sentinel = '方寸 · Keep existing text'
+        [Windows.Forms.Clipboard]::SetText($sentinel)
+        $sequence = [PreviewWindow]::GetClipboardSequenceNumber()
         for ($attempt = 1; $attempt -le 2; $attempt++) {
             if ($attempt -eq 2) {
                 Write-Host "READER $name no bar on first drag, reselecting"
@@ -184,10 +158,12 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             Select-ReaderLine $line
             Start-Sleep -Milliseconds 2000
             Get-ReaderCapture "$name-selected-$attempt"
-            if ($attempt -eq 1 -and $name -in 'edge','edge-pdf','sumatra','chrome-pdf') {
-                try { Show-ReaderPatterns $line } catch { Write-Warning "Pattern check: $($_.Exception.Message)" }
-            }
             $handle = Get-SelectionWindow
+            $changed = $sequence -ne [PreviewWindow]::GetClipboardSequenceNumber()
+            $preserved = [Windows.Forms.Clipboard]::GetText() -ceq $sentinel
+            Write-Host "READER $name changed=$changed restored=$preserved"
+            if (!$preserved) { throw 'Previous clipboard text was lost' }
+            if ($changed -and $name -notin 'edge-pdf','sumatra') { throw 'Unexpected clipboard write' }
             if ($handle -ne [IntPtr]::Zero) { break }
         }
         if ($handle -eq [IntPtr]::Zero) {
@@ -218,7 +194,10 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             $handle = Wait-SelectionWindow
             $window = [AutomationElement]::FromHandle($handle)
             Start-Sleep -Milliseconds 550
-            Click-SelectionControl '粘贴并翻译'
+            Click-SelectionControl '手动粘贴选区'
+            Start-Sleep -Milliseconds 180
+            if ([PreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'Paste field not focused' }
+            [Windows.Forms.SendKeys]::SendWait('^v')
         }
         $stage = 'live translation'
         $null = Wait-FangcunControl '复制译文'
@@ -247,8 +226,51 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             throw 'Source did not match the two sentences'
         }
         if ($zh -notmatch '东' -or $zh -notmatch '西') { throw 'Chinese translation needs inspection' }
-        if ($mode -eq 'manual-paste') { throw 'Only manual paste translated the sample' }
+        if ($mode -ne 'drag') { throw "First drag failed, recovered with $mode" }
         Write-Host "READER $name PASS $mode"
+        if ($name -in 'edge-pdf','sumatra') {
+            $stage = 'shortcut'
+            Save-FangcunWindow "$name-card"
+            Click-SelectionControl '关闭浮条'
+            Start-Sleep -Milliseconds 550
+            if (!(Test-ReaderFocus)) { throw 'Lost focus after translation' }
+            [Windows.Forms.SendKeys]::SendWait('^%t')
+            $handle = Wait-SelectionWindow
+            $window = [AutomationElement]::FromHandle($handle)
+            $null = Wait-FangcunControl '复制译文'
+            Start-Sleep -Milliseconds 450
+            Click-SelectionControl '原文'
+            $null = Wait-FangcunControl $sampleText
+            if ([Windows.Forms.Clipboard]::GetText() -cne $sentinel) { throw 'Shortcut changed clipboard content' }
+            Get-ReaderCapture "$name-shortcut"
+            Write-Host "READER $name PASS shortcut"
+        }
+        if ($name -eq 'sumatra') {
+            # An unsupported format must be left alone, even for an explicit shortcut.
+            $stage = 'image protection and Ctrl+V'
+            Click-SelectionControl '关闭浮条'
+            Start-Sleep -Milliseconds 550
+            $bitmap = [Drawing.Bitmap]::new(10,10)
+            try { [Windows.Forms.Clipboard]::SetImage($bitmap) } finally { $bitmap.Dispose() }
+            $sequence = [PreviewWindow]::GetClipboardSequenceNumber()
+            if (!(Test-ReaderFocus)) { throw 'Reader lost focus before image check' }
+            [Windows.Forms.SendKeys]::SendWait('^%t')
+            $handle = Wait-SelectionWindow
+            $window = [AutomationElement]::FromHandle($handle)
+            $null = Wait-FangcunControl '手动粘贴选区'
+            Start-Sleep -Milliseconds 500
+            if ($sequence -ne [PreviewWindow]::GetClipboardSequenceNumber()) { throw 'Image clipboard modified' }
+            Get-ReaderCapture "$name-manual"
+            [Windows.Forms.Clipboard]::SetText($sampleText)
+            Click-SelectionControl '手动粘贴选区'
+            Start-Sleep -Milliseconds 350
+            if ([PreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'Paste field not focused' }
+            [Windows.Forms.SendKeys]::SendWait('^v')
+            $null = Wait-FangcunControl '复制译文'
+            Start-Sleep -Milliseconds 450
+            Get-ReaderCapture "$name-pasted"
+            Write-Host "READER $name PASS protected image and manual paste"
+        }
     } catch {
         Write-Warning "READER $name FAILED at $stage ($mode) $($_.Exception.Message)"
         if ($readerHandle -ne [IntPtr]::Zero) {
@@ -258,7 +280,7 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
     } finally {
         if ($handle -ne [IntPtr]::Zero -and [PreviewWindow]::IsWindowVisible($handle)) {
             $window = [AutomationElement]::FromHandle($handle)
-            Save-FangcunWindow "$name-card"
+            if (!(Test-Path "$outputDir\$name-card.png")) { Save-FangcunWindow "$name-card" }
             try { Click-SelectionControl '关闭浮条' } catch { Write-Warning 'Close failed' }
         }
         if ($readerHandle -ne [IntPtr]::Zero) { $null = $reader.CloseMainWindow() }

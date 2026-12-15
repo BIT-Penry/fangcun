@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isWindows } from "../../shared/platform";
 import { shortcut } from "../../shared/shortcut";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -723,6 +724,15 @@ export function SelectionBar() {
           </p>
           {!rawSource && (
             <div className="selection-fallback-actions">
+              {isWindows() && (
+                <input
+                  className="selection-paste-target"
+                  aria-label="手动粘贴选区"
+                  placeholder="点此按 Ctrl+V，粘贴后立即翻译或查词"
+                  autoComplete="off"
+                  onBeforeInput={(event) => event.preventDefault()}
+                />
+              )}
               <button type="button" className="selection-fallback-btn primary" onClick={() => void pasteClipboardAndRun("translate")}>
                 <ClipboardPaste aria-hidden="true" size={13} />
                 <span>粘贴并翻译</span>

@@ -1,3 +1,6 @@
+mod pdf_copy;
+
+use pdf_copy::Viewer;
 use tauri::Manager;
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -7,13 +10,16 @@ use windows::Win32::{
     },
     UI::{
         Accessibility::{
-            CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+            IUIAutomationTreeWalker, IUIAutomationValuePattern, UIA_DocumentControlTypeId,
+            UIA_TextPatternId, UIA_ValuePatternId,
         },
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON},
         WindowsAndMessaging::{
-            GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT, HWND_TOPMOST,
-            SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, SetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT,
+            HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            SWP_SHOWWINDOW,
         },
     },
 };
@@ -121,15 +127,23 @@ impl Reader {
         } else {
             None
         };
-        Self { automation, initialized }
+        Self {
+            automation,
+            initialized,
+        }
     }
 
     pub(super) fn prepare(&self, pos: tauri::PhysicalPosition<f64>) {
-        let (Some(automation), Some(window)) = (&self.automation, external_window()) else { return };
+        let (Some(automation), Some(window)) = (&self.automation, external_window()) else {
+            return;
+        };
         if !window_class(window).starts_with("Chrome_WidgetWin_") {
             return;
         }
-        let point = POINT { x: pos.x as i32, y: pos.y as i32 };
+        let point = POINT {
+            x: pos.x as i32,
+            y: pos.y as i32,
+        };
         unsafe {
             if GetAncestor(WindowFromPoint(point), GA_ROOT) == window {
                 // Only enable the tree here. Never read text on mouse-down.
@@ -140,9 +154,13 @@ impl Reader {
 
     pub(super) fn selected_text(
         &self,
+        app: &tauri::AppHandle,
         cursor: Option<tauri::PhysicalPosition<f64>>,
     ) -> Result<String, String> {
-        let automation = self.automation.as_ref().ok_or("无法启动 Windows 取词服务")?;
+        let automation = self
+            .automation
+            .as_ref()
+            .ok_or("无法启动 Windows 取词服务")?;
         let foreground = external_window().ok_or(UNAVAILABLE)?;
         let mut selected = read_range(automation, foreground, cursor);
         if window_class(foreground).starts_with("Chrome_WidgetWin_") {
@@ -157,15 +175,76 @@ impl Reader {
                 selected = read_range(automation, foreground, cursor);
             }
         }
-        selected
+        let raw = match selected? {
+            Selection::Text(text) => text,
+            Selection::Pdf(viewer) => {
+                let owner = app
+                    .get_webview_window("main")
+                    .and_then(|window| window.hwnd().ok())
+                    .ok_or(UNAVAILABLE)?;
+                pdf_copy::copy_selection(viewer, foreground, owner).ok_or(UNAVAILABLE)?
+            }
+        };
+        if raw.chars().count() > 8_000 {
+            return Err("选中文字超过 8000 字，请缩小选区后重试".into());
+        }
+        let text = raw.trim();
+        if text.is_empty()
+            || (cursor.is_some() && !crate::translation_window::is_meaningful_mouse_selection(text))
+        {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(text.to_owned())
     }
+}
+
+enum Selection {
+    Text(String),
+    Pdf(Viewer),
+}
+
+// The nested document belongs to Edge's built-in viewer. Page titles and filenames
+// are not sufficient: a web page can call itself "paper.pdf".
+fn edge_pdf(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement) -> bool {
+    let mut current = element.clone();
+    unsafe {
+        for _ in 0..3 {
+            if current.CurrentControlType().ok() != Some(UIA_DocumentControlTypeId) {
+                break;
+            }
+            let Ok(parent) = walker.GetParentElement(&current) else {
+                break;
+            };
+            if parent.CurrentControlType().ok() != Some(UIA_DocumentControlTypeId)
+                || parent
+                    .CurrentIsPassword()
+                    .map(|p| p.as_bool())
+                    .unwrap_or(true)
+            {
+                break;
+            }
+            if let Ok(url) = parent
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|value| value.CurrentValue())
+            {
+                if url
+                    .to_string()
+                    .starts_with("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/edge_pdf/")
+                {
+                    return true;
+                }
+            }
+            current = parent;
+        }
+    }
+    false
 }
 
 fn read_range(
     automation: &IUIAutomation,
     foreground: HWND,
     cursor: Option<tauri::PhysicalPosition<f64>>,
-) -> Result<String, String> {
+) -> Result<Selection, String> {
     unsafe {
         let focus = automation.GetFocusedElement().map_err(|_| UNAVAILABLE)?;
         if focus
@@ -175,12 +254,17 @@ fn read_range(
         {
             return Err("密码框不支持取词".into());
         }
+        let sumatra = window_class(foreground) == "SUMATRA_PDF_FRAME";
         let mut element = if let Some(pos) = cursor {
             let point = POINT {
                 x: pos.x as i32,
                 y: pos.y as i32,
             };
-            if GetAncestor(WindowFromPoint(point), GA_ROOT) != foreground {
+            let hit = WindowFromPoint(point);
+            if GetAncestor(hit, GA_ROOT) != foreground {
+                return Err(UNAVAILABLE.into());
+            }
+            if sumatra && window_class(hit) != "SUMATRA_PDF_CANVAS" {
                 return Err(UNAVAILABLE.into());
             }
             automation
@@ -199,6 +283,9 @@ fn read_range(
             {
                 return Err("密码框不支持取词".into());
             }
+            if sumatra {
+                return Ok(Selection::Pdf(Viewer::Sumatra));
+            }
             if let Ok(pattern) =
                 element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
             {
@@ -214,18 +301,10 @@ fn read_range(
                 if GetForegroundWindow() != foreground || raw.is_empty() {
                     return Err(UNAVAILABLE.into());
                 }
-                let text = raw.to_string();
-                if text.chars().count() > 8_000 {
-                    return Err("选中文字超过 8000 字，请缩小选区后重试".into());
+                if edge_pdf(&walker, &element) {
+                    return Ok(Selection::Pdf(Viewer::Edge));
                 }
-                let text = text.trim();
-                if text.is_empty()
-                    || (cursor.is_some()
-                        && !crate::translation_window::is_meaningful_mouse_selection(text))
-                {
-                    return Err(UNAVAILABLE.into());
-                }
-                return Ok(text.to_owned());
+                return Ok(Selection::Text(raw.to_string()));
             }
             element = walker.GetParentElement(&element).map_err(|_| UNAVAILABLE)?;
         }
