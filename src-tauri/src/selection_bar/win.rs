@@ -11,7 +11,7 @@ use windows::Win32::{
         },
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON},
         WindowsAndMessaging::{
-            GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+            GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
             SetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT, HWND_TOPMOST,
             SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         },
@@ -84,31 +84,89 @@ pub(super) fn set_visible(window: &tauri::WebviewWindow, visible: bool) -> Resul
 
 const UNAVAILABLE: &str = "未读取到选中文字。请在支持取词的应用中选择文本，或复制后点击粘贴。";
 
-// Called exclusively on the selection worker. UI Automation must not block the WebView2 UI thread.
-pub(super) fn selected_text(
-    cursor: Option<tauri::PhysicalPosition<f64>>,
-) -> Result<String, String> {
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED)
-            .ok()
-            .map_err(|_| "无法启动 Windows 取词服务")?;
-        let result = read_range(cursor);
-        CoUninitialize();
-        result
+// Keep UI Automation alive on the selection worker. Chromium builds its accessibility
+// tree lazily and the first mouse-up alone may be too late to get the PDF selection.
+pub(super) struct Reader {
+    automation: Option<IUIAutomation>,
+    initialized: bool,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.automation.take();
+        if self.initialized {
+            unsafe { CoUninitialize() };
+        }
     }
 }
 
-fn read_range(cursor: Option<tauri::PhysicalPosition<f64>>) -> Result<String, String> {
-    // Keep all COM interfaces inside this scope, releasing them before CoUninitialize.
-    unsafe {
-        let foreground = GetForegroundWindow();
-        let mut pid = 0;
-        if GetWindowThreadProcessId(foreground, Some(&mut pid)) == 0 || pid == std::process::id() {
-            return Err(UNAVAILABLE.into());
+fn window_class(window: HWND) -> String {
+    let mut name = [0; 128];
+    let len = unsafe { GetClassNameW(window, &mut name) };
+    String::from_utf16_lossy(&name[..len as usize])
+}
+
+fn external_window() -> Option<HWND> {
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut pid = 0;
+    let thread = unsafe { GetWindowThreadProcessId(foreground, Some(&mut pid)) };
+    (thread != 0 && pid != std::process::id()).then_some(foreground)
+}
+
+impl Reader {
+    pub(super) fn new() -> Self {
+        let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        let automation = if initialized {
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
+        } else {
+            None
+        };
+        Self { automation, initialized }
+    }
+
+    pub(super) fn prepare(&self, pos: tauri::PhysicalPosition<f64>) {
+        let (Some(automation), Some(window)) = (&self.automation, external_window()) else { return };
+        if !window_class(window).starts_with("Chrome_WidgetWin_") {
+            return;
         }
-        let automation: IUIAutomation =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-                .map_err(|_| "无法启动 Windows 取词服务")?;
+        let point = POINT { x: pos.x as i32, y: pos.y as i32 };
+        unsafe {
+            if GetAncestor(WindowFromPoint(point), GA_ROOT) == window {
+                // Only enable the tree here. Never read text on mouse-down.
+                let _ = automation.ElementFromPoint(point);
+            }
+        }
+    }
+
+    pub(super) fn selected_text(
+        &self,
+        cursor: Option<tauri::PhysicalPosition<f64>>,
+    ) -> Result<String, String> {
+        let automation = self.automation.as_ref().ok_or("无法启动 Windows 取词服务")?;
+        let foreground = external_window().ok_or(UNAVAILABLE)?;
+        let mut selected = read_range(automation, foreground, cursor);
+        if window_class(foreground).starts_with("Chrome_WidgetWin_") {
+            for delay in [70, 150, 260] {
+                if !matches!(&selected, Err(msg) if msg == UNAVAILABLE) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                if external_window() != Some(foreground) || mouse_down() || escape_down() {
+                    return Err(UNAVAILABLE.into());
+                }
+                selected = read_range(automation, foreground, cursor);
+            }
+        }
+        selected
+    }
+}
+
+fn read_range(
+    automation: &IUIAutomation,
+    foreground: HWND,
+    cursor: Option<tauri::PhysicalPosition<f64>>,
+) -> Result<String, String> {
+    unsafe {
         let focus = automation.GetFocusedElement().map_err(|_| UNAVAILABLE)?;
         if focus
             .CurrentIsPassword()

@@ -99,6 +99,35 @@ function Select-ReaderLine($line) {
     } finally { [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
 }
 
+# Diagnose the public sample only; no text or user-supplied paths in the log.
+function Show-ReaderPatterns($line) {
+    $point = [Windows.Point]::new(($line.Left + 56), ($line.Top + 4))
+    $hit = [AutomationElement]::FromPoint($point)
+    foreach ($node in @($hit, [AutomationElement]::FocusedElement)) {
+        $el = $node
+        for ($depth = 0; $depth -lt 14 -and $el; $depth++) {
+            $c = $el.Current
+            $pattern = $null
+            $info = "$($c.ClassName) $($c.ControlType.ProgrammaticName) $($c.LocalizedControlType) $($c.AutomationId)"
+            if ($el.TryGetCurrentPattern([TextPattern]::Pattern, [ref]$pattern)) {
+                $ranges = $pattern.GetSelection()
+                $info += " ranges=$($ranges.Length)"
+                if ($ranges.Length -eq 1) {
+                    $range = $ranges[0].Clone()
+                    $info += " length=$($range.GetText(200).Length) bounds=$($range.GetBoundingRectangles() -join ',')"
+                    if ($name -eq 'edge-pdf') {
+                        $moved = $range.MoveEndpointByUnit([System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start, [System.Windows.Automation.Text.TextUnit]::Character, -1)
+                        $info += " moved=$moved match=$($range.GetText(200).Trim() -ceq $sampleText) newBounds=$($range.GetBoundingRectangles() -join ',')"
+                    }
+                }
+            }
+            Write-Host "PROVIDER $name $depth $info"
+            if ($c.ControlType -eq [ControlType]::Window) { break }
+            $el = [TreeWalker]::ControlViewWalker.GetParent($el)
+        }
+    }
+}
+
 function Test-Reader([string]$name, [string]$exe, [string]$file) {
     $stage = 'launch'
     $readerHandle = [IntPtr]::Zero
@@ -155,6 +184,9 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
             Select-ReaderLine $line
             Start-Sleep -Milliseconds 2000
             Get-ReaderCapture "$name-selected-$attempt"
+            if ($attempt -eq 1 -and $name -in 'edge','edge-pdf','sumatra','chrome-pdf') {
+                try { Show-ReaderPatterns $line } catch { Write-Warning "Pattern check: $($_.Exception.Message)" }
+            }
             $handle = Get-SelectionWindow
             if ($handle -ne [IntPtr]::Zero) { break }
         }

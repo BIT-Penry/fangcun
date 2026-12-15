@@ -566,6 +566,8 @@ fn monitor(app: AppHandle) {
         fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
         fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     }
+    #[cfg(windows)]
+    let reader = win::Reader::new();
     let mut previous = false;
     let mut ignore_release = false;
     let mut down_cursor: Option<tauri::PhysicalPosition<f64>> = None;
@@ -576,7 +578,7 @@ fn monitor(app: AppHandle) {
         #[cfg(windows)]
         if state.shortcut_pending.swap(false, Ordering::SeqCst) {
             if let Ok(cursor) = app.cursor_position() {
-                if let Err(error) = show_from_shortcut(&app, win::selected_text(None), cursor) {
+                if let Err(error) = show_from_shortcut(&app, reader.selected_text(None), cursor) {
                     eprintln!("划词浮窗无法显示: {error}");
                     dismiss(&app);
                 }
@@ -630,6 +632,12 @@ fn monitor(app: AppHandle) {
                     _ => false,
                 }
             });
+            #[cfg(windows)]
+            if enabled && !ignore_release {
+                if let Some(pos) = down_cursor {
+                    reader.prepare(pos);
+                }
+            }
             if visible && !ignore_release && !pinned {
                 dismiss(&app);
             }
@@ -657,7 +665,7 @@ fn monitor(app: AppHandle) {
                 let selected = crate::translation_window::macos::external_selected_text(dragged);
                 #[cfg(windows)]
                 let selected = match up_cursor {
-                    Some(pos) if state.enabled.load(Ordering::SeqCst) => win::selected_text(Some(pos)),
+                    Some(pos) if state.enabled.load(Ordering::SeqCst) => reader.selected_text(Some(pos)),
                     _ => Err(String::new()),
                 };
                 if let (Ok(text), Some(cursor)) = (selected, up_cursor) {
