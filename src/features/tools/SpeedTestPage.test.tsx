@@ -57,6 +57,43 @@ describe("SpeedTestPage", () => {
     expect(await navigator.clipboard.readText()).toContain("下载负载延迟 48.3 ms");
   });
 
+  it("shows the current step and keeps completed readings if upload fails", async () => {
+    const user = userEvent.setup();
+    let finishLatency!: () => void;
+    let finishDownload!: () => void;
+    let failUpload!: () => void;
+    vi.mocked(measureNetworkLatency).mockImplementationOnce(() => new Promise((resolve) => {
+      finishLatency = () => resolve({ latencyMs: 24.6, jitterMs: 3.2, samples: 10 });
+    }));
+    vi.mocked(measureDownloadSpeed).mockImplementationOnce(() => new Promise((resolve) => {
+      finishDownload = () => resolve({ mbps: 128.4, bytes: 10_000_000, totalBytes: 10_250_000, durationMs: 1_820, samples: 3, variationPercent: 4.2, loadedLatencyMs: 48.3, loadedJitterMs: 5.1 });
+    }));
+    vi.mocked(measureUploadSpeed).mockImplementationOnce(() => new Promise((_, reject) => {
+      failUpload = () => reject(new Error("上传超时"));
+    }));
+    render(<MemoryRouter><SpeedTestPage /></MemoryRouter>);
+
+    await user.click(screen.getByRole("button", { name: "开始测量" }));
+    expect(screen.getByRole("status")).toHaveTextContent("正在测量网络延迟");
+    expect(screen.getByText(/第 1 \/ 3 项 · 已用/)).toBeVisible();
+    expect(screen.queryByText(/\d+%/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /开始测量|重新测量/ })).toBeNull();
+    finishLatency();
+    expect(await screen.findByText("正在测量下载速度")).toBeVisible();
+    expect(screen.getByText("24.6")).toBeVisible();
+    finishDownload();
+    expect(await screen.findByText("正在测量上传速度")).toBeVisible();
+    expect(screen.getByText("128")).toBeVisible();
+    failUpload();
+    expect(await screen.findByRole("alert")).toHaveTextContent("上传超时");
+    expect(screen.getByText("24.6")).toBeVisible();
+    expect(screen.getByText("128")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "复制结果" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "重新测量" }));
+    expect(await screen.findByText("连接状态优秀")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows a retry path when the service is unavailable", async () => {
     const user = userEvent.setup();
     vi.mocked(measureNetworkLatency).mockRejectedValue(new Error("测速服务暂时不可用"));

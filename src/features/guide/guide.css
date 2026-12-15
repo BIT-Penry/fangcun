@@ -3,29 +3,33 @@
   margin: 0; padding: 0; border: 0; background: transparent; color: var(--text);
 }
 .guide-tour::backdrop { background: transparent; }
-.guide-tour::before {
-  content: ""; position: fixed; pointer-events: none;
+.guide-tour:not([data-side]) .guide-target, .guide-tour:not([data-side]) .guide-panel::before { display: none; }
+.guide-target {
+  position: fixed; cursor: pointer; padding: 0; border: 0; background: transparent;
   left: var(--guide-x); top: var(--guide-y); width: var(--guide-w); height: var(--guide-h);
   border-radius: 9px; outline: 2px solid var(--accent); box-shadow: 0 0 0 150vmax rgb(24 21 19 / 32%);
 }
+.guide-target:focus-visible { outline-offset: 4px; }
 .guide-panel {
-  position: fixed; top: var(--guide-top, 30%); left: calc(var(--guide-x, 10px) + var(--guide-w, 68px) + 20px);
+  position: fixed; top: var(--guide-top, 30%); left: var(--guide-left, calc(50% - 178px));
   width: 356px; padding: 15px 20px 18px; border-radius: 15px;
   background: var(--surface); box-shadow: 0 10px 42px rgb(20 16 12 / 18%);
   font-size: 14px;
 }
 .guide-panel::before {
-  content: ""; position: absolute; top: var(--guide-pointer); left: 0;
+  content: ""; position: absolute; top: 0; left: var(--guide-pointer);
   width: 14px; height: 14px; background: var(--surface); transform: translate(-50%, -50%) rotate(45deg);
 }
+.guide-tour[data-side="right"] .guide-panel::before { top: var(--guide-pointer); left: 0; }
+.guide-tour[data-side="above"] .guide-panel::before { top: 100%; }
 .guide-panel :is(header, h2, footer, label) { display: flex; align-items: center; gap: 10px; }
 .guide-panel header { justify-content: space-between; color: var(--text-muted); }
 .guide-panel h2 { margin: 11px 0 6px; font-size: 19px; font-weight: 650; }
 .guide-panel h2 svg, .guide-panel button:not(.button-primary):hover { color: var(--accent); }
 .guide-panel p { font-size: 15px; line-height: 1.7; text-wrap: pretty; }
-.guide-panel footer { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 13px; gap: 14px; }
+.guide-panel footer { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 13px; gap: 14px; justify-content: flex-end; }
 .guide-panel label { gap: 6px; margin-right: auto; color: var(--text-muted); }
-.guide-panel .selection-switch, .preference-row > .selection-switch { width: 40px; }
+.guide-panel .selection-switch, .preference-row .selection-switch { width: 40px; }
 .guide-panel:focus { outline: none; }
 .guide-panel :is(button, label) { cursor: pointer; }
 .guide-panel button:not(.button-primary) { min-height: 28px; }

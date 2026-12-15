@@ -37,19 +37,17 @@ interface WorkspaceProps {
   placeholder: string;
   outputTitle: string;
   output: string;
-  controls: ReactNode;
   children: ReactNode;
   copyLabel?: string;
   code?: boolean;
   confirmClear?: boolean;
 }
 
-function Workspace({ input, change, title, example, placeholder, outputTitle, output, controls, children, copyLabel, code, confirmClear }: WorkspaceProps) {
+function Workspace({ input, change, title, example, placeholder, outputTitle, output, children, copyLabel, code, confirmClear }: WorkspaceProps) {
   const [pasteFailed, setPasteFailed] = useState(false);
   const source = useRef<HTMLTextAreaElement>(null);
   const update = (value: string) => { setPasteFailed(false); change(value); };
-  return <>
-    <div className="utility-actions">{controls}</div>
+  return (
     <div className="utility-workspace">
       <section>
         <header>
@@ -70,12 +68,12 @@ function Workspace({ input, change, title, example, placeholder, outputTitle, ou
         <textarea ref={source} id="utility-source" className={code ? "utility-code" : undefined} value={input} spellCheck={false}
           onChange={(event) => update(event.target.value)} placeholder={placeholder} />
       </section>
-      <section>
+      <section className={!input ? "ink-empty" : undefined}>
         <header><h2>{outputTitle}</h2><CopyAction text={output} label={copyLabel || "复制结果"} /></header>
         {children}
       </section>
     </div>
-  </>;
+  );
 }
 
 export function TextPage() {
@@ -84,14 +82,15 @@ export function TextPage() {
   const [spaces, setSpaces] = useState(true);
   const result = cleanText(text, unwrap, spaces);
 
-  return <ToolPage id="text" note="仅在本机处理，离开页面后清空。">
+  return <ToolPage id="text" note="本机处理，离开后清空" actions={
+    <div className="utility-actions">
+      <label>合并 PDF 断行<button type="button" className="selection-switch" role="switch" aria-label="合并 PDF 断行" aria-checked={unwrap} onClick={() => setUnwrap(!unwrap)} /></label>
+      <label>去除多余空格<button type="button" className="selection-switch" role="switch" aria-label="去除多余空格" aria-checked={spaces} onClick={() => setSpaces(!spaces)} /></label>
+    </div>
+  }>
     <Workspace title="原文" input={text} change={setText} output={result} outputTitle="处理结果"
       placeholder="输入文字，或粘贴从 PDF 复制的段落"
-      example={"一个段落中多余的\n断行会合并。\n\nA short   paragraph with\nunnecessary line breaks."}
-      controls={<>
-        <label><input type="checkbox" checked={unwrap} onChange={(e) => setUnwrap(e.target.checked)} />合并 PDF 断行</label>
-        <label><input type="checkbox" checked={spaces} onChange={(e) => setSpaces(e.target.checked)} />去除多余空格</label>
-      </>}>
+      example={"一个段落中多余的\n断行会合并。\n\nA short   paragraph with\nunnecessary line breaks."}>
       <textarea readOnly value={result} aria-label="处理结果" />
     </Workspace>
     {text && <div className="utility-stats">
@@ -107,16 +106,17 @@ export function JsonPage() {
   const [input, setInput] = useState("");
   const [indent, setIndent] = useState(2);
   const { value, message } = formatJson(input, indent);
-  return <ToolPage id="json" note="本机校验，离开页面后清空。">
+  return <ToolPage id="json" note="本机校验，离开后清空" actions={
+    <div className="utility-actions">
+      {value && <span className="utility-verified" role="status"><Check size={15} />校验通过</span>}
+      <div className="view-toggle" role="group" aria-label="输出格式">
+        {[2, 4, 0].map((n) => <button type="button" key={n} className={n === indent ? "active" : ""} aria-pressed={n === indent}
+          onClick={() => setIndent(n)}>{n ? `${n} 空格` : "压缩"}</button>)}
+      </div>
+    </div>
+  }>
     <Workspace title="JSON 原文" input={input} change={setInput} output={value} outputTitle={indent ? "格式化结果" : "压缩结果"}
-      placeholder="输入或粘贴 JSON 数据" example={'{"project":"方寸","tools":["翻译","查词"],"local":true}'} code
-      controls={<>
-        <div className="view-toggle" role="group" aria-label="输出格式">
-          {[2, 4, 0].map((n) => <button type="button" key={n} className={n === indent ? "active" : ""} aria-pressed={n === indent}
-            onClick={() => setIndent(n)}>{n ? `${n} 空格` : "压缩"}</button>)}
-        </div>
-        {value && <span className="utility-verified" role="status"><Check size={15} />校验通过</span>}
-      </>}>
+      placeholder="输入或粘贴 JSON 数据" example={'{"project":"方寸","tools":["翻译","查词"],"local":true}'} code>
       {message ? <p className="utility-error" role="alert">{message}</p> :
         <textarea className="utility-code" readOnly value={value} aria-label="JSON 结果" />}
     </Workspace>
@@ -146,18 +146,19 @@ export function MarkdownPage() {
     finally { setSaving(false); }
   };
 
-  return <ToolPage id="markdown" note="预览不加载远程图片。离开前请复制或另存。">
+  return <ToolPage id="markdown" note="预览不加载远程图片，离开前请另存" actions={
+    <div className="utility-actions">
+      <span role="status" data-unsaved={dirty || undefined}>
+        {saveError ? "保存失败，请重试或复制源码" : dirty ? "尚未保存" : saved && source === saved && "已保存 Markdown 文件"}
+      </span>
+      <button type="button" className="button-secondary" onClick={() => void saveMarkdown()} disabled={!source || saving}>
+        <Download size={15} />{saving ? "保存中…" : "另存为 .md"}
+      </button>
+    </div>
+  }>
     <Workspace title="Markdown" input={source} change={(text) => { setSource(text); setSaveError(false); }} output={source} outputTitle="实时预览"
       placeholder="用 Markdown 写下内容，使用 $…$ 插入公式" copyLabel="复制源码" code
-      example={MARKDOWN_SAMPLE} confirmClear={dirty}
-      controls={<>
-        <button type="button" className="button-secondary" onClick={() => void saveMarkdown()} disabled={!source || saving}>
-          <Download size={15} />{saving ? "保存中…" : "另存为 .md"}
-        </button>
-        <span role="status" data-unsaved={dirty || undefined}>
-          {saveError ? "保存失败，请重试或复制源码" : dirty ? "尚未保存" : saved && source === saved && "已保存 Markdown 文件"}
-        </span>
-      </>}>
+      example={MARKDOWN_SAMPLE} confirmClear={dirty}>
       <article className="markdown-preview utility-preview" aria-label="实时预览">
         {preview && <ReactMarkdown skipHtml remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { trust: false }]]}
           components={{
@@ -187,48 +188,62 @@ export function TimePage() {
   const [zone, setZone] = useState("America/New_York");
   const date = dateFromTimestamp(timestamp, unit);
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const target = date && new Intl.DateTimeFormat("zh-CN", {
+  const targetFormat = new Intl.DateTimeFormat("zh-CN", {
     timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "short",
-  }).format(date);
+  });
+  const parts = date ? targetFormat.formatToParts(date) : [];
+  const part = (key: string) => parts.find((item) => item.type === key)?.value;
+  const clock = date ? [part("hour"), part("minute"), part("second")].join(":") : "";
+  const day = date ? [part("year"), part("month"), part("day")].join("/") : "";
   const setDate = (value: number) => {
     if (!Number.isFinite(value)) { setTimestamp(""); return; }
     const useMillis = unit === "milliseconds" || (unit === "auto" && Math.abs(value) >= 1e11);
     setTimestamp(String(useMillis ? value : value / 1000));
   };
 
-  return <ToolPage id="time">
-    <div className="utility-time-fields">
-      <div>
-        <label htmlFor="unix-time"><Clock3 size={17} />Unix 时间戳</label>
+  return <ToolPage id="time" actions={
+    <button type="button" className="button-secondary time-now" onClick={() => setDate(Date.now())}><RotateCcw size={14} />现在</button>
+  }>
+    <section className="utility-time-card">
+      <div className="utility-time-fields">
         <div>
-          <input type="text" id="unix-time" value={timestamp} placeholder="输入时间戳" spellCheck={false} onChange={(e) => setTimestamp(e.target.value)} />
-          <select aria-label="输入单位" title="自动识别时，12 位及以上的整数按毫秒计算" value={unit} onChange={(e) => setUnit(e.target.value as TimestampUnit)}>
-            <option value="auto">{date && unit === "auto" ? (detectTimestampUnit(timestamp) === "milliseconds" ? "自动 · 毫秒" : "自动 · 秒") : "自动识别"}</option><option value="seconds">秒</option><option value="milliseconds">毫秒</option>
+          <label htmlFor="unix-time"><Clock3 size={17} />Unix 时间戳</label>
+          <div>
+            <input type="text" id="unix-time" value={timestamp} placeholder="输入时间戳" spellCheck={false} onChange={(e) => setTimestamp(e.target.value)} />
+            <select aria-label="输入单位" title="自动识别时，12 位及以上的整数按毫秒计算" value={unit} onChange={(e) => setUnit(e.target.value as TimestampUnit)}>
+              <option value="auto">{date && unit === "auto" ? (detectTimestampUnit(timestamp) === "milliseconds" ? "自动 · 毫秒" : "自动 · 秒") : "自动识别"}</option><option value="seconds">秒</option><option value="milliseconds">毫秒</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <header><label htmlFor="local-time"><CalendarClock size={17} />本机时间</label><span>{localZone}</span></header>
+          <div>
+            <input type="datetime-local" step="0.001" id="local-time" value={date ? localDateTime(date) : ""}
+              onChange={(e) => setDate(new Date(e.target.value).getTime())} />
+          </div>
+        </div>
+      </div>
+      {timestamp && !date && <p className="utility-error" role="alert">时间戳无效，请检查单位和数值范围。</p>}
+      <div className="utility-time-zone">
+        <div>
+          <label htmlFor="target-zone"><Globe2 size={17} />目标时区</label>
+          <select id="target-zone" value={zone} onChange={(e) => setZone(e.target.value)}>
+            {ZONES.map(([id, city]) => <option key={id} value={id}>{city === id ? id : `${city} · ${id}`}</option>)}
           </select>
         </div>
-      </div>
-      <div>
-        <label htmlFor="local-time"><CalendarClock size={17} />本机时间</label>
-        <div>
-          <input type="datetime-local" step="0.001" id="local-time" value={date ? localDateTime(date) : ""}
-            onChange={(e) => setDate(new Date(e.target.value).getTime())} />
-          <button type="button" className="button-secondary" onClick={() => setDate(Date.now())}><RotateCcw size={14} />现在</button>
+        <div className="time-output">
+          <strong>{clock || "—"}</strong>
+          {date && <span>{day} · {part("timeZoneName")}</span>}
         </div>
-        <small>{localZone}</small>
+        <CopyAction label="复制目标时间" text={date ? `${day} ${clock} ${part("timeZoneName")}` : ""} />
       </div>
-    </div>
-    {timestamp && !date && <p className="utility-error" role="alert">时间戳无效，请检查单位和数值范围。</p>}
-    <div className="utility-time-zone">
-      <label htmlFor="target-zone"><Globe2 size={17} />目标时区</label>
-      <select id="target-zone" value={zone} onChange={(e) => setZone(e.target.value)}>
-        {ZONES.map(([id, city]) => <option key={id} value={id}>{city === id ? id : `${city} · ${id}`}</option>)}
-      </select>
-      <strong>{target || "—"}</strong>
-    </div>
-    <TimeResult title="秒" value={date ? String(date.getTime() / 1000) : ""} />
-    <TimeResult title="毫秒" value={date ? String(date.getTime()) : ""} />
-    <TimeResult title="UTC" value={date?.toISOString() ?? ""} />
+    </section>
+    <section className="utility-time-card" aria-label="时间换算结果">
+      <TimeResult title="秒" value={date ? String(date.getTime() / 1000) : ""} />
+      <TimeResult title="毫秒" value={date ? String(date.getTime()) : ""} />
+      <TimeResult title="UTC" value={date?.toISOString() ?? ""} />
+    </section>
   </ToolPage>;
 }
 

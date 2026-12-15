@@ -8,6 +8,7 @@ import { SettingsPage } from "../features/settings/SettingsPage";
 import { SkillDetailPage } from "../features/skills/SkillDetailPage";
 import { SkillsPage } from "../features/skills/SkillsPage";
 import { ToolboxPage } from "../features/tools/ToolboxPage";
+import { IpPage } from "../features/tools/IpPage";
 import { SpeedTestPage } from "../features/tools/SpeedTestPage";
 import { ImagePage, OcrPage, QrPage } from "../features/tools/ImageTools";
 import { ColorPage, JsonPage, MarkdownPage, TextPage, TimePage } from "../features/tools/LocalTools";
@@ -24,6 +25,7 @@ export function AppRoutes({ homeRepository }: { homeRepository: HomeStore }) {
       <Route path="/skills/:skillId" element={<SkillDetailPage />} />
       <Route path="/tools" element={<ToolboxPage />} />
       <Route path="/tools/formula" element={<FormulaPage />} />
+      <Route path="/tools/ip" element={<IpPage />} />
       <Route path="/tools/speed-test" element={<SpeedTestPage />} />
       <Route path="/tools/translation" element={<TranslationPage />} />
       <Route path="/tools/dictionary" element={<DictionaryPage key="dictionary" />} />

@@ -9,6 +9,8 @@ import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferencePr
 import { BookmarksProvider } from "../bookmarks/BookmarksContext";
 import { readCache, readTopics, TOPICS_KEY, UNREAD_KEY } from "./paperStorage";
 import { buildQuery, latestPapers, parsePapers } from "./papers";
+import { MemoryRouter } from "react-router-dom";
+import { Guide } from "../guide/Guide";
 import { PaperTracker } from "./PaperTracker";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -39,10 +41,11 @@ const savedUrls = vi.fn();
 const onSaved = vi.fn();
 const onUnreadChange = vi.fn();
 
-function renderTracker() {
+function renderTracker(withGuide = false) {
+  const tracker = <PaperTracker shown repository={{ savedUrls }} onSaved={onSaved} onUnreadChange={onUnreadChange} />;
   return render(<BrowserPreferenceProvider initialPreference="firefox">
     <BookmarksProvider repository={{ createBookmark } as unknown as BookmarksStore}>
-      <PaperTracker shown repository={{ savedUrls }} onSaved={onSaved} onUnreadChange={onUnreadChange} />
+      {withGuide ? <MemoryRouter initialEntries={["/papers"]}><Guide>{tracker}</Guide></MemoryRouter> : tracker}
     </BookmarksProvider>
   </BrowserPreferenceProvider>);
 }
@@ -59,6 +62,23 @@ describe("arXiv subscriptions", () => {
     vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: false } as AiServiceConfig);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("shows the first-use tour on an empty subscription form without requesting papers", async () => {
+    const user = userEvent.setup();
+    const first = renderTracker(true);
+    expect(screen.getByLabelText("英文关键词")).toBeVisible();
+    expect(screen.getByText("订阅你的研究方向")).toBeVisible();
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-side");
+    expect(screen.getByRole("switch", { name: "下次仍显示" })).not.toBeChecked();
+    await user.click(screen.getByText("下一步"));
+    expect(screen.getByText("从摘要读懂论文")).toBeVisible();
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-side");
+    await user.click(screen.getByText("完成"));
+    expect(invoke).not.toHaveBeenCalled();
+    first.unmount();
+    renderTracker(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 
   it("groups synonyms, combines lines and categories, and rejects malformed conditions", () => {
     expect(buildQuery(topic)).toBe('(cat:cs.RO OR cat:cs.CV) AND (ti:UAV OR abs:UAV OR ti:drone OR abs:drone) AND (ti:"visual navigation" OR abs:"visual navigation") ANDNOT (ti:survey OR abs:survey)');

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Download, ImagePlus, Link2, Link2Off, QrCode, RotateCcw, ScanText, Upload, X } from "lucide-react";
+import { Check, Clipboard, Copy, Download, ImagePlus, Link2, Link2Off, QrCode, RotateCcw, ScanText, Upload, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { readDroppedImage, useDesktopImageDrop } from "./desktopImageDrop";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -212,7 +212,7 @@ function Recognition({ picture, qr }: { picture: Picture | null; qr: boolean }) 
   }, [picture, qr, retry]);
 
   return (
-    <section className="picture-reader" aria-busy={busy}>
+    <section className={picture ? "picture-reader" : "picture-reader ink-empty"} aria-busy={busy}>
       <header><h2>识别结果</h2>{text && <small>{text.length} 字</small>}</header>
       <textarea aria-label="识别结果" value={text} readOnly={busy || !picture || qr} spellCheck={false}
         onChange={event => setText(event.target.value)} placeholder={busy ? "正在本机识别…" : qr ? "二维码内容" : "可编辑识别出的文字"} />
@@ -237,12 +237,14 @@ function Reader({ qr = false }: { qr?: boolean }) {
 }
 
 export function OcrPage() {
-  return <ToolPage id="ocr" note="本机识别简体中文和英文，需 macOS 11 或更高版本。"><Reader /></ToolPage>;
+  return <ToolPage id="ocr" note="中英文 · 本机识别 · macOS 11 及以上"><Reader /></ToolPage>;
 }
 
 function Generator({ text, change }: { text: string; change: (value: string) => void }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [pasteError, setPasteError] = useState(false);
   const length = new TextEncoder().encode(text).length;
   const tooLong = length > MAX_QR_BYTES;
   useEffect(() => {
@@ -261,13 +263,23 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
   return (
     <div className="picture-desk">
       <section className="picture-reader">
-        <header><h2>文字或链接</h2><button className="picture-link" disabled={!text} onClick={() => change("")}><X size={14} />清空</button></header>
-        <textarea aria-label="二维码内容" value={text} onChange={event => change(event.target.value)} spellCheck={false} placeholder="输入或粘贴内容，自动生成二维码" />
+        <header>
+          <h2>文字或链接</h2>
+          {text ? <button className="picture-link" onClick={() => change("")}><X size={14} />清空</button> :
+            <button className="picture-link" onClick={async () => {
+              try {
+                const value = await navigator.clipboard.readText();
+                if (field.current?.value === "") { change(value); setPasteError(false); }
+              } catch { if (field.current?.value === "") setPasteError(true); }
+            }}><Clipboard size={14} />粘贴</button>}
+        </header>
+        {pasteError && <p role="alert">无法访问剪贴板，请按 ⌘ V 粘贴。</p>}
+        <textarea ref={field} aria-label="二维码内容" value={text} onChange={event => { setPasteError(false); change(event.target.value); }} spellCheck={false} placeholder="输入或粘贴内容，自动生成二维码" />
         <footer>{length > 0 && <small>{length} / {MAX_QR_BYTES} 字节</small>}{tooLong && <p role="alert">内容过长，请缩短后重试。</p>}</footer>
       </section>
       <section className="picture-code">
         <header><h2>二维码预览</h2></header>
-        <div className="picture-code-art" aria-live="polite">
+        <div className={text ? "picture-code-art" : "picture-code-art ink-empty"} aria-live="polite">
           {url ? <img alt="生成的二维码" src={url} /> : <>
             <QrCode size={76} strokeWidth={1.25} aria-hidden="true" />
             {error ? <p role="alert">{error}</p> : text.trim() && !tooLong && <small>生成中…</small>}
@@ -283,11 +295,12 @@ export function QrPage() {
   const [read, setRead] = useState(false);
   const [text, setText] = useState("");
   return (
-    <ToolPage id="qr" note="仅在本机处理。识别二维码需 macOS 11 或更高版本。">
+    <ToolPage id="qr" note={read ? "本机识别 · macOS 11 及以上" : "本机生成 · PNG"} actions={
       <div className="view-toggle picture-modes" role="group" aria-label="二维码工具">
         <button className={!read ? "active" : ""} aria-pressed={!read} onClick={() => setRead(false)}>生成二维码</button>
         <button className={read ? "active" : ""} aria-pressed={read} onClick={() => setRead(true)}>识别二维码</button>
       </div>
+    }>
       {read ? <Reader qr /> : <Generator text={text} change={setText} />}
     </ToolPage>
   );
@@ -352,9 +365,16 @@ function Resize({ source, settings, changeSettings }: {
     <div className="picture-desk picture-resize">
       <ImageWell source={source} kind="image" preview={result?.url} />
       <section className="picture-options">
-        <header><h2>输出设置</h2><small>像素</small></header>
+        <header>
+          <h2>输出设置</h2>
+          <button className="picture-link" disabled={!image} onClick={() => {
+            setWidth(Math.max(1, Math.floor(originalWidth * scale)));
+            setHeight(Math.max(1, Math.floor(originalHeight * scale)));
+            setLocked(true);
+          }}><RotateCcw size={14} />重置尺寸</button>
+        </header>
         <fieldset className="picture-dimensions" disabled={!image}>
-          <label>宽度<input type="number" min={1} max={MAX_EDGE} placeholder="原图宽度" value={width || ""} onChange={event => {
+          <label>宽度<input type="number" min={1} max={MAX_EDGE} placeholder="宽度 (px)" value={width || ""} onChange={event => {
             const next = Number(event.target.value);
             setWidth(next);
             if (locked && next) setHeight(Math.max(1, Math.round(next * originalHeight / originalWidth)));
@@ -364,7 +384,7 @@ function Resize({ source, settings, changeSettings }: {
               if (!locked && width) setHeight(Math.max(1, Math.round(width * originalHeight / originalWidth)));
               setLocked(!locked);
             }}>{locked ? <Link2 size={17} /> : <Link2Off size={17} />}</button>
-          <label>高度<input type="number" min={1} max={MAX_EDGE} placeholder="原图高度" value={height || ""} onChange={event => {
+          <label>高度<input type="number" min={1} max={MAX_EDGE} placeholder="高度 (px)" value={height || ""} onChange={event => {
             const next = Number(event.target.value);
             setHeight(next);
             if (locked && next) setWidth(Math.max(1, Math.round(next * originalWidth / originalHeight)));
@@ -397,7 +417,7 @@ function Resize({ source, settings, changeSettings }: {
 export function ImagePage() {
   const source = usePicture();
   const [settings, setSettings] = useState<ExportSettings>({ format: "jpeg", quality: 85 });
-  return <ToolPage id="image" note="另存时保留原图。">
+  return <ToolPage id="image" note="本机处理 · 另存副本">
     <Resize source={source} key={source.picture?.id} settings={settings} changeSettings={setSettings} />
   </ToolPage>;
 }

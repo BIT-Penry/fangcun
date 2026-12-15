@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe2, Pin, Search, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { FeatureGuide } from "../guide/Guide";
 import { useSessionState } from "../../shared/useSessionState";
 import { CATEGORIES, matchesTool, TOOLS, type ToolId } from "./toolCatalog";
 import "./tools.css";
@@ -19,6 +20,7 @@ function readPins(): ToolId[] {
 }
 
 export function ToolboxPage() {
+  const navigate = useNavigate();
   const [category, setCategory] = useSessionState("fangcun:tools:category", filters[0]);
   const [query, setQuery] = useSessionState("fangcun:tools:search", "");
   const [pins, setPins] = useState(readPins);
@@ -60,11 +62,12 @@ export function ToolboxPage() {
     const access = "access" in tool ? tool.access : "仅在本机";
     return (
       <article key={tool.id} className={large ? "tool-tile featured" : "tool-tile"} data-tool={tool.id}>
-        <Link to={`/tools/${tool.id}`} aria-label={`打开${tool.name}`} aria-describedby={`tool-${tool.id}`} title={large ? access : `${tool.detail} · ${access}`}>
+        <Link to={`/tools/${tool.id}`} aria-label={`打开${tool.name}`} aria-describedby={`tool-${tool.id}`}
+          data-guide="tool" aria-description={large ? access : `${tool.detail} · ${access}`}>
           <img src={`/tool-art/${tool.id}.svg`} alt="" draggable={false} />
           <div className="tool-copy">
             <h2>{tool.name}{!large && "access" in tool &&
-              <span className="tool-network" title={tool.access}><Globe2 size={14} aria-hidden="true" />联网</span>}</h2>
+              <Globe2 className="tool-network" size={14} aria-hidden="true" />}</h2>
             <div id={`tool-${tool.id}`} className={large || search ? undefined : "sr-only"}>
               <p>{tool.detail}</p>
               <span className={large ? "tool-requirement" : "sr-only"}>{large && <Globe2 size={13} aria-hidden="true" />}{access}</span>
@@ -83,22 +86,27 @@ export function ToolboxPage() {
     <section className="toolbox-page">
       <header className="bookmarks-header">
         <h1>工具箱</h1>
-        <div className="tool-search">
+        <div className="tool-search" data-tour="tool-search">
           <Search size={16} aria-hidden="true" />
           <input ref={input} type="search" aria-label="搜索工具" placeholder="搜索工具" value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && search && matches.length === 1) {
+                event.preventDefault();
+                navigate(`/tools/${matches[0].id}`);
+              }
               if (event.key === "Escape") { event.preventDefault(); setQuery(""); }
             }} />
           {query ? <button type="button" aria-label="清空搜索" onClick={() => { setQuery(""); input.current?.focus(); }}><X size={15} /></button> : <kbd>/</kbd>}
         </div>
       </header>
-      <div className="tool-filters" role="group" aria-label="工具分类">
+      <div className="tool-filters" data-tour="tool-categories" role="group" aria-label="工具分类">
         {filters.map((item) => <button key={item} type="button" aria-pressed={filter === item}
           onClick={() => setCategory(item)}>{item}</button>)}
-        <span role="status">{matches.length} 项工具</span>
+        <span role="status">{search && matches.length === 1 ? "回车打开" : `${matches.length} 项工具`}</span>
       </div>
+      <FeatureGuide name="tools" />
       {notice && <p className="tool-warning" role="alert">{notice}</p>}
       {pinned.length > 0 && <section className="tool-pinned" aria-label="已置顶">
         <h2><Pin size={14} aria-hidden="true" />已置顶</h2>

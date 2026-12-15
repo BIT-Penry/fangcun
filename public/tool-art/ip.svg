@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <defs>
+    <linearGradient id="ocean" x1=".2" x2=".8" y2="1">
+      <stop stop-color="#84d9ee"/><stop offset=".48" stop-color="#448dce"/><stop offset="1" stop-color="#304f98"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" x2=".4" y2="1">
+      <stop stop-color="#63e2b5"/><stop offset="1" stop-color="#148472"/>
+    </linearGradient>
+    <filter id="depth" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dy="2" stdDeviation="1.5" flood-color="#182b52" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <g filter="url(#depth)">
+    <circle cx="25" cy="25" r="21" fill="url(#ocean)" stroke="#509acf"/>
+    <g transform="rotate(-17 25 25)" fill="none" stroke="#ebffff" stroke-width="1.6" opacity=".86">
+      <ellipse cx="25" cy="25" rx="10" ry="20"/>
+      <path d="M5 25H45M25 5V45M8 14Q25 20 42 14M8 36Q25 30 42 36"/>
+    </g>
+    <path d="M39 23L52 28V36Q52 46 39 52Q26 46 26 36V28Z" fill="url(#shield)" stroke="#f4fffe" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M33 37L37 41 45 32" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>

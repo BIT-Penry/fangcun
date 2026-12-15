@@ -120,6 +120,23 @@ describe("二维码", () => {
     expect(screen.queryByAltText("生成的二维码")).toBeNull();
   });
 
+  it("pastes QR content on request without replacing a newer draft", async () => {
+    const user = userEvent.setup();
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("二维码内容");
+    await navigator.clipboard.writeText("方寸");
+    await user.click(button("粘贴"));
+    await waitFor(() => expect(field).toHaveValue("方寸"));
+    await user.click(button("清空"));
+    let resolve!: (value: string) => void;
+    const pending = new Promise<string>(done => { resolve = done; });
+    vi.spyOn(navigator.clipboard, "readText").mockReturnValueOnce(pending);
+    await user.click(button("粘贴"));
+    fireEvent.change(field, { target: { value: "新内容" } });
+    await act(async () => { resolve("旧内容"); });
+    expect(field).toHaveValue("新内容");
+  });
+
   it("copies the generated PNG and leaves saving available if clipboard access is denied", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("ClipboardItem", class {
@@ -181,6 +198,10 @@ describe("图片处理", () => {
     expect(button("另存为 JPEG")).toBeDisabled();
     fireEvent.change(width, { target: { value: "0" } });
     expect(button("另存为 JPEG")).toBeDisabled();
+    fireEvent.click(button("重置尺寸"));
+    expect(width).toHaveValue(800);
+    expect(height).toHaveValue(400);
+    expect(button("锁定原图比例")).toHaveAttribute("aria-pressed", "true");
     expect(writeFile).not.toHaveBeenCalled();
   });
 

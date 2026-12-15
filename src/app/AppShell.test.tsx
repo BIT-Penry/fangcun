@@ -166,6 +166,7 @@ describe("AppShell", () => {
     expect(quickAdd()).toBeEnabled();
     await user.click(nav.getByRole("link", { name: "工具箱" }));
     expect(quickAdd()).toBeDisabled();
+    await user.click(screen.getByText("跳过"));
     await user.click(nav.getByRole("link", { name: "首页" }));
     await user.click(quickAdd());
     expect(await screen.findByRole("button", { name: "书签" })).toHaveFocus();
@@ -212,6 +213,7 @@ describe("AppShell", () => {
     const user = userEvent.setup();
     renderShell();
     await user.click(screen.getByRole("link", { name: "提示词" }));
+    await user.click(screen.getByText("跳过"));
     await user.keyboard("{Meta>}n{/Meta}{Meta>}k{/Meta}");
     expect(screen.getAllByRole("dialog")).toHaveLength(2);
     await user.keyboard("{Escape}");
@@ -220,6 +222,51 @@ describe("AppShell", () => {
     await user.type(field, "当前内容");
     await user.keyboard("{Meta>}n{/Meta}");
     expect(field).toHaveValue("当前内容");
+  });
+
+  it("does not interrupt quick creation or consume the first prompt tour", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.keyboard("{Meta>}n{/Meta}");
+    await user.click(await screen.findByRole("button", { name: "提示词" }));
+    expect(await screen.findByLabelText("提示词正文")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "方寸新手引导" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("link", { name: "首页" }));
+    await user.click(screen.getByRole("link", { name: "提示词" }));
+    expect(await screen.findByText("存下常用的提示词")).toBeVisible();
+  });
+
+  it("anchors feature tours on the current page and waits for the palette tab", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const tour = async (titles: string[]) => {
+      for (const title of titles) {
+        const dialog = await screen.findByRole("dialog", { name: "方寸新手引导" });
+        expect(dialog).toHaveAttribute("data-side");
+        expect(within(dialog).getByRole("switch", { name: "下次仍显示" })).not.toBeChecked();
+        expect(within(dialog).getByRole("heading", { name: title })).toBeVisible();
+        await user.click(within(dialog).getByText(title === titles[titles.length - 1] ? "完成" : "下一步"));
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    await user.click(screen.getByRole("link", { name: "提示词" }));
+    await tour(["存下常用的提示词", "搜到就能复制"]);
+    await user.click(screen.getByRole("link", { name: "技能库" }));
+    await tour(["把技能收进来", "按用途找技能"]);
+    await user.click(screen.getByRole("link", { name: "工具箱" }));
+    await tour(["按分类逛工具箱", "按 / 快速查找"]);
+    await user.click(screen.getByRole("link", { name: "打开翻译" }));
+    await tour(["图片里的字也能翻译", "在其他应用里划词"]);
+    await user.click(screen.getByRole("link", { name: "返回工具箱" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("link", { name: "打开颜色工具" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "智能配色" }));
+    await tour(["说说想要的配色", "换张图看效果", "留一份给下次用"]);
+    await user.click(screen.getByRole("button", { name: "取色与转换" }));
+    await user.click(screen.getByRole("button", { name: "智能配色" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("exposes labels and actually expands at a narrow width", async () => {

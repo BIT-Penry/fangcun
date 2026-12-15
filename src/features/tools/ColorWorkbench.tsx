@@ -1,3 +1,4 @@
+import { FeatureGuide } from "../guide/Guide";
 import { tip } from "../guide/tips";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -171,6 +172,7 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
         用作配色主色
       </button></div>
     </>}
+    {tab === "智能配色" && <FeatureGuide name="palette" />}
     <div hidden={tab !== "智能配色"}>
       <div className="palette-row palette-toolbar">
         <div className="view-toggle" role="group" aria-label="预设方案">
@@ -220,7 +222,7 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
         </section>
       </div>
       <form className="palette-row palette-save" onSubmit={e => { e.preventDefault(); save(); }}>
-        <input aria-label="色板名称" placeholder="给这组配色起个名字" value={name} maxLength={32}
+        <input data-tour="palette-name" aria-label="色板名称" placeholder="给这组配色起个名字" value={name} maxLength={32}
           onChange={e => { setName(e.target.value); setWarning(""); }} />
         <button className="button-primary" disabled={!saved || !name.trim() || alreadySaved}>
           {alreadySaved ? <><Check size={15} />已保存</> : <><Plus size={15} />保存色板</>}

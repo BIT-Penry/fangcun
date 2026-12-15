@@ -221,8 +221,9 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
           <NavigationLink item={SETTINGS_NAV_ITEM} />
         </nav>
       </aside>
-      <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
-      <Guide />
+      <Guide>
+        <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
+      </Guide>
       <HoverTips key={location.key} />
       <UpdateNotice />
       {notice && <div role="status" className="app-notice">{notice}</div>}

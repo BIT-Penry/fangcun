@@ -84,7 +84,7 @@ export function TopicEditor({ initial, topics, service, onSave, onRemove, onCanc
       </label>
       <label className="field-label">
         <div className="paper-row">英文关键词<span>同一行用逗号分隔，换行表示同时满足</span></div>
-        <textarea aria-label="英文关键词" rows={3} maxLength={320} value={draft.keywords}
+        <textarea data-tour="paper-keywords" aria-label="英文关键词" rows={3} maxLength={320} value={draft.keywords}
           placeholder={"drone, UAV\nvisual navigation, obstacle avoidance"} onChange={(e) => setDraft({ ...draft, keywords: e.target.value })} />
       </label>
       <div className="paper-pair">
@@ -112,7 +112,7 @@ export function TopicEditor({ initial, topics, service, onSave, onRemove, onCanc
       </> : <>
         {initial && <button className="icon-button danger" aria-label="取消订阅" title="取消订阅" type="button" onClick={() => setConfirm(true)}><Trash2 size={17} /></button>}
         <span>保存后检索 arXiv，每天首次展开时更新。</span>
-        <button className="button-primary" type="submit" disabled={busy}><Check size={16} />保存并检索</button>
+        <button className="button-primary" data-tour="paper-results" type="submit" disabled={busy}><Check size={16} />保存并检索</button>
       </>}
     </footer>
   </form>;

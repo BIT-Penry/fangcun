@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Clipboard, MessageSquareText, Plus, Search, Sparkles, Star, Tag, Trash2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { FeatureGuide } from "../guide/Guide";
 import { useSearchParams } from "react-router-dom";
 import { usePromptsStore } from "./PromptsContext";
 import type { Prompt, PromptInput } from "./types";
@@ -404,19 +405,20 @@ export function PromptsPage() {
 
   return (
     <section className="prompts-page">
+      <FeatureGuide name="prompts" skip={!!routeParams.size} />
       <header className="bookmarks-header">
         <div className="bookmark-count-heading">
           <h1>提示词</h1>
           {!loading && !loadError && visiblePrompts.length > 0 && <span>{visiblePrompts.length} 条资料</span>}
           {filtering && <button type="button" onClick={clearFilters}>清除筛选</button>}
         </div>
-        <button type="button" className="button-primary" onClick={startNewPrompt}>
+        <button type="button" className="button-primary" data-tour="prompt-new" onClick={startNewPrompt}>
           <Plus aria-hidden="true" size={17} />新建提示词
         </button>
       </header>
 
       <div className="prompt-library-toolbar">
-        <label className="search-field">
+        <label className="search-field" data-tour={visiblePrompts.some(prompt => prompt.content.trim()) ? undefined : "prompt-reuse"}>
           <Search aria-hidden="true" size={16} />
           <span className="sr-only">搜索提示词</span>
           <input type="search" value={search} placeholder="搜索提示词" title="搜索标题、正文、备注或标签"
@@ -475,6 +477,7 @@ export function PromptsPage() {
                       <span className="prompt-card-actions">
                         <button type="button"
                           className={`prompt-card-copy ${cardCopyStatus?.id === prompt.id ? cardCopyStatus.status : ""}`}
+                          data-tour={prompt.content.trim() ? "prompt-reuse" : undefined}
                           disabled={!prompt.content.trim()} onClick={() => void copyPromptFromCard(prompt)}
                           aria-label={`复制 ${prompt.title || "未命名提示词"} 的正文`}>
                           {cardCopyStatus?.id === prompt.id && cardCopyStatus.status === "copied"

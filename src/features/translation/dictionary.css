@@ -4,9 +4,9 @@
 .studio-service-pill { border: 1px solid var(--border); border-radius: 999px; background: var(--surface); padding: 6px 12px; }
 
 .language-tabs { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-muted); padding: 3px; margin: 0; }
-.language-tabs a { display: inline-flex; min-height: 30px; align-items: center; gap: 6px; padding: 0 13px; border-radius: 7px; color: var(--text-muted); font-size: 12.5px; font-weight: 600; text-decoration: none; transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease; }
+.language-tabs a { display: inline-flex; min-height: 30px; align-items: center; gap: 6px; padding: 0 13px; border-radius: 7px; color: var(--text-muted); font-size: 14px; font-weight: 600; text-decoration: none; transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease; }
 .language-tabs a:hover { color: var(--text); }
-.language-tabs a.active { background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 8%); color: var(--text); }
+.language-tabs a.active { background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 8%); color: var(--accent); }
 .language-tabs a.active svg { color: var(--accent); }
 
 .dictionary-header-badge { display: inline-flex; min-height: 32px; align-items: center; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); padding: 0 12px; color: var(--text-muted); font-size: 12px; font-weight: 560; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -287,6 +287,6 @@
 .dictionary-page .wordbook-cover-label { align-self: center; margin-block: auto; font-size: 21px; }
 .dictionary-page .wordbook-info { gap: 5px; }
 .dictionary-page .wordbook-info strong, .dictionary-page .wordbook-count b { font-size: 15px; }
-.dictionary-page .wordbook-empty { padding: 18px 0; }
-.dictionary-page .wordbook-empty p { font-size: 14px; margin-bottom: 6px; }
+.dictionary-page .wordbook-empty { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: clamp(170px, 36dvh, 300px); border: 1px dashed var(--border); border-radius: 12px; }
+.dictionary-page .wordbook-empty p { margin: 0; font-size: 16px; }
 .dictionary-page .vocab-collect-capsule select:focus-visible { outline-offset: -2px; }

@@ -1,3 +1,4 @@
+import { FeatureGuide } from "../guide/Guide";
 import { tip } from "../guide/tips";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { AppWindow, ArrowLeft, ArrowLeftRight, BookOpenText, ChevronDown, ClipboardPaste, Copy, Globe, ImageUp, Info, Languages, MousePointer2, Pin, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
@@ -388,6 +389,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       const file = Array.from(event.clipboardData.items).find((item) => item.type.startsWith("image/"))?.getAsFile();
       if (file) { event.preventDefault(); void selectImage(file); }
     }}>
+      {!popup && <FeatureGuide name="translation" skip={hash === "#selection"} />}
       {popup ? (
         <header className="translation-header">
           <h1><Languages aria-hidden="true" size={20} />翻译</h1>
@@ -441,7 +443,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
               <label htmlFor="translation-source" title="原文（自动识别语言）">原文</label>
               <div className="translation-panel-header-tools">
                 <button type="button" className="translation-mini-action" onClick={() => fileInput.current?.click()}
-                  title="截图翻译需要支持图片输入的 AI 模型">
+                  data-tour="translation-image" title="截图翻译需要支持图片输入的 AI 模型">
                   <ImageUp aria-hidden="true" size={15} />{image ? "更换截图" : engine === "fast" ? "AI 截图翻译" : "截图翻译"}
                 </button>
                 <button type="button" className="translation-mini-action" onClick={() => void pasteFromClipboard()} title="从剪贴板粘贴文本">

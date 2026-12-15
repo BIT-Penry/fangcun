@@ -1,5 +1,5 @@
 import { tip } from "../guide/tips";
-import { Guide } from "../guide/Guide";
+import { FeatureGuide, GuideSettings } from "../guide/Guide";
 import { UpdateSettings } from "./Updates";
 import { useEffect, useState } from "react";
 import { Archive, Check, ChevronDown, ChevronRight, Clipboard, Code2, FileInput, FileText, MessageSquare, ListRestart, Monitor, Moon, RotateCcw, SlidersVertical, Sun, Trash2 } from "lucide-react";
@@ -73,6 +73,7 @@ export function SettingsPage() {
   const [aiTranslationModel, setAiTranslationModel] = useState("");
   const [kimiMode, setKimiMode] = useState<TextModelMode>("fast");
   const [aiKey, setAiKey] = useState("");
+  const [editingConnection, setEditingConnection] = useState(false);
   const [savedAiConfig, setSavedAiConfig] = useState<AiSettings | null>(null);
   const [tone, setTone] = useState(iconColors[0]);
   const [logo, setLogo] = useState("");
@@ -166,6 +167,7 @@ export function SettingsPage() {
     setAiModel(saved?.model ?? option.model);
     loadTextModel(saved ?? option);
     setAiKey("");
+    setEditingConnection(false);
     setAiModels([]);
     setAiStatus("idle");
     setAiMessage(saved
@@ -219,6 +221,7 @@ export function SettingsPage() {
       setAiBaseUrl(config.baseUrl);
       setAiDisplayName(config.displayName);
       setAiKey("");
+      setEditingConnection(false);
       const logoSaved = readLogo(profileId) === logo || storeLogo(profileId, logo);
       const ok = logoSaved && (readIconColor(profileId) === tone || storeIconColor(profileId, tone));
       setAiStatus(ok ? "saved" : "error");
@@ -248,6 +251,7 @@ export function SettingsPage() {
       loadTextModel(updated);
       setAiModels([]);
       setAiKey("");
+      setEditingConnection(false);
       setAiStatus("idle");
       setAiMessage(`已删除 ${selected.config.displayName}`);
     } catch (error) {
@@ -364,12 +368,12 @@ export function SettingsPage() {
               <h2>默认浏览器</h2>
               <span role="status" className={browserSaveStatus}>{SAVE_LABEL[browserSaveStatus]}</span>
             </div>
-            <select aria-label="默认浏览器" title="浏览器不可用时，用系统默认浏览器打开书签" value={browserPreference} disabled={browserSaveStatus === "saving"}
+            <select data-tour="browser" aria-label="默认浏览器" title="浏览器不可用时，用系统默认浏览器打开书签" value={browserPreference} disabled={browserSaveStatus === "saving"}
               onChange={(event) => void setBrowserPreference(event.target.value as BrowserPreference)}>
               {BROWSER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </div>
-          <Guide manual />
+          <GuideSettings disabled={editingConnection || aiStatus === "saving" || backupStatus === "working"} />
           <div className="preference-row">
             <h2>浏览器书签</h2>
             <Link className="button-secondary" to="/bookmarks?import=1" title="导入 HTML 文件，检查重复和无效链接"><FileInput aria-hidden="true" size={15} />导入书签</Link>
@@ -398,7 +402,8 @@ export function SettingsPage() {
               <h2>选择服务商</h2>
               {savedAiConfig?.configured && <span>当前使用 · {savedAiConfig.displayName}</span>}
             </div>
-            <fieldset className="provider-grid" disabled={aiBusy || !savedAiConfig}>
+            {savedAiConfig && <FeatureGuide name="ai" skip={editingConnection} />}
+            <fieldset className="provider-grid" data-tour="ai-providers" disabled={aiBusy || !savedAiConfig}>
               <legend className="sr-only">服务商</legend>
               {options.map((option) => (
                 <label key={option.id} title={option.domain}>
@@ -420,7 +425,7 @@ export function SettingsPage() {
             </fieldset>
           </div>
           {savedAiConfig && (
-            <div className="preference-block provider-connection">
+            <div className="preference-block provider-connection" onChangeCapture={() => setEditingConnection(true)}>
               <div className="provider-heading">
                 <h2>{options.find((item) => item.id === aiPreset)?.label} 连接配置</h2>
                 {aiProvider === "custom" ? <span>OpenAI 兼容接口</span> : <code>{aiBaseUrl}</code>}
@@ -467,7 +472,7 @@ export function SettingsPage() {
                     onChange={(event) => { setAiBaseUrl(event.target.value); setAiModels([]); setAiKey(""); }} /></label>
                 </> : null}
                 <label>API Key
-                  <input type="password" autoComplete="new-password" value={aiKey}
+                  <input data-tour="ai-key" type="password" autoComplete="new-password" value={aiKey}
                     placeholder={canReuseAiKey ? "留空沿用已保存的密钥" : "输入密钥"}
                     onChange={(event) => setAiKey(event.target.value)} />
                 </label>

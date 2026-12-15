@@ -48,7 +48,7 @@
 .palette-gray input:checked::before { transform: translateX(13px); }
 .palette-paper { background: white; color: #252829; padding: 9px; border-radius: 10px; margin: auto 0; }
 .palette-paper.grayscale { filter: grayscale(1); }
-.palette-paper svg { display: block; margin: auto; width: 100%; max-height: clamp(183px, 100dvh - 468px, 360px); }
+.palette-paper svg { display: block; margin: auto; width: 100%; max-height: clamp(183px, var(--workspace-height) - 468px, 360px); }
 .palette-paper text { font-size: 22px; fill: currentColor; }
 .palette-paper text:not([text-anchor]) { text-anchor: middle; }
 .palette-paper table { width: 100%; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; border-block: 2px solid currentColor; }

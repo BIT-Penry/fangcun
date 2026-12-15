@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   Check,
   Cloud,
   Copy,
-  Gauge,
+  ChevronDown,
   Radio,
   RotateCcw,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ToolPage } from "./ToolPage";
 import {
   measureDownloadSpeed,
   measureNetworkLatency,
@@ -18,17 +17,35 @@ import {
   type BandwidthResult,
   type LatencyResult,
 } from "../../shared/networkSpeed";
+import "./speedTest.css";
 
-type TestPhase = "idle" | "latency" | "download" | "upload" | "complete" | "error";
+const steps = [
+  { id: "latency", label: "网络延迟", icon: Radio },
+  { id: "download", label: "下载速度", icon: ArrowDown },
+  { id: "upload", label: "上传速度", icon: ArrowUp },
+] as const;
 
-const PHASE_PROGRESS: Record<TestPhase, number> = {
-  idle: 0,
-  latency: 16,
-  download: 44,
-  upload: 76,
-  complete: 100,
-  error: 0,
-};
+type TestPhase = "idle" | typeof steps[number]["id"] | "complete" | "error";
+
+function TestDial({ completed, running, failed }: { completed: number; running: boolean; failed: boolean }) {
+  return (
+    <svg className="speed-dial" viewBox="0 0 300 224" aria-hidden="true">
+      {Array.from({ length: 49 }, (_, i) => (
+        <line key={i} x1="150" x2="150" y1="28" y2={i % 4 === 0 ? 39 : 33}
+          transform={`rotate(${i * 5 - 120} 150 144)`} />
+      ))}
+      {steps.map(({ id }, index) => (
+        <g key={id} transform={`rotate(${index * 80 - 80} 150 144)`}>
+          <path d="M 74 40 A 129 129 0 0 1 226 40"
+            className={index < completed ? "done" : index === completed && failed ? "failed" : ""} />
+          {index === completed && running && (
+            <path d="M 74 40 A 129 129 0 0 1 226 40" pathLength="100" className="measuring" />
+          )}
+        </g>
+      ))}
+    </svg>
+  );
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -108,7 +125,6 @@ function formatBytes(bytes: number): string {
 }
 
 function formatDuration(milliseconds: number): string {
-  if (!milliseconds) return "—";
   return `${(milliseconds / 1_000).toFixed(1)} 秒`;
 }
 
@@ -118,7 +134,7 @@ function connectionSummary(
   upload: BandwidthResult | null,
 ): { label: string; detail: string } {
   if (!latency || !download || !upload) {
-    return { label: "等待测量", detail: "通常需要十几秒。" };
+    return { label: "等待测量", detail: "" };
   }
   const loadedLatency = Math.max(download.loadedLatencyMs, upload.loadedLatencyMs);
   if (download.mbps >= 100 && latency.latencyMs < 40 && loadedLatency < 120) {
@@ -138,6 +154,7 @@ function connectionSummary(
 
 export function SpeedTestPage() {
   const runId = useRef(0);
+  const startedAt = useRef(0);
   const [phase, setPhase] = useState<TestPhase>("idle");
   const [latency, setLatency] = useState<LatencyResult | null>(null);
   const [download, setDownload] = useState<BandwidthResult | null>(null);
@@ -154,13 +171,15 @@ export function SpeedTestPage() {
 
   useEffect(() => () => { runId.current += 1; }, []);
 
-  const running = phase === "latency" || phase === "download" || phase === "upload";
+  const activeStep = steps.find((step) => step.id === phase);
+  const running = !!activeStep;
+  const completed = [latency, download, upload].filter(Boolean).length;
   const summary = connectionSummary(latency, download, upload);
   const transferredBytes = (download?.totalBytes ?? 0) + (upload?.totalBytes ?? 0);
 
   useEffect(() => {
     if (!running) return;
-    const timer = window.setInterval(() => setElapsedMs((value) => value + 100), 100);
+    const timer = window.setInterval(() => setElapsedMs(performance.now() - startedAt.current), 100);
     return () => window.clearInterval(timer);
   }, [running]);
 
@@ -182,7 +201,7 @@ export function SpeedTestPage() {
     setCopyState("idle");
     setMessage("");
     setPhase("latency");
-    const startedAt = Date.now();
+    startedAt.current = performance.now();
     try {
       const latencyResult = await measureNetworkLatency();
       if (runId.current !== currentRun) return;
@@ -202,12 +221,12 @@ export function SpeedTestPage() {
         minute: "2-digit",
         second: "2-digit",
       }).format(new Date()));
-      setElapsedMs(Date.now() - startedAt);
+      setElapsedMs(performance.now() - startedAt.current);
       setPhase("complete");
     } catch (error) {
       if (runId.current !== currentRun) return;
       setMessage(errorMessage(error));
-      setElapsedMs(Date.now() - startedAt);
+      setElapsedMs(performance.now() - startedAt.current);
       setPhase("error");
     }
   };
@@ -232,121 +251,85 @@ export function SpeedTestPage() {
     }
   };
 
-  const phaseLabel = phase === "latency"
-    ? "正在测量响应延迟"
-    : phase === "download"
-      ? "正在测量下载速度"
-      : phase === "upload"
-        ? "正在测量上传速度"
-        : phase === "complete"
-          ? `测量完成${testedAt ? ` · ${testedAt}` : ""}`
-          : phase === "error"
-            ? "测量未完成"
-            : "准备开始";
-
-  const downloadMeterPercent = download ? Math.min(100, Math.round((Math.log10(download.mbps + 1) / 3) * 100)) : 0;
-  const uploadMeterPercent = upload ? Math.min(100, Math.round((Math.log10(upload.mbps + 1) / 3) * 100)) : 0;
+  const readings = {
+    latency: { value: formatMs(latency?.latencyMs), unit: "ms", note: latency && `抖动 ${formatMs(latency.jitterMs)} ms` },
+    download: { value: formatMbps(download), unit: "Mbps", note: formatMBps(download) },
+    upload: { value: formatMbps(upload), unit: "Mbps", note: formatMBps(upload) },
+  };
 
   return (
-    <section className="speed-test-page">
-      <header className="speed-test-header">
-        <div>
-          <Link className="utility-return" to="/tools"><ArrowLeft aria-hidden="true" size={15} />返回工具箱</Link>
-          <div className="utility-heading">
-            <img width={50} height={50} src="/tool-art/speed-test.svg" alt="" />
-            <div>
-              <h1>网速测量</h1>
-              <p className="page-description" id="speed-data-notice">每次测速消耗流量约 80 MB，方寸不保存结果。</p>
-            </div>
-          </div>
-        </div>
-        <div className="speed-test-provider" id="speed-provider"><Cloud aria-hidden="true" size={14} />与 Cloudflare 收发测试数据</div>
-      </header>
-
-      <div className="speed-test-console">
-        <section className="speed-test-overview">
-          <div className={`speed-status-mark${running ? " is-running" : ""}${phase === "complete" ? " is-complete" : ""}`} aria-hidden="true">
-            <Gauge size={22} />
-          </div>
-          <div className="speed-summary-copy">
-            <h2>{phase === "error" ? "连接测试中断" : running ? phaseLabel : summary.label}</h2>
-            <p>{phase === "error" ? message : summary.detail}</p>
-            {phase === "complete" && previousRun && download && latency && (
-              <span className="speed-delta-badge">
-                较上次 · 下载 {formatSignedDelta(download.mbps - previousRun.downloadMbps, "Mbps")} · 延迟 {formatSignedDelta(latency.latencyMs - previousRun.latencyMs, "ms")}
-              </span>
+    <ToolPage id="speed-test" actions={
+      <div className="speed-provider" id="speed-data-notice">
+        <Cloud aria-hidden="true" size={16} />
+        <span>与 Cloudflare 收发数据 · 每次消耗流量约 80 MB · 不保存结果</span>
+      </div>
+    }>
+      <div className="speed-console">
+        <section className="speed-overview">
+          <div className="speed-instrument">
+            <TestDial completed={completed} running={running} failed={phase === "error"} />
+            <h2 role="status">
+              {activeStep ? `正在测量${activeStep.label}` : phase === "error" ? "连接测试中断" : summary.label}
+            </h2>
+            {running ? (
+              <div className="speed-elapsed">第 {completed + 1} / 3 项 · 已用 {formatDuration(elapsedMs)}</div>
+            ) : (
+              <button type="button" className="button-primary" aria-describedby="speed-data-notice" onClick={() => void startTest()}>
+                {phase !== "idle" && <RotateCcw aria-hidden="true" size={15} />}
+                {phase === "idle" ? "开始测量" : "重新测量"}
+              </button>
             )}
           </div>
-          <button
-            type="button"
-            className="button-primary speed-test-start"
-            aria-describedby="speed-data-notice speed-provider"
-            onClick={() => void startTest()}
-            disabled={running}
-          >
-            {phase === "idle" ? <Radio aria-hidden="true" size={16} /> : <RotateCcw aria-hidden="true" size={15} />}
-            {running ? "测量中…" : phase === "idle" ? "开始测量" : "重新测量"}
-          </button>
+          {phase === "error" && <p role="alert">{message}</p>}
+          {phase !== "error" && <p>{summary.detail}</p>}
         </section>
 
-        {running && <div className="speed-progress" aria-label={phaseLabel} aria-live="polite">
-          <div className="speed-progress-meta"><span>{phaseLabel}</span><span>{PHASE_PROGRESS[phase]}%</span></div>
-          <div className="speed-progress-track"><span style={{ width: `${PHASE_PROGRESS[phase]}%` }} /></div>
-        </div>}
-
-        <section className="speed-results" aria-label="测速结果">
-          <article className={phase === "download" ? "speed-primary-result is-active" : "speed-primary-result"}>
-            <header><span><span className="speed-metric-icon" aria-hidden="true"><ArrowDown size={14} /></span>下载速度</span></header>
-            <div className="speed-primary-value">
-              <strong>{formatMbps(download)}</strong>
-              <b>Mbps</b>
-              {download && <span className="speed-unit-mb">{formatMBps(download)}</span>}
-            </div>
-            <div className="speed-meter-bar" aria-hidden="true"><span style={{ width: `${downloadMeterPercent}%` }} /></div>
-            {download && <p>{`${download.samples} 轮采样 · 波动 ${download.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(download.loadedLatencyMs)} ms`}</p>}
-          </article>
-
-          <div className="speed-secondary-results">
-            <article className={phase === "upload" ? "speed-secondary-result is-active" : "speed-secondary-result"}>
-              <header><span className="speed-metric-icon" aria-hidden="true"><ArrowUp size={14} /></span><span>上传速度</span></header>
-              <div>
-                <strong>{formatMbps(upload)}</strong>
-                <b>Mbps</b>
-                {upload && <span className="speed-unit-mb">{formatMBps(upload)}</span>}
-              </div>
-              <div className="speed-meter-bar" aria-hidden="true"><span style={{ width: `${uploadMeterPercent}%` }} /></div>
-              {upload && <p>{`${upload.samples} 轮采样 · 波动 ${upload.variationPercent.toFixed(1)}% · 负载延迟 ${formatMs(upload.loadedLatencyMs)} ms`}</p>}
-            </article>
-            <article className={phase === "latency" ? "speed-secondary-result is-active" : "speed-secondary-result"}>
-              <header><span className="speed-metric-icon" aria-hidden="true"><Radio size={14} /></span><span>网络延迟</span></header>
-              <div><strong>{formatMs(latency?.latencyMs)}</strong><b>ms</b></div>
-              {latency && <p>抖动 {formatMs(latency.jitterMs)} ms · {latency.samples} 次采样</p>}
-            </article>
-          </div>
+        <section className="speed-readings" aria-label="测速结果">
+          {steps.map(({ id, label, icon: Icon }, index) => {
+            const { value, unit, note } = readings[id];
+            return (
+              <article key={id} aria-current={phase === id ? "step" : undefined}>
+                <h3><Icon size={17} aria-hidden="true" />{label}</h3>
+                <div><strong>{value}</strong> {unit}</div>
+                <p>{note || (phase === id ? "测量中…" : phase === "error" && index === completed ? "测量中断" : null)}</p>
+              </article>
+            );
+          })}
         </section>
 
-        {phase === "complete" && latency && download && upload && (
-          <section className="speed-scenarios" aria-label="科研与协作场景评估">
-            {evaluateScenarios(latency, download, upload).map((item) => (
-              <div key={item.name} className={`speed-scenario-pill ${item.grade}`}>
-                <span>{item.name}</span>
-                <strong>{item.status}</strong>
+        {latency && (
+          <footer className="speed-footer">
+            <details>
+              <summary>测速详情 <ChevronDown size={15} aria-hidden="true" /></summary>
+              <div className="speed-meta">
+                {testedAt && <span>测量时间 {testedAt}</span>}
+                {!running && <span>总耗时 {formatDuration(elapsedMs)}</span>}
+                {transferredBytes > 0 && <span>采样数据 <b>{formatBytes(transferredBytes)}</b></span>}
               </div>
-            ))}
-          </section>
+              <p>网络延迟 · {latency.samples} 次采样</p>
+              {[download, upload].map((result, i) => result && (
+                <p key={i}>{i === 0 ? "下载" : "上传"} · {result.samples} 轮采样 · 波动 {result.variationPercent.toFixed(1)}% · 负载延迟 {formatMs(result.loadedLatencyMs)} ms</p>
+              ))}
+              {previousRun && download && upload && (
+                <p>较上次 · 延迟 {formatSignedDelta(latency.latencyMs - previousRun.latencyMs, "ms")} · 下载 {formatSignedDelta(download.mbps - previousRun.downloadMbps, "Mbps")} · 上传 {formatSignedDelta(upload.mbps - previousRun.uploadMbps, "Mbps")}</p>
+              )}
+              {download && upload && (
+                <section className="speed-scenarios" aria-label="科研与协作场景评估">
+                  {evaluateScenarios(latency, download, upload).map((item) => (
+                    <div key={item.name}>{item.name}<strong className={item.grade}>{item.status}</strong></div>
+                  ))}
+                </section>
+              )}
+            </details>
+            {phase === "complete" && (
+              <button type="button" className="button-secondary" onClick={() => void copyResult()}>
+                {copyState === "copied" ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
+                {copyState === "copied" ? "已复制" : copyState === "error" ? "复制失败" : "复制结果"}
+              </button>
+            )}
+          </footer>
         )}
-
-        {phase !== "idle" && <section className="speed-test-meta" aria-label="测试详情">
-          <div><span>总耗时</span><strong>{formatDuration(elapsedMs)}</strong></div>
-          <div><span>采样数据</span><strong>{formatBytes(transferredBytes)}</strong></div>
-          <div><span>测量时间</span><strong>{testedAt || "—"}</strong></div>
-          <button type="button" className="speed-copy-result" onClick={() => void copyResult()} disabled={phase !== "complete"}>
-            {copyState === "copied" ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
-            {copyState === "copied" ? "已复制" : copyState === "error" ? "复制失败" : "复制结果"}
-          </button>
-        </section>}
-
       </div>
-    </section>
+    </ToolPage>
   );
 }

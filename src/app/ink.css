@@ -1,0 +1,74 @@
+/* The system still owns the traffic lights. Only the main WebView extends under them. */
+.window-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--title-height);
+  background: url("/ink-horizon.svg") center / 100% 100% no-repeat, var(--canvas);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  color: color-mix(in srgb, var(--text) 84%, var(--canvas));
+  font: 600 14px / 1 var(--font-cjk), serif;
+  letter-spacing: .15em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.window-title::after {
+  content: "";
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+  background: url("/ink-seal.svg") center / contain no-repeat;
+  transform: rotate(-4deg);
+}
+
+.app-content {
+  --ink-wash: #587d73;
+  --ink-opacity: .53;
+}
+:root[data-theme="dark"] .app-content {
+  --ink-wash: #87beb4;
+  --ink-opacity: .65;
+}
+
+.app-content :is(.bookmarks-header h1, .utility-heading h1) {
+  position: relative;
+  width: fit-content;
+  letter-spacing: .04em;
+}
+.app-content :is(.bookmarks-header h1, .utility-heading h1)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 69% -5px 0;
+  background: color-mix(in srgb, var(--ink-wash) 17%, transparent);
+  clip-path: polygon(0 35%, 18% 17%, 10% 10%, 75% 0, 100% 15%, 93% 32%, 100% 48%, 80% 71%, 87% 78%, 54% 78%, 4% 100%, 8% 80%);
+}
+.app-content :is(.ink-empty, .bookmark-empty, .prompt-catalog-empty, .skill-empty-state, .wordbook-empty, .dictionary-empty, .formula-output-empty, .translation-output.empty) {
+  position: relative;
+  isolation: isolate;
+}
+.app-content :is(.ink-empty, .bookmark-empty, .prompt-catalog-empty, .skill-empty-state, .wordbook-empty, .dictionary-empty, .formula-output-empty, .translation-output.empty)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 0 auto;
+  width: min(90%, 740px);
+  height: min(44%, 210px);
+  pointer-events: none;
+  background: url("/ink-island.svg") right bottom / contain no-repeat;
+  mask-image: linear-gradient(to left, black 4%, transparent 92%);
+  opacity: var(--ink-opacity);
+}
+.app-content .translation-output.empty::before {
+  width: 100%;
+  height: 78%;
+  mask-image: none;
+}
+.app-content .translation-panel + .translation-panel {
+  background: linear-gradient(var(--surface), color-mix(in srgb, var(--ink-wash) 5%, var(--surface)));
+}
+@media (max-height: 640px) {
+  .app-content .skill-empty-state { min-height: 370px; }
+  .app-content:has(.toolbox-page) { padding-bottom: 16px; }
+}

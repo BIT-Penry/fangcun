@@ -34,7 +34,10 @@ export function BookShelf({ books, entries, query, ready, lastOpenedId, onOpen, 
       <button className="button-secondary" disabled={!ready} onClick={onCreate}><Plus size={15} />新建单词本</button>
     </header>
     <div className="wordbook-grid">{visibleBooks.map(card)}</div>
-    {ready && !visibleBooks.length && <div className="wordbook-empty"><p>{search ? "没有匹配的单词本" : "还没有单词本"}</p></div>}
+    {ready && !visibleBooks.length && <div className="wordbook-empty">
+      {!search && <img src="/tool-art/vocabulary.svg" width={64} height={64} alt="" />}
+      <p>{search ? "没有匹配的单词本" : "还没有单词本"}</p>
+    </div>}
     {!ready && <p role="status">正在读取单词本…</p>}
   </section>;
 }

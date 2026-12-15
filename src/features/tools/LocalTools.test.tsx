@@ -151,6 +151,8 @@ describe("local tools", () => {
     expect(screen.getByText("1970-01-01T00:00:00.000Z")).toBeVisible();
     await user.selectOptions(screen.getByLabelText("目标时区"), "Asia/Shanghai");
     expect(screen.getByText(/08:00:00/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "复制目标时间" }));
+    expect(await navigator.clipboard.readText()).toContain("1970/01/01 08:00:00");
     const iso = "2023-07-18T17:19:45.321";
     fireEvent.change(screen.getByLabelText("本机时间"), { target: { value: iso } });
     expect(input).toHaveValue(String(new Date(iso).getTime()));
@@ -158,6 +160,7 @@ describe("local tools", () => {
     fireEvent.change(input, { target: { value: "?" } });
     expect(screen.getByRole("alert")).toHaveTextContent("时间戳无效");
     expect(screen.getByRole("button", { name: "复制 UTC" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "复制目标时间" })).toBeDisabled();
   });
 
   it("parses short and long HEX and CSS RGB notation, rejecting malformed colors", () => {

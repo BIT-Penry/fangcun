@@ -1,0 +1,65 @@
+.ip-panel {
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+.ip-summary {
+  isolation: isolate; position: relative;
+  padding: clamp(28px, 5vh, 54px) 42% clamp(28px, 5vh, 54px) clamp(22px, 3vw, 40px);
+  background: linear-gradient(var(--surface), var(--canvas));
+}
+.ip-summary::before {
+  content: ""; position: absolute; z-index: -1; inset: 0 0 0 auto; width: 61%;
+  background: url("/home-river.svg") right bottom / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 65%);
+}
+:root[data-theme="dark"] .ip-summary::before { opacity: .72; }
+.ip-summary h2 { font-size: clamp(22px, 2.4vw, 29px); font-weight: 700; }
+.ip-summary p { color: var(--text-muted); margin: 10px 0 22px; font-size: 15px; line-height: 1.7; text-wrap: pretty; }
+.ip-summary button { min-height: 38px; padding-inline: 17px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ip-summary button:disabled svg { animation: ip-check 1.2s linear infinite; }
+  @keyframes ip-check { to { transform: rotate(360deg); } }
+}
+.ip-link { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; cursor: pointer; color: var(--text-muted); font-size: 14px; }
+.ip-link:hover { color: var(--accent); }
+.ip-report { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 24px; column-gap: 32px; }
+.ip-report > div { display: flex; align-items: baseline; gap: 14px; padding-block: 14px; border-top: 1px solid var(--border); }
+.ip-report dt { min-width: 86px; color: var(--text-muted); font-size: 14px; }
+.ip-report dd { overflow-wrap: anywhere; }
+.ip-report .ip-address { grid-column: 1 / -1; align-items: center; }
+.ip-address dd { display: flex; align-items: center; flex: 1; gap: 10px; flex-wrap: wrap; }
+.ip-address strong { font-size: 20px; }
+.ip-address .ip-link { color: var(--accent); }
+.ip-panel footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 15px 24px; font-size: 14px; border-top: 1px solid var(--border); color: var(--text-muted); }
+
+.ip-links { display: flex; align-items: center; margin-left: auto; gap: 20px; }
+.ip-links .button-secondary { font-size: 14px; }
+.ip-comparison { color: var(--accent); font-weight: 600; }
+.ip-panel:has(.ip-report) .ip-summary { padding-block: clamp(18px, 3.4vh, 32px); }
+.ip-panel:has(.ip-report) .ip-summary p { margin-block: 5px 15px; }
+.ip-score dd { display: flex; align-items: center; min-width: 0; flex: 1; gap: 10px; white-space: nowrap; }
+.ip-score meter { width: 100%; max-width: 100px; min-width: 28px; appearance: none; background: none; }
+.ip-score meter::-webkit-meter-bar { height: 6px; border: 0; background: var(--surface-muted); border-radius: 4px; }
+.ip-score meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 4px; }
+.ip-method { border-top: 1px solid var(--border); padding: 12px 0; margin-inline: 24px; color: var(--text-muted); }
+.ip-method summary { display: flex; align-items: center; gap: 6px; width: fit-content; cursor: pointer; list-style: none; }
+.ip-method summary::-webkit-details-marker { display: none; }
+.ip-method[open] summary svg { transform: rotate(180deg); }
+.ip-method summary:hover { color: var(--accent); }
+.ip-method p { margin-top: 8px; overflow-wrap: anywhere; line-height: 1.65; }
+
+@media (max-height: 640px) {
+  .ip-summary { padding-block: 18px; }
+  .ip-panel:has(.ip-report) .ip-summary { padding-block: 14px; }
+  .ip-panel .ip-method { padding-block: 8px; }
+  .ip-summary p { margin-block: 6px 14px; }
+  .ip-report > div, .ip-panel footer { padding-block: 8px; }
+}
+@media (max-width: 720px) {
+  .ip-summary { padding-right: 20px; }
+  .ip-summary::before { display: none; }
+  .ip-report { grid-template-columns: 1fr; }
+}

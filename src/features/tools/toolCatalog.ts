@@ -15,6 +15,7 @@ export const TOOLS = [
   { id: "color", name: "颜色工具", group: "日常工具", detail: "取色、HEX 与 RGB 转换、论文配色", access: "本机处理 · AI 推荐可选", aliases: "配色工作台 智能配色 图片取色 色板 色彩 调色 color palette" },
   { id: "time", name: "时间转换", group: "日常工具", detail: "时间戳、日期与时区换算", aliases: "timestamp unix time" },
   { id: "speed-test", name: "网速测量", group: "日常工具", detail: "测量网速与网络延迟", access: "联网 · 消耗流量", aliases: "测速 下载 上传 speed test" },
+  { id: "ip", name: "IP 纯净度", group: "日常工具", detail: "查看当前出口、代理特征与滥用记录", access: "联网 · IPLogs", aliases: "IP纯净度 IP 信誉 IP信誉 Clash VPN 代理 IP查询 网络出口 IP地址 IPv4 IPv6 风险 iplogs" },
 ] as const satisfies readonly { id: string; name: string; group: Category; detail: string; access?: string; aliases: string }[];
 
 export type ToolId = typeof TOOLS[number]["id"];

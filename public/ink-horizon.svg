@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 32" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#628883" stop-opacity=".38"/><stop offset="1" stop-color="#a9bab0" stop-opacity=".04"/>
+    </linearGradient>
+    <linearGradient id="hill" x2="0" y2="1">
+      <stop stop-color="#355c55" stop-opacity=".58"/><stop offset="1" stop-color="#77908c" stop-opacity=".22"/>
+    </linearGradient>
+    <path id="fir" d="M0 0L-2 5L-1 4L-4 8L-1 7L-5 11L-.5 10V13H.5V10L5 11L2 7L4 8L1 4L2 5Z"/>
+    <filter id="ridge" x="-2%" y="-30%" width="104%" height="160%">
+      <feTurbulence type="fractalNoise" baseFrequency=".18 .42" numOctaves="3" result="paper"/>
+      <feDisplacementMap in="SourceGraphic" in2="paper" scale="2.6"/>
+    </filter>
+  </defs>
+  <g filter="url(#ridge)">
+    <path fill="url(#mist)" d="M0 9L26 12L48 10L80 18L101 14L131 20L149 17L165 18L191 10L204 12L220 7L248 16L263 14L319 27L397 32H0Z M712 32L780 24L838 12L856 15L884 8L908 17L931 15L959 19L998 8L1010 9L1029 4L1064 13L1102 5L1120 7V32Z"/>
+    <path fill="url(#mist)" d="M0 19L42 20L59 24L87 20L115 21L168 12L195 18L221 22L252 20L300 32H0Z M771 32L818 22L855 24L900 12L920 13L951 8L984 17L1014 14L1033 19L1086 7L1120 12V32Z"/>
+    <path fill="url(#hill)" d="M0 23L47 25L86 22L112 14L138 21L157 22L186 27L247 32H0Z M874 32L920 28L943 20L968 23L987 19L1003 22L1027 14L1043 16L1058 11L1080 16L1120 6V32Z"/>
+  </g>
+  <g fill="#345851" opacity=".65">
+    <path d="M973 32L1003 28L1022 29L1032 26L1044 27L1067 21L1082 20L1094 15L1120 13V32Z"/>
+    <use href="#fir" transform="translate(1011 24) scale(.42)"/><use href="#fir" transform="translate(1016 22) scale(.64)"/>
+    <use href="#fir" transform="translate(1047 18) scale(.78)"/><use href="#fir" transform="translate(1053 17) scale(.7)"/>
+    <use href="#fir" transform="translate(1071 12) scale(.9)"/><use href="#fir" transform="translate(1065 16) scale(.66)"/>
+    <use href="#fir" transform="translate(1086 10) scale(.91)"/><use href="#fir" transform="translate(1093 5) scale(1.22)"/>
+    <use href="#fir" transform="translate(1101 9) scale(.95)"/><use href="#fir" transform="translate(1111 3) scale(1.2)"/>
+    <use href="#fir" transform="translate(1118 6) scale(1.16)"/>
+  </g>
+  <g stroke="#55716c" stroke-linecap="round" fill="none" opacity=".72">
+    <path d="M277 12Q281 12 283 15Q284 11 290 10M301 18Q304 17 306 20Q307 17 311 17M318 10Q321 9 323 12Q324 9 327 9"/>
+    <path d="M727 26h39m-18 2h54m-31-4h31M345 27h-28m16 2h39" opacity=".4"/>
+  </g>
+</svg>

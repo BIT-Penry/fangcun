@@ -1,27 +1,25 @@
-.formula-page .formula-provider, .speed-test-page .speed-test-provider { border: 0; border-radius: 0; font-size: 14px; color: var(--text-muted); background: transparent; padding: 0; min-width: 0; }
-.formula-page-header, .speed-test-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.formula-page .formula-provider { border: 0; border-radius: 0; font-size: 14px; color: var(--text-muted); background: transparent; padding: 0; min-width: 0; }
+.formula-page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .formula-provider > span { overflow-wrap: anywhere; white-space: normal; }
 .formula-provider a, .formula-provider svg { flex-shrink: 0; }
 .formula-page .formula-privacy-note { font-size: 14px; color: var(--text-muted); line-height: 1.6; }
-.speed-test-page .speed-test-overview { background: var(--surface); }
-.speed-test-page .speed-summary-copy p { font-size: 14px; color: var(--text-muted); }
-.speed-test-page .speed-test-console, .formula-page .formula-workspace { margin-top: 22px; box-shadow: none; border-radius: 12px; }
+.formula-page .formula-workspace { margin-top: 22px; box-shadow: none; border-radius: 12px; }
 
 .toolbox-page, .utility-page { --tool-gap: clamp(11px, 1.15vw, 16px); }
 .utility-page { max-width: 1180px; margin: 0 auto; }
 .utility-return, .utility-heading, .tool-search, .tool-filters, .tool-pinned > h2, .tool-tile h2, .tool-requirement { display: flex; align-items: center; }
 .utility-return { width: fit-content; color: var(--text-muted); gap: 6px; font-size: 14px; text-decoration: none; }
 .utility-return:hover { color: var(--accent); }
-.formula-page-header .utility-heading, .speed-test-header .utility-heading { margin-bottom: 0; }
-.utility-heading { gap: 13px; margin: 18px 0 22px; }
+.formula-page-header .utility-heading { margin-bottom: 0; }
+.utility-heading { flex-wrap: wrap; gap: 13px; margin: 12px 0 16px; }
 .utility-heading > img { flex: none; }
 .utility-heading h1 { font-size: 23px; font-weight: 700; line-height: 1.3; }
 .utility-heading p { font-size: 14px; line-height: 1.6; margin-top: 3px; color: var(--text-muted); }
 .toolbox-page .bookmarks-header { align-items: center; }
 .toolbox-page button { cursor: pointer; }
-.tool-search { border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); gap: 8px; width: clamp(210px, 24vw, 288px); padding: 5px 8px 5px 11px; min-height: 35px; border-radius: 9px; box-shadow: 0 1px 2px rgb(80 47 19 / 3%); }
+.tool-search { border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); gap: 8px; width: clamp(210px, 24vw, 288px); padding: 5px 8px 5px 11px; min-height: 37px; border-radius: 9px; box-shadow: 0 1px 2px rgb(80 47 19 / 3%); }
 .tool-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
-.tool-search input { color: var(--text); min-width: 0; flex: 1; outline: 0; font-size: 13px; }
+.tool-search input { color: var(--text); min-width: 0; flex: 1; outline: 0; font-size: 14px; }
 .tool-search input::-webkit-search-cancel-button { display: none; }
 .tool-search input::placeholder { color: var(--text-muted); opacity: 1; }
 .tool-search kbd, .tool-search button { display: grid; place-items: center; width: 20px; height: 20px; font: 12px var(--font-ui); }
@@ -38,12 +36,12 @@
 .tool-featured { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--tool-gap); }
 .tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tool-tile { position: relative; isolation: isolate; border-radius: 14px; background: var(--surface); box-shadow: 0 2px 4px rgb(76 51 30 / 3%), inset 0 0 0 1px var(--border); transition: box-shadow 180ms, transform 180ms; }
-.tool-tile > a { display: flex; height: 100%; min-height: clamp(76px, 11vh, 96px); align-items: center; gap: clamp(9px, 1vw, 16px); border-radius: inherit; padding: 14px clamp(12px, 1.4vw, 21px); color: var(--text); text-decoration: none; }
+.tool-tile > a { display: flex; height: 100%; min-height: clamp(70px, 10.8vh, 96px); align-items: center; gap: clamp(9px, 1vw, 16px); border-radius: inherit; padding: 12px 32px 12px clamp(12px, 1.4vw, 21px); color: var(--text); text-decoration: none; }
 .tool-tile > a > img { flex: none; width: clamp(42px, 4.1vw, 54px); aspect-ratio: 1; transition: transform 240ms cubic-bezier(.2,.7,.2,1); }
 .tool-tile h2 { font-size: 17px; font-weight: 700; line-height: 1.38; gap: 7px; }
 .tool-copy { min-width: 0; }
 .tool-copy p { color: var(--text-muted); margin-top: 4px; font-size: 14px; line-height: 1.55; }
-.tool-network { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 14px; font-weight: 400; white-space: nowrap; }
+.tool-network { color: var(--text-muted); flex: none; }
 .tool-tile > button { position: absolute; right: 6px; top: 6px; display: grid; place-items: center; height: 27px; width: 27px; border-radius: 8px; color: var(--text-muted); transition: opacity 140ms, background 150ms; }
 .tool-tile > button:hover, .tool-tile > button[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 @media (hover: hover) {
@@ -64,14 +62,14 @@
 .tools-empty { min-height: 270px; display: grid; justify-items: center; align-content: center; gap: 13px; color: var(--text-muted); }
 .tools-empty h2 { font-size: 16px; }
 @media (max-height: 655px) {
-  .toolbox-page { --tool-gap: 10px; }
+  .toolbox-page { --tool-gap: 9px; }
   .tool-filters { margin-block: 7px 13px; }
-  .tool-tile > a { min-height: 72px; padding-block: 10px; }
+  .tool-tile > a { min-height: 67px; padding-block: 10px; }
   .tool-tile.featured > a { min-height: 116px; padding-block: 13px; }
   .tool-requirement { margin-top: 11px; }
 }
 @media (max-width: 930px) {
-  .tool-tile > a { padding-inline: 11px; }
+  .tool-tile > a { padding-inline: 11px 29px; }
   .tool-copy p { font-size: 14px; }
   .tool-tile h2 { font-size: 15px; }
   .tool-tile > button { top: 3px; right: 3px; }
@@ -80,4 +78,8 @@
   .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tool-featured { grid-template-columns: 1fr; }
   .tool-filters { flex-wrap: wrap; gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-tile, .tool-tile > a > img { transition: none; }
+  .tool-tile:is(:hover,:focus-within), .tool-tile:has(a:active), .tool-tile > a:hover > img { transform: none; }
 }

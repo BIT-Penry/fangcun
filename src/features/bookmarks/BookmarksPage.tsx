@@ -1035,7 +1035,7 @@ export function BookmarksPage() {
       </header>
 
       <div className="bookmark-toolbar">
-        <label className="search-field">
+        <label className="search-field" data-tour="bookmark-search">
           <Search aria-hidden="true" size={17} />
           <span className="sr-only">搜索书签</span>
           <input type="search" value={search} placeholder="搜索书签" title="搜索标题、网址、简介或标签"

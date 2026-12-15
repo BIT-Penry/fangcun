@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from "../../app/theme/ThemeProvider";
 import { BackupProvider } from "./BackupContext";
 import { RESTORE_RECEIPT, type BackupService } from "./BackupService";
 import { SettingsPage } from "./SettingsPage";
+import { Guide } from "../guide/Guide";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
 import { getLegacyBackupName } from "../../shared/db/database";
 import { deleteAiServiceConfig, getAiServiceConfig, listAiModels, saveAiServiceConfig, type AiServiceInput } from "../../shared/aiService";
@@ -66,7 +67,7 @@ function renderSettings(
     <MemoryRouter initialEntries={[path]}>
       <ThemeProvider initialPreference="system" onPreferenceChange={onPreferenceChange}>
         <BrowserPreferenceProvider initialPreference="system" onPreferenceChange={onBrowserChange}>
-          <BackupProvider service={backupService}><SettingsPage /></BackupProvider>
+          <BackupProvider service={backupService}><Guide><SettingsPage /></Guide></BackupProvider>
         </BrowserPreferenceProvider>
       </ThemeProvider>
     </MemoryRouter>,
@@ -81,6 +82,34 @@ describe("SettingsPage", () => {
   beforeAll(() => {
     HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
     HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+  });
+
+  it("guides provider setup without saving or activating a service", async () => {
+    vi.stubGlobal("localStorage", window.sessionStorage);
+    try {
+      const user = userEvent.setup();
+      renderAiSettings();
+      expect(await screen.findByText("选择你的服务商")).toBeVisible();
+      expect(screen.getByRole("dialog")).toHaveAttribute("data-side");
+      expect(screen.getByRole("switch", { name: "下次仍显示" })).not.toBeChecked();
+      await user.click(screen.getByText("下一步"));
+      expect(screen.getByText("连接模型")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "试一试" }));
+      expect(screen.getByLabelText("API Key")).toHaveFocus();
+      expect(saveAiServiceConfig).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("protects a service draft from navigation when replaying the guide", async () => {
+    const user = userEvent.setup();
+    renderAiSettings();
+    const model = await screen.findByLabelText("模型");
+    await user.clear(model);
+    await user.type(model, "draft-model");
+    await user.click(screen.getByRole("link", { name: "通用" }));
+    expect(screen.getByRole("button", { name: "重看引导" })).toBeDisabled();
+    await user.click(screen.getByRole("link", { name: "智能服务" }));
+    expect(screen.getByLabelText("模型")).toHaveValue("draft-model");
   });
 
   it("links directly to settings sections and the translation and import tools", async () => {

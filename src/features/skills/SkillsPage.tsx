@@ -6,6 +6,7 @@ import {
   FolderOpen, Image as ImageIcon, Link2, MoreHorizontal, Plus, RefreshCw, Search, Star, Tag, Upload, X,
 } from "lucide-react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { FeatureGuide } from "../guide/Guide";
 import { useSessionState } from "../../shared/useSessionState";
 import { localDateKey } from "../../shared/date";
 import { generateSkillTags, getAiServiceConfig } from "../../shared/aiService";
@@ -412,6 +413,7 @@ export function SkillsPage() {
   return (
     <section className="skills-page" ref={library}
       onClickCapture={() => { interaction.current++; }} onChangeCapture={() => { interaction.current++; }}>
+      <FeatureGuide name="skills" skip={!!routeParams.size} />
       <header className="bookmarks-header">
         <div className="bookmark-count-heading">
           <h1>技能库</h1>
@@ -421,7 +423,7 @@ export function SkillsPage() {
           }}>清除筛选</button>}
         </div>
         <div className="bookmark-header-actions">
-          <button type="button" className="button-secondary" onClick={() => { setUseAiTags(false); setGithubImportOpen((value) => !value); }}>
+          <button type="button" className="button-secondary" data-tour="skill-import" onClick={() => { setUseAiTags(false); setGithubImportOpen((value) => !value); }}>
             <Link2 aria-hidden="true" size={16} />链接导入
           </button>
           <button type="button" className="button-secondary" onClick={() => void importSkill()} title="导入 SKILL.md 或 ZIP 文件">
@@ -434,7 +436,7 @@ export function SkillsPage() {
       </header>
 
       <div className="skill-library-toolbar">
-        <label className="search-field">
+        <label className="search-field" data-tour="skill-search">
           <Search aria-hidden="true" size={16} />
           <span className="sr-only">搜索技能库</span>
           <input type="search" value={search} placeholder="搜索技能库" title="搜索名称、简介、正文、备注或标签"

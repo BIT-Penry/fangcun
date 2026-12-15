@@ -1,4 +1,5 @@
 import { tip } from "../guide/tips";
+import { FeatureGuide } from "../guide/Guide";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkPlus, BookOpen, Check, ChevronDown, ExternalLink, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
@@ -232,6 +233,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
     panel.style.minHeight = Math.max(0, scroller.getBoundingClientRect().bottom - top - 24) + "px";
   }}>
     {error && <div className="paper-row paper-alert" role="alert">{error}<button onClick={() => setError("")}>知道了</button></div>}
+    {shown && <FeatureGuide name="papers" />}
     {editing ? <TopicEditor topics={topics} initial={editing === "new" ? undefined : editing} service={service}
       onCancel={() => { setEditing(null); setError(""); }}
       onRemove={(id) => changeTopics(topics.filter((topic) => topic.id !== id), topics.find((topic) => topic.id === id))}
@@ -239,7 +241,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
         editing === "new" ? undefined : editing, topic)} />
     : <>
       <div className="paper-row paper-tabs">
-        <nav aria-label="论文订阅">
+        <nav aria-label="论文订阅" data-tour={empty ? "paper-results" : undefined}>
           {[{ id: "", name: "全部" }, ...topics].map((topic) => <button key={topic.id} aria-pressed={topic.id === active}
             onClick={() => { setActive(topic.id); setExpanded(""); setError(""); }}>{topic.name}</button>)}
         </nav>
@@ -283,7 +285,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
           const ai = cache.explanations[key] ?? (pending ? preview : undefined);
           const bookmarked = saved.includes(paper.id);
           return <article key={key} className={isOpen ? "paper-entry open" : "paper-entry"}>
-            <button className="paper-title" aria-expanded={isOpen} onClick={() => togglePaper(paper)}>
+            <button className="paper-title" data-tour="paper-results" aria-expanded={isOpen} onClick={() => togglePaper(paper)}>
               <h2 lang="en">{paper.title}</h2><ChevronDown size={17} />
               {ai?.title && <strong>{ai.title}</strong>}
               {ai?.takeaway && <span>{ai.takeaway}</span>}

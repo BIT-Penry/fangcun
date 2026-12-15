@@ -57,7 +57,7 @@ export function PalettePreview({ colors }: { colors: string[] }) {
   const [gray, setGray] = useState(false);
   return <>
     <header className="palette-row">
-      <div className="view-toggle" role="group" aria-label="图表类型">
+      <div className="view-toggle" role="group" data-tour="palette-chart" aria-label="图表类型">
         {["折线图", "柱状图", "表格"].map(item =>
           <button key={item} aria-pressed={kind === item} className={item === kind ? "active" : ""}
             onClick={() => setKind(item)}>{item}</button>)}

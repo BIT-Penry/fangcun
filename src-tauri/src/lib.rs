@@ -7,6 +7,7 @@ mod database_backup;
 mod external_browser;
 mod github_skill;
 mod image_tools;
+mod ip_reputation;
 mod news;
 mod papers;
 mod speed_test;
@@ -98,6 +99,7 @@ pub fn run() {
             ai_service::papers::suggest_paper_topic,
             ai_service::papers::explain_paper,
             external_browser::open_url_with_browser,
+            ip_reputation::check_ip_reputation,
             speed_test::measure_network_latency,
             speed_test::measure_download_speed,
             speed_test::measure_upload_speed
