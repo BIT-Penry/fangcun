@@ -1,3 +1,4 @@
+import { shortcut } from "../../shared/shortcut";
 import { tip } from "../guide/tips";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -480,7 +481,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
         </h1>
         <div className="home-actions">
           <button type="button" className="home-search-trigger" {...tip("search")} onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}>
-            <Search size={17} /><span>搜索资料、工具和设置</span><kbd>⌘ K</kbd>
+            <Search size={17} /><span>搜索资料、工具和设置</span><kbd>{shortcut("K")}</kbd>
           </button>
           <div className="home-quick" ref={quickRef} onKeyDown={(event) => {
             if (event.key === "Escape") {

@@ -1,3 +1,4 @@
+import { shortcut } from "../../shared/shortcut";
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, Boxes, CornerDownLeft, ExternalLink, MessageSquareText, Search, Settings, Wrench, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -217,7 +218,7 @@ export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => 
         </div>
         {query.trim() && <footer className="search-hints"><span role="status">{feedback || (results.length ? results.length + " 条结果" : "")}</span>
           {selected && <><kbd>↑ ↓</kbd>选择 <kbd>↵</kbd>{selected.kind === "bookmarks" ? "编辑书签" : "打开"}
-            {selected.copy !== undefined && <><kbd>⌘ C</kbd>{selected.kind === "bookmarks" ? "复制链接" : "复制正文"}</>}</>}
+            {selected.copy !== undefined && <><kbd>{shortcut("C")}</kbd>{selected.kind === "bookmarks" ? "复制链接" : "复制正文"}</>}</>}
           <kbd>Esc</kbd>关闭
         </footer>}
       </section>

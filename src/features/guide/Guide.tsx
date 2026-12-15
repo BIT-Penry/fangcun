@@ -1,3 +1,4 @@
+import { shortcut } from "../../shared/shortcut";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Bookmark, Compass, Globe, Search, Sparkles, Upload } from "lucide-react";
@@ -11,7 +12,7 @@ const bookmarkSteps = [
   { target: '[data-guide="import"]', icon: Upload, title: "导入浏览器书签",
     body: "从浏览器导出 HTML 文件，再点这里。导入前可以预览文件夹和重复链接。", next: "下一步" },
   { target: '[data-tour="bookmark-search"]', icon: Search, title: "记得几个字就能找",
-    body: "输入网站名、网址或标签试试。以后在任何页面按 ⌘K，也能直接搜书签。", next: "下一步" },
+    body: `输入网站名、网址或标签试试。以后在任何页面按 ${shortcut("K")}，也能直接搜书签。`, next: "下一步" },
   { target: '[data-guide="finder"]', icon: Sparkles, title: "忘了名字，就说用途",
     body: "试试「从图片提取配色的网站」。先在本机查找，你确认后才会发给 AI。", next: "去设置" },
   { target: '[data-tour="browser"]', icon: Globe, title: "用喜欢的浏览器打开",

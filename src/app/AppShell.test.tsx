@@ -114,6 +114,21 @@ describe("AppShell", () => {
     expect(screen.getByRole("heading", { name: "书签" })).toBeInTheDocument();
   });
 
+  it("shows the Windows shortcuts and opens search with Ctrl+K", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      const user = userEvent.setup();
+      renderShell();
+      const nav = within(screen.getByRole("navigation", { name: "主导航" }));
+      expect(nav.getByRole("button", { name: "搜索" })).toHaveTextContent("Ctrl+K");
+      expect(nav.getByRole("button", { name: "快速添加" })).toHaveTextContent("Ctrl+N");
+      await user.keyboard("{Control>}k{/Control}");
+      expect(screen.getByRole("dialog", { name: "全局搜索" })).toBeVisible();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("opens global search with Command K", async () => {
     const user = userEvent.setup();
     renderShell();

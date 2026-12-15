@@ -1,3 +1,4 @@
+import { shortcut } from "../shared/shortcut";
 import { Guide, HoverTips } from "../features/guide/Guide";
 import { tip } from "../features/guide/tips";
 import { UpdateNotice } from "../features/settings/Updates";
@@ -177,11 +178,11 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
         <nav aria-label="主导航" className="app-navigation">
           <div className="app-navigation-utilities">
             <button type="button" className="nav-link nav-search-button" aria-label="搜索" {...tip("search")} onClick={showSearch}>
-              <span className="nav-icon" aria-hidden="true"><Search size={18} /></span><span>搜索</span><kbd>⌘K</kbd>
+              <span className="nav-icon" aria-hidden="true"><Search size={18} /></span><span>搜索</span><kbd>{shortcut("K")}</kbd>
             </button>
             <button type="button" className="nav-link nav-search-button" aria-label="快速添加"
               {...(canQuickAdd ? tip("add") : { title: "当前页面不支持快速添加" })} disabled={!canQuickAdd} onClick={quickAdd}>
-              <span className="nav-icon" aria-hidden="true"><SquarePen size={18} /></span><span>快速添加</span><kbd>⌘N</kbd>
+              <span className="nav-icon" aria-hidden="true"><SquarePen size={18} /></span><span>快速添加</span><kbd>{shortcut("N")}</kbd>
             </button>
           </div>
           {PRIMARY_NAV_ITEMS.map((item) => <NavigationLink key={item.path} item={item} />)}

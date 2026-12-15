@@ -1,0 +1,49 @@
+name: Windows preview
+
+on:
+  push:
+    branches: [codex/windows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Fangcun-Windows-x64-preview
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Capture the running app in WebView2
+        run: |
+          npm install --prefix scripts --ignore-scripts --no-save --no-package-lock playwright-core@1.58.2
+          node scripts/windows-preview.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Windows-screenshots
+          path: output/playwright/windows/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
