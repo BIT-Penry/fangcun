@@ -1,6 +1,6 @@
 [package]
 name = "fangcun"
-version = "0.5.1"
+version = "0.5.2"
 license = "MIT"
 description = "A local-first personal desktop workspace"
 authors = ["Fangcun contributors"]

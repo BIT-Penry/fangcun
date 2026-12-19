@@ -4,16 +4,16 @@
   <p><strong>把书签、提示词和 Agent Skills 收在本机，一次搜索就能找回。</strong></p>
   <p>适用于 macOS 和 Windows，免费开源，无需注册。还可以在网页和 PDF 里划词翻译，按研究方向追踪 arXiv 论文。</p>
   <p>
-    <strong>下载 v0.5.1</strong> &nbsp;·&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
+    <strong>下载 v0.5.2</strong> &nbsp;·&nbsp;
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
     &nbsp;&nbsp;│&nbsp;&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
   </p>
   <p>
-    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.1">v0.5.1 更新日志</a>  ·
+    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.2">v0.5.2 更新日志</a>  ·
     <a href="#安装与升级">安装与升级</a>  ·
     <a href="docs/usage.md">使用指南</a>  ·
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/SHA256SUMS.txt">SHA-256 校验值</a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/SHA256SUMS.txt">SHA-256 校验值</a>
   </p>
 </div>
 
@@ -23,13 +23,13 @@
 
 [快速上手](#快速上手) · [划词翻译](#划词翻译) · [书签与搜索](#书签与搜索) · [论文与简报](#论文与简报) · [工具箱](#工具箱) · [数据与隐私](#数据与隐私) · [参与开发](#参与开发)
 
-**源码预览**　在首页查看 Codex、Gemini（Antigravity）和 Claude Code 的[额度重置提醒](#额度重置提醒)。此功能尚未包含在 v0.5.1 安装包中。
+**v0.5.2 新增**　Mac 和 Windows 均支持[额度重置提醒](#额度重置提醒)。从首页查看 Codex、Gemini（Antigravity）和 Claude Code 的最新公告，切到其他应用时也能收到桌面提醒。
 
 ## 安装与升级
 
 | | Mac · Apple 芯片 | Windows · x64 |
 | --- | --- | --- |
-| 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_windows_x64-setup.exe)，运行安装向导 |
+| 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_windows_x64-setup.exe)，运行安装向导 |
 | 升级 | v0.4.0 起可在「设置 → 关于」检查更新 | 退出方寸，手动安装新版 |
 | 划词快捷键（需开启） | `⌘⇧T` | `Ctrl+Alt+T` |
 | 本机图片文字识别 | 支持 | 暂不支持 |
@@ -134,7 +134,7 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 
 ## 工具箱
 
-v0.5.1 提供 [14 个工具](docs/assets/screens/tools.png)。按 `/` 输入关键词，只有一个结果时按回车即可打开。点图钉可以置顶常用工具。[查看各工具用法](docs/usage.md#工具箱常用的小工具随手打开)
+[工具箱](docs/assets/screens/tools-preview.png)现在有 15 个工具，首排推荐翻译、公式识别和额度重置提醒。按 `/` 输入关键词，只有一个结果时按回车即可打开。点图钉可以置顶常用工具。[查看各工具用法](docs/usage.md#工具箱常用的小工具随手打开)
 
 | 想做的事 | 打开这些工具 |
 | --- | --- |
@@ -202,14 +202,14 @@ v0.5.1 提供 [14 个工具](docs/assets/screens/tools.png)。按 `/` 输入关�
 
 ## 额度重置提醒
 
-**源码预览**　从首页点选 Codex、Gemini（Antigravity）或 Claude Code，首次使用时选择「仅检查一次」或「开启自动检查」。选中一条公告就能查看时间线、适用范围和来源。
+从首页点选 Codex、Gemini（Antigravity）或 Claude Code。首次使用时自动检查默认关闭，可以选择「仅检查一次」或「开启自动检查」。选中一条公告就能查看时间线、适用范围和来源。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/reset-alerts-dark.png">
   <img src="docs/assets/screens/reset-alerts.png" alt="额度重置提醒。左侧按平台和类型筛选，右侧查看适用范围、时间线与公告原帖">
 </picture>
 
-*图中使用示例公告演示操作。[查看新版工具箱](docs/assets/screens/tools-preview.png)*
+*图中使用示例公告。时间按本机时区显示，重置卡发放后需自行兑换。*
 
 开启自动检查后，首次同步只载入记录。此后遇到新预告、重置完成或重置卡发放时，方寸在前台弹窗，在后台显示桌面浮窗。在「工具箱 → 额度重置提醒 → 提醒设置」可以单独关闭某个平台的弹窗。[查看设置与测试方法](docs/usage.md#额度重置提醒)
 
@@ -219,7 +219,7 @@ v0.5.1 提供 [14 个工具](docs/assets/screens/tools.png)。按 `/` 输入关�
 
 - **本机保存**　书签、提示词、技能和单词本可以离线使用，不会在设备间自动同步。数据库 ZIP 备份不含论文订阅、解读、色板和 AI 凭据。[查看备份范围](docs/usage.md#数据保存与联网行为)
 - **按需联网**　翻译、论文检索、简报和网络检测会访问各自的服务。智能寻签先在本机搜索，确认后才将问题和选定的候选资料发给 AI。
-- **自动检查**　Mac 版默认在启动时向 GitHub 检查更新，可在「设置 → 关于」关闭。源码版的额度重置提醒默认关闭自动检查，开启后在方寸运行期间约每 5 分钟查询一次公开公告。
+- **自动检查**　Mac 版默认在启动时向 GitHub 检查更新，可在「设置 → 关于」关闭。额度重置提醒默认关闭自动检查，开启后在方寸运行期间约每 5 分钟查询一次公开公告。
 - **自选模型**　在「设置 → 智能服务」配置服务商，也支持自定义 OpenAI 兼容接口。Mac 将 API Key 保存在钥匙串，Windows 使用 DPAPI 按当前用户加密保存在本机。第三方服务可能收费。[配置方法](docs/usage.md#ai-服务配置)
 
 ## 参与开发
