@@ -168,6 +168,17 @@ describe("HomePage", () => {
     expect(mockedSummarize).not.toHaveBeenCalled();
   });
 
+  it("shows the reset tracker with older preferences and can hide just its homepage entry", async () => {
+    const user = userEvent.setup();
+    renderHome();
+    expect(await screen.findByRole("link", { name: /额度重置提醒/ })).toHaveAttribute("href", "/tools/reset-alerts");
+    await user.click(screen.getByRole("button", { name: "自定义首页" }));
+    await user.click(screen.getByRole("checkbox", { name: "显示额度重置提醒" }));
+    expect(screen.queryByRole("link", { name: /额度重置提醒/ })).toBeNull();
+    expect(localStorage.setItem).toHaveBeenCalledWith("fangcun:home:options", expect.stringContaining('"resets":false'));
+    expect(screen.getByRole("checkbox", { name: "显示每日简报" })).toBeChecked();
+  });
+
   it("links recent skills and copies prompt contents directly", async () => {
     const user = userEvent.setup();
     renderHome();

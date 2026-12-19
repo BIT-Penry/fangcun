@@ -1,0 +1,15 @@
+.reset-desktop-notice {
+  height: 100vh;
+  overflow: hidden;
+  padding: 10px 16px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.reset-desktop-notice header, .reset-desktop-notice button { display: flex; align-items: center; }
+.reset-desktop-notice header { gap: 7px; color: var(--text-muted); font-weight: 600; }
+.reset-desktop-notice button { height: 28px; padding: 0 5px; border-radius: 6px; cursor: pointer; }
+.reset-desktop-notice button:first-of-type { margin-left: auto; color: var(--accent); }
+.reset-desktop-notice button:hover { background: var(--surface-muted); }
+.reset-desktop-notice h1 { margin: 5px 0 3px; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reset-desktop-notice p { color: var(--text-muted); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.reset-desktop-notice [role=alert] { color: var(--danger); }

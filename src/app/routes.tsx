@@ -4,6 +4,7 @@ import { FormulaPage } from "../features/formula/FormulaPage";
 import type { HomeStore } from "../features/home/HomeRepository";
 import { HomePage } from "../features/home/HomePage";
 import { PromptsPage } from "../features/prompts/PromptsPage";
+import { ResetAlertsPage } from "../features/resetAlerts/ResetAlertsPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { SkillDetailPage } from "../features/skills/SkillDetailPage";
 import { SkillsPage } from "../features/skills/SkillsPage";
@@ -26,6 +27,7 @@ export function AppRoutes({ homeRepository }: { homeRepository: HomeStore }) {
       <Route path="/tools" element={<ToolboxPage />} />
       <Route path="/tools/formula" element={<FormulaPage />} />
       <Route path="/tools/ip" element={<IpPage />} />
+      <Route path="/tools/reset-alerts" element={<ResetAlertsPage />} />
       <Route path="/tools/speed-test" element={<SpeedTestPage />} />
       <Route path="/tools/translation" element={<TranslationPage />} />
       <Route path="/tools/dictionary" element={<DictionaryPage key="dictionary" />} />

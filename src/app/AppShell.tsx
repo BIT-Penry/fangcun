@@ -2,6 +2,7 @@ import { shortcut } from "../shared/shortcut";
 import { Guide, HoverTips } from "../features/guide/Guide";
 import { tip } from "../features/guide/tips";
 import { UpdateNotice } from "../features/settings/Updates";
+import { ResetAlerts } from "../features/resetAlerts/ResetAlerts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeft, Pin, Search, SquarePen, X } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
@@ -222,9 +223,11 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
           <NavigationLink item={SETTINGS_NAV_ITEM} />
         </nav>
       </aside>
-      <Guide>
-        <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
-      </Guide>
+      <ResetAlerts>
+        <Guide>
+          <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
+        </Guide>
+      </ResetAlerts>
       <HoverTips key={location.key} />
       <UpdateNotice />
       {notice && <div role="status" className="app-notice">{notice}</div>}

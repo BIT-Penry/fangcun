@@ -10,6 +10,9 @@ mod image_tools;
 mod ip_reputation;
 mod news;
 mod papers;
+mod reset_alerts;
+mod reset_monitor;
+mod reset_popup;
 mod speed_test;
 mod translation_window;
 mod selection_bar;
@@ -25,6 +28,7 @@ pub fn run() {
     builder
         .manage(translation_window::TranslationWindowState::default())
         .manage(selection_bar::SelectionBarState::default())
+        .manage(reset_monitor::Monitor::default())
         .setup(|app| {
             #[cfg(any(target_os = "macos", windows))]
             app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
@@ -37,6 +41,9 @@ pub fn run() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 ai_service::translation::cancel_window(window.label());
+                if window.label() == "main" {
+                    reset_popup::dismiss(window.app_handle());
+                }
                 #[cfg(windows)]
                 if window.label() == "main" {
                     if let Some(bar) = window.app_handle().get_webview_window("selection-bar") {
@@ -101,6 +108,8 @@ pub fn run() {
             image_tools::generate_qr_code,
             news::fetch_news_feeds,
             news::summarize_news_items,
+            reset_monitor::reset_alerts,
+            reset_popup::reset_popup_action,
             papers::fetch_arxiv_papers,
             ai_service::papers::suggest_paper_topic,
             ai_service::papers::explain_paper,

@@ -43,6 +43,7 @@ import { DEFAULT_NEWS_SOURCES, NEWS_RETENTION_DAYS, NEWS_TOPICS, type NewsTopic 
 import type { NewsItem } from "../news/types";
 import { UNREAD_KEY } from "../papers/paperStorage";
 import { PaperTracker } from "../papers/PaperTracker";
+import { HomeResetSummary } from "../resetAlerts/ResetAlerts";
 import { EmojiPicker } from "../status/EmojiPicker";
 import { useStatusStore } from "../status/StatusContext";
 
@@ -89,7 +90,7 @@ function dedupeNewsItems(items: NewsItem[]): NewsItem[] {
 }
 
 const HOME_OPTIONS = "fangcun:home:options";
-const defaults = { news: false, status: false, auto: false, ai: false };
+const defaults = { news: false, status: false, auto: false, ai: false, resets: true };
 
 function unreadCount() {
   try { return Number(localStorage.getItem(UNREAD_KEY)) || 0; }
@@ -99,7 +100,7 @@ function unreadCount() {
 function readOptions(): typeof defaults {
   try {
     const saved = JSON.parse(localStorage.getItem(HOME_OPTIONS) ?? "{}");
-    return { news: saved.news === true, status: saved.status === true, auto: saved.auto === true, ai: saved.ai === true };
+    return { news: saved.news === true, status: saved.status === true, auto: saved.auto === true, ai: saved.ai === true, resets: saved.resets !== false };
   } catch { return defaults; }
 }
 
@@ -500,6 +501,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
           </div>
         </div>
       </header>
+      {options.resets && <HomeResetSummary />}
       {error && <div role="alert" className="inline-error">{error}<button onClick={() => void load()}>重新读取</button></div>}
       {loading && <div className="home-loading" aria-label="正在整理首页"><span /><span /><span /></div>}
       {empty && <section className="home-welcome">
@@ -561,6 +563,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
           }}><SlidersHorizontal size={15} />自定义首页</button>
         </div>
         {customize && <div id="home-options" className="home-options">
+          <label><input type="checkbox" checked={options.resets} onChange={() => toggleOption("resets")} />显示额度重置提醒</label>
           <label><input type="checkbox" checked={options.status} onChange={() => toggleOption("status")} />显示今日状态</label>
           <label><input type="checkbox" checked={options.news} onChange={() => { if (papersOpen && !options.news) setPapersOpen(false); toggleOption("news"); }} />显示每日简报</label>
           <label><input type="checkbox" disabled={!options.news} checked={options.auto} onChange={() => toggleOption("auto")} />自动联网刷新简报</label>

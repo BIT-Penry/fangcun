@@ -1,0 +1,165 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
+import { openExternalUrl } from "../../shared/openExternal";
+import { HomeResetSummary, ResetAlerts, type ResetEvent } from "./ResetAlerts";
+import { ResetAlertsPage } from "./ResetAlertsPage";
+import { DesktopNotice } from "./DesktopNotice";
+
+const listeners = new Map<string, (event: { payload: unknown }) => void>();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => {}) }));
+vi.mock("../../shared/openExternal", () => ({ openExternalUrl: vi.fn(async () => {}) }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, callback: (event: { payload: unknown }) => void) => {
+    listeners.set(name, callback);
+    return () => listeners.delete(name);
+  },
+}));
+
+const scheduled: ResetEvent = {
+  id: "1", tool: "codex", type: "usage_reset", stage: "scheduled", occasion: "", scope: "付费用户",
+  announcedAt: "2026-12-18T05:00:00Z", completedAt: null, sourceUrl: "https://x.com/test/status/1",
+  forecastAt: "2099-12-20T00:00:00Z", forecastBound: "before",
+};
+const done: ResetEvent = { ...scheduled, stage: "completed", completedAt: "2026-12-20T00:00:00Z", forecastAt: null };
+const status = {
+  events: [scheduled, { ...done, tool: "antigravity" }, { ...done, tool: "claude-code", type: "reset_card", sourceUrl: null },
+    { ...done, id: "2", occasion: "上一次 Codex 重置" }],
+  checkedAt: 1797732000, enabled: true, muted: [], busy: false, error: null, storageError: null,
+};
+
+beforeEach(() => vi.stubGlobal("__TAURI_INTERNALS__", {}));
+afterEach(() => { vi.unstubAllGlobals(); listeners.clear(); });
+
+function emit(name: string, payload?: unknown) {
+  act(() => listeners.get("reset-alerts-" + name)!({ payload }));
+}
+
+async function start() {
+  const user = userEvent.setup();
+  render(<MemoryRouter><BrowserPreferenceProvider><ResetAlerts><Routes>
+    <Route path="/" element={<HomeResetSummary />} />
+    <Route path="/tools/reset-alerts" element={<ResetAlertsPage />} />
+  </Routes></ResetAlerts></BrowserPreferenceProvider></MemoryRouter>);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: { action: "start" } }));
+  emit("status", status);
+  return user;
+}
+
+it("opens the selected platform from home and shows the original source and event history", async () => {
+  const user = await start();
+  const summary = screen.getByRole("region", { name: "额度重置动态" });
+  expect(summary).toHaveTextContent(/Codex.*重置预告.*Gemini.*重置已完成.*Claude Code.*重置卡已发放/);
+  expect(summary).toHaveTextContent(/2099\/12\/\d+ \d+:\d+ 前/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(within(summary).getByRole("link", { name: /Codex/ }));
+  expect(screen.getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");
+  const detail = () => within(screen.getByRole("article", { name: "公告详情" }));
+  expect(detail().getByText("预计重置")).toHaveTextContent(/前/);
+  await user.click(detail().getByText("公告原帖"));
+  expect(openExternalUrl).toHaveBeenCalledWith(scheduled.sourceUrl, "system");
+  const records = within(screen.getByRole("group", { name: "选择公告" }));
+  const first = records.getByRole("button", { name: /重置预告/ });
+  first.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(records.getByRole("button", { name: /上一次 Codex/ })).toHaveFocus();
+  expect(detail().getByText("确认重置")).toBeVisible();
+  await user.keyboard("{ArrowUp}");
+  expect(first).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Gemini" }));
+  expect(screen.queryByText(/上一次 Codex/)).toBeNull();
+  expect(detail().getByText("Antigravity")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Claude Code" }));
+  expect(detail().getByText(/自行兑换/)).toBeVisible();
+  expect(detail().queryByText("公告原帖")).toBeNull();
+  await user.click(detail().getByText("AI 哨兵详情"));
+  expect(openExternalUrl).toHaveBeenCalledWith("https://airesetalert.com/reset/1/", "system");
+});
+
+it("filters reset cards, recovers from an empty filter and only marks a reset complete after confirmation", async () => {
+  const user = await start();
+  emit("status", { ...status, events: [{ ...scheduled, forecastAt: "2001-01-01T12:00:00Z" }, status.events[2]] });
+  await user.click(screen.getByRole("link", { name: /Codex/ }));
+  expect(screen.getByText(/等待公告确认/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText("公告类型"), "reset_card");
+  await user.click(screen.getByRole("button", { name: "查看全部公告" }));
+  expect(screen.getByText(/等待公告确认/)).toBeVisible();
+  emit("status", { ...status, events: [done, status.events[2]] });
+  expect(screen.getByText("确认重置")).toBeVisible();
+  await user.selectOptions(screen.getByLabelText("公告类型"), "reset_card");
+  expect(screen.getByText(/自行兑换/)).toBeVisible();
+});
+
+it("explains the feed before opt-in and keeps a one-time check separate", async () => {
+  const user = await start();
+  emit("status", { ...status, checkedAt: 0, enabled: false, events: [] });
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  expect(screen.getByText(/不读取你的个人额度/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "仅检查一次" }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "refresh" } });
+  await user.click(screen.getByRole("button", { name: "开启自动检查" }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "configure", enabled: true, muted: [] } });
+  emit("hint", "请在 15 秒后再刷新");
+  expect(screen.getByRole("status")).toHaveTextContent("请在 15 秒后再刷新");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("retains cache on failure, supports per-tool muting and allows manual checks while paused", async () => {
+  const user = await start();
+  emit("status", { ...status, error: "连接失败" });
+  await user.click(screen.getByText("仅缓存"));
+  expect(screen.getByRole("alert")).toHaveTextContent("当前显示本机缓存");
+  await user.click(screen.getByRole("button", { name: "提醒设置" }));
+  await user.click(screen.getByRole("switch", { name: "Gemini 弹窗" }));
+  expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: { action: "configure", enabled: true, muted: ["antigravity"] } });
+  emit("status", { ...status, muted: ["antigravity"] });
+  await user.click(screen.getByRole("switch", { name: "自动检查" }));
+  expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: { action: "configure", enabled: false, muted: ["antigravity"] } });
+  emit("status", { ...status, enabled: false });
+  expect(screen.getByRole("switch", { name: "Codex 弹窗" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "立即刷新" }));
+  expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: { action: "refresh" } });
+});
+
+it("defers a foreground popup during editing, then opens the tracker and can test both surfaces", async () => {
+  const user = await start();
+  const draft = screen.getByRole("link", { name: /额度重置提醒/ });
+  draft.dataset.unsaved = "true";
+  emit("notice", [done]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  delete draft.dataset.unsaved;
+  const dialog = await screen.findByRole("dialog", { name: "额度重置提醒" });
+  expect(dialog).toHaveTextContent("Codex · 重置已完成");
+  await user.click(within(dialog).getByRole("button", { name: "查看记录" }));
+  await user.click(screen.getByRole("button", { name: "测试提醒" }));
+  await user.click(screen.getByRole("button", { name: "测试桌面浮窗" }));
+  expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: { action: "testDesktop" } });
+  emit("test-visible");
+  expect(screen.getByText(/测试浮窗已显示/)).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps the editor on a desktop click, and navigates when free", async () => {
+  await start();
+  const draft = screen.getByRole("link", { name: /额度重置提醒/ });
+  draft.dataset.unsaved = "true";
+  emit("open");
+  expect(screen.getByRole("status")).toHaveTextContent("请先保存");
+  expect(draft).toBeVisible();
+  delete draft.dataset.unsaved;
+  emit("open");
+  expect(screen.getByRole("heading", { name: "额度重置提醒" })).toBeVisible();
+});
+
+it("connects both desktop controls to the dedicated window command", () => {
+  render(<DesktopNotice />);
+  fireEvent.click(screen.getByText("查看"));
+  expect(invoke).toHaveBeenCalledWith("reset_popup_action", { action: "open" });
+  fireEvent.click(screen.getByLabelText("关闭提醒"));
+  expect(invoke).toHaveBeenCalledWith("reset_popup_action", { action: "close" });
+});

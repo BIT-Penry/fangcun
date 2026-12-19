@@ -34,7 +34,7 @@ export function ToolboxPage() {
   const pinned = matches.filter((tool) => pins.includes(tool.id))
     .sort((a, b) => pins.indexOf(a.id) - pins.indexOf(b.id));
   const others = matches.filter((tool) => !pins.includes(tool.id));
-  const featured = !search && filter === filters[0] && !pinned.length;
+  const featuredCount = !search && filter === filters[0] && !pinned.length ? 3 : 0;
 
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
@@ -113,9 +113,11 @@ export function ToolboxPage() {
         <h2><Pin size={14} aria-hidden="true" />已置顶</h2>
         <div className="tool-grid">{pinned.map((tool) => card(tool))}</div>
       </section>}
-      {featured && <div className="tool-featured">{others.slice(0, 2).map((tool) => card(tool, true))}</div>}
+      {featuredCount > 0 && <section className="tool-featured" aria-label="推荐工具">
+        {others.slice(0, featuredCount).map((tool) => card(tool, true))}
+      </section>}
       {others.length > 0 && <div className="tool-grid">
-        {others.slice(featured ? 2 : 0).map((tool) => card(tool))}
+        {others.slice(featuredCount).map((tool) => card(tool))}
       </div>}
       {!matches.length && <div className="tools-empty">
         <Search size={24} aria-hidden="true" />

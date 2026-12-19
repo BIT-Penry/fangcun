@@ -4,6 +4,7 @@ import { AppErrorBoundary } from "./AppErrorBoundary";
 import { TranslationPage } from "../features/translation/TranslationPage";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { SelectionBar } from "../features/translation/SelectionBar";
+import { DesktopNotice } from "../features/resetAlerts/DesktopNotice";
 import "./ink.css";
 
 function MainWindow() {
@@ -17,12 +18,14 @@ function MainWindow() {
 }
 
 export function App() {
+  const query = new URLSearchParams(window.location.search);
+  const popup = query.get("selectionBar") === "1" ? <SelectionBar />
+    : query.get("translation") === "1" ? <TranslationPage popup />
+    : query.get("resetNotice") === "1" ? <DesktopNotice /> : null;
   return (
     <AppErrorBoundary>
       <BrowserRouter>
-        {new URLSearchParams(window.location.search).get("selectionBar") === "1" ? <ThemeProvider><SelectionBar /></ThemeProvider> : new URLSearchParams(window.location.search).get("translation") === "1"
-          ? <ThemeProvider><TranslationPage popup /></ThemeProvider>
-          : <MainWindow />}
+        {popup ? <ThemeProvider>{popup}</ThemeProvider> : <MainWindow />}
       </BrowserRouter>
     </AppErrorBoundary>
   );

@@ -1,12 +1,13 @@
 <div align="center">
   <img src="src-tauri/icons/icon.png" width="88" alt="方寸图标">
   <h1>方寸 · Fangcun</h1>
-  <p>方寸之间，自有天地。</p>
-  <p><strong>把书签、提示词和技能收在本机，在浏览器和 PDF 里随手查词、翻译。</strong></p>
+  <p><strong>把书签、提示词和 Agent Skills 收在本机，一次搜索就能找回。</strong></p>
+  <p>适用于 macOS 和 Windows，免费开源，无需注册。还可以在网页和 PDF 里划词翻译，按研究方向追踪 arXiv 论文。</p>
   <p>
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.dmg"><strong>下载 Mac 版 · Apple 芯片 · DMG</strong></a>
+    <strong>下载 v0.5.1</strong> &nbsp;·&nbsp;
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
     &nbsp;&nbsp;│&nbsp;&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_windows_x64-setup.exe"><strong>下载 Windows 版 · x64 · EXE</strong></a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
   </p>
   <p>
     <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.1">v0.5.1 更新日志</a>  ·
@@ -16,13 +17,13 @@
   </p>
 </div>
 
-| macOS · 最近使用的资料 | Windows · 首次添加资料 |
+| macOS · 最近更改的资料 | Windows · 首次添加资料 |
 | :---: | :---: |
 | [![Mac 上的方寸首页，含置顶书签和论文追踪](docs/assets/screens/home.png)](docs/assets/screens/home.png) | [![Windows 上的方寸首页，可导入书签、写提示词和导入技能](docs/assets/screens/windows-home.png)](docs/assets/screens/windows-home.png) |
 
-方寸免费开源，无需注册。导入不同浏览器的书签后，按 `⌘K` 或 `Ctrl+K` 就能一起搜索。还可以追踪 arXiv 论文、整理生词、为图表配色。资料保存在当前电脑，两台设备之间不会自动同步。
+[快速上手](#快速上手) · [划词翻译](#划词翻译) · [书签与搜索](#书签与搜索) · [论文与简报](#论文与简报) · [工具箱](#工具箱) · [数据与隐私](#数据与隐私) · [参与开发](#参与开发)
 
-[划词翻译](#划词翻译) · [书签与搜索](#书签与搜索) · [论文与简报](#论文与简报) · [工具箱](#工具箱) · [数据与隐私](#数据与隐私) · [参与开发](#参与开发)
+**源码预览**　在首页查看 Codex、Gemini（Antigravity）和 Claude Code 的[额度重置提醒](#额度重置提醒)。此功能尚未包含在 v0.5.1 安装包中。
 
 ## 安装与升级
 
@@ -30,13 +31,19 @@
 | --- | --- | --- |
 | 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.1/Fangcun_0.5.1_windows_x64-setup.exe)，运行安装向导 |
 | 升级 | v0.4.0 起可在「设置 → 关于」检查更新 | 退出方寸，手动安装新版 |
-| 划词快捷键 | `⌘⇧T` | `Ctrl+Alt+T` |
+| 划词快捷键（需开启） | `⌘⇧T` | `Ctrl+Alt+T` |
 | 本机图片文字识别 | 支持 | 暂不支持 |
 
 升级前请在「设置 → 数据与恢复」创建备份。Mac 版未经 Apple Developer ID 签名和公证，Windows 安装包未做发行商签名。请按[安装指南](docs/usage.md#安装与升级)核对文件，遇到校验不符或恶意软件警告时停止安装。
 
+## 快速上手
+
+1. **导入资料**　在首页点「导入浏览器书签」，选择浏览器导出的 HTML 文件。也可以点「写一条提示词」，保存常用指令。
+2. **找回并复制**　在方寸中按 `⌘K` 或 `Ctrl+K`，输入标题或正文中的关键词。用方向键选中书签或提示词，按 `⌘C` 或 `Ctrl+C` 复制链接或正文。
+3. **打开工具**　在同一搜索框输入「翻译」或「配色」，选中工具后按回车。基础资料管理和有道极速翻译都无需配置 API Key。
+
 <details>
-<summary>第一次用方寸？看看新版的分步引导</summary>
+<summary>查看分步引导示例</summary>
 
 引导会带你进入实际页面。每组默认只出现一次，可勾选「下次仍显示」。在「设置 → 通用」可以重看或关闭引导，也可以单独关闭悬停提示。
 
@@ -54,19 +61,17 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 
 ## 书签与搜索
 
+在「书签 → 导入 HTML」中逐个导入不同浏览器导出的文件。导入前可检查重复和无效链接，导入后保留原有文件夹层级。方寸独立保存这些书签，不会改写浏览器里的收藏。
+
+在「设置 → 通用 → 默认浏览器」选择 Chrome、Edge、Firefox 或跟随系统。Mac 还可选择 Safari。搜索结果中点「打开网页」会使用你选的浏览器，按回车则进入书签编辑。
+
 **“上次那个能从图片里提取配色的网站，叫什么来着？”**
 
 打开「智能寻签」，说说你记得的用途。方寸先在本机找出候选。想让 AI 帮你挑，可以先看一遍候选资料，移除不想发送的条目，再点「确认发送」。
 
 ![从方寸首页进入书签，输入“从图片提取配色的网站”，从两条本地候选中找回 ColorKit](docs/assets/screens/finder.gif)
 
-下方及本节的演示动图使用示例资料，AI 回复、译文和网络检测结果均为模拟数据。
-
-1. 从浏览器导出书签 HTML 文件，在「书签 → 导入 HTML」中逐个导入。原来的文件夹层级会保留，导入前可检查重复和无效链接。
-2. 在「设置 → 通用 → 默认浏览器」选择 Chrome、Edge、Firefox 或跟随系统。Mac 还可选择 Safari。
-3. 按 `⌘K` 或 `Ctrl+K` 搜索书签、提示词、技能、工具和设置。用方向键选中书签或提示词，按 `⌘C` 或 `Ctrl+C` 复制链接或正文。
-
-方寸独立保存导入的书签，不会改写浏览器里的收藏。以后想在不同浏览器之间共用一个链接，直接把它存进方寸即可。
+本文演示动图使用示例资料，AI 回复、译文和网络检测结果均为模拟数据。
 
 <details>
 <summary>全局搜索 · 输入「论文」，直接复制摘要润色提示词</summary>
@@ -129,7 +134,7 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 
 ## 工具箱
 
-[14 个工具](docs/assets/screens/tools.png)可以按用途搜索。按 `/` 输入关键词，只有一个结果时按回车就能打开。常用工具可以置顶。
+v0.5.1 提供 [14 个工具](docs/assets/screens/tools.png)。按 `/` 输入关键词，只有一个结果时按回车即可打开。点图钉可以置顶常用工具。[查看各工具用法](docs/usage.md#工具箱常用的小工具随手打开)
 
 | 想做的事 | 打开这些工具 |
 | --- | --- |
@@ -195,15 +200,31 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 
 </details>
 
+## 额度重置提醒
+
+**源码预览**　从首页点选 Codex、Gemini（Antigravity）或 Claude Code，首次使用时选择「仅检查一次」或「开启自动检查」。选中一条公告就能查看时间线、适用范围和来源。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/reset-alerts-dark.png">
+  <img src="docs/assets/screens/reset-alerts.png" alt="额度重置提醒。左侧按平台和类型筛选，右侧查看适用范围、时间线与公告原帖">
+</picture>
+
+*图中使用示例公告演示操作。[查看新版工具箱](docs/assets/screens/tools-preview.png)*
+
+开启自动检查后，首次同步只载入记录。此后遇到新预告、重置完成或重置卡发放时，方寸在前台弹窗，在后台显示桌面浮窗。在「工具箱 → 额度重置提醒 → 提醒设置」可以单独关闭某个平台的弹窗。[查看设置与测试方法](docs/usage.md#额度重置提醒)
+
+公告由第三方网站 [AI 哨兵](https://airesetalert.com/) 整理，可能延迟。方寸不读取你的账户，也无法推算个人额度的恢复时间。实际可用额度以各平台账户为准。
+
 ## 数据与隐私
 
-- **本机保存**　书签、提示词、技能和单词本可以离线使用。数据库 ZIP 备份不含论文订阅、解读、色板和 AI 凭据。[查看备份范围](docs/usage.md#数据保存与联网行为)
+- **本机保存**　书签、提示词、技能和单词本可以离线使用，不会在设备间自动同步。数据库 ZIP 备份不含论文订阅、解读、色板和 AI 凭据。[查看备份范围](docs/usage.md#数据保存与联网行为)
 - **按需联网**　翻译、论文检索、简报和网络检测会访问各自的服务。智能寻签先在本机搜索，确认后才将问题和选定的候选资料发给 AI。
+- **自动检查**　Mac 版默认在启动时向 GitHub 检查更新，可在「设置 → 关于」关闭。源码版的额度重置提醒默认关闭自动检查，开启后在方寸运行期间约每 5 分钟查询一次公开公告。
 - **自选模型**　在「设置 → 智能服务」配置服务商，也支持自定义 OpenAI 兼容接口。Mac 将 API Key 保存在钥匙串，Windows 使用 DPAPI 按当前用户加密保存在本机。第三方服务可能收费。[配置方法](docs/usage.md#ai-服务配置)
 
 ## 参与开发
 
-`main` 展示稳定版本。平台开发分别在 [dev/macos](https://github.com/BIT-Penry/fangcun/tree/dev/macos) 和 [codex/windows](https://github.com/BIT-Penry/fangcun/tree/codex/windows) 进行，共用改动在两端验证后合入。
+已发布版本以 [GitHub Releases](https://github.com/BIT-Penry/fangcun/releases) 为准。平台开发分别在 [dev/macos](https://github.com/BIT-Penry/fangcun/tree/dev/macos) 和 [codex/windows](https://github.com/BIT-Penry/fangcun/tree/codex/windows) 进行，共用改动在两端验证后合入 `main`。
 
 欢迎[反馈问题或建议](https://github.com/BIT-Penry/fangcun/issues/new/choose)。请先隐藏截图中的私密网址、个人资料和密钥。
 

@@ -32,9 +32,8 @@
 .tool-pinned { margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
 .tool-pinned > h2 { gap: 6px; color: var(--accent); font-size: 14px; font-weight: 650; margin-bottom: 10px; }
 .tool-warning { margin-bottom: 10px; color: var(--danger); }
-.tool-featured, .tool-grid { display: grid; gap: var(--tool-gap); }
-.tool-featured { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--tool-gap); }
-.tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tool-featured, .tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tool-gap); }
+.tool-featured { margin-bottom: var(--tool-gap); }
 .tool-tile { position: relative; isolation: isolate; border-radius: 14px; background: var(--surface); box-shadow: 0 2px 4px rgb(76 51 30 / 3%), inset 0 0 0 1px var(--border); transition: box-shadow 180ms, transform 180ms; }
 .tool-tile > a { display: flex; height: 100%; min-height: clamp(70px, 10.8vh, 96px); align-items: center; gap: clamp(9px, 1vw, 16px); border-radius: inherit; padding: 12px 32px 12px clamp(12px, 1.4vw, 21px); color: var(--text); text-decoration: none; }
 .tool-tile > a > img { flex: none; width: clamp(42px, 4.1vw, 54px); aspect-ratio: 1; transition: transform 240ms cubic-bezier(.2,.7,.2,1); }
@@ -52,12 +51,13 @@
 .tool-tile > a:hover > img { transform: translateY(-1px) scale(1.05); }
 .tool-tile.featured { --tint: #d18450; --ink: var(--accent); background: radial-gradient(ellipse at 97% 100%, color-mix(in srgb, var(--tint) 18%, transparent), transparent 68%), color-mix(in srgb, var(--tint) 8%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 21%, var(--surface)); }
 .tool-tile.featured[data-tool=formula] { --tint: #5985b9; --ink: color-mix(in srgb, var(--tint) 65%, var(--text)); }
+.tool-tile.featured[data-tool=reset-alerts] { --tint: #258b83; --ink: color-mix(in srgb, var(--tint) 55%, var(--text)); }
 .featured::before { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; background: radial-gradient(var(--tint) .75px, transparent .9px) 0 0 / 10px 10px; opacity: .24; mask-image: linear-gradient(95deg, transparent 27%, black); }
-.tool-tile.featured > a { min-height: clamp(132px, 19.5vh, 167px); overflow: hidden; position: relative; padding: 19px 40% 19px clamp(18px, 2vw, 28px); }
-.tool-tile.featured > a > img { position: absolute; right: 1%; width: 41%; height: 98%; object-fit: contain; }
-.tool-tile.featured h2 { font-size: 21px; }
-.featured .tool-copy p { color: color-mix(in srgb, var(--text) 70%, var(--text-muted)); }
-.tool-requirement { gap: 6px; margin-top: 16px; font-size: 14px; font-weight: 550; color: var(--ink); }
+.tool-tile.featured > a { min-height: clamp(132px, 19.5vh, 160px); overflow: hidden; position: relative; padding: 14px 36% 14px clamp(14px, 1.5vw, 22px); }
+.tool-tile.featured > a > img { position: absolute; right: 1%; width: 36%; height: 80%; object-fit: contain; }
+.tool-tile.featured h2 { font-size: clamp(18px, 1.7vw, 21px); }
+.featured .tool-copy p { min-height: 2.9em; line-height: 1.45; text-wrap: balance; color: color-mix(in srgb, var(--text) 70%, var(--text-muted)); }
+.tool-requirement { gap: 5px; margin-top: 9px; white-space: nowrap; font-size: 13px; font-weight: 550; color: var(--ink); }
 .tool-tile.featured:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 50%, transparent), 0 6px 16px color-mix(in srgb, var(--tint) 13%, transparent); }
 .tools-empty { min-height: 270px; display: grid; justify-items: center; align-content: center; gap: 13px; color: var(--text-muted); }
 .tools-empty h2 { font-size: 16px; }
@@ -65,8 +65,8 @@
   .toolbox-page { --tool-gap: 9px; }
   .tool-filters { margin-block: 7px 13px; }
   .tool-tile > a { min-height: 67px; padding-block: 10px; }
-  .tool-tile.featured > a { min-height: 116px; padding-block: 13px; }
-  .tool-requirement { margin-top: 11px; }
+  .tool-tile.featured > a { min-height: 116px; padding-block: 9px; }
+  .tool-requirement { margin-top: 6px; }
 }
 @media (max-width: 930px) {
   .tool-tile > a { padding-inline: 11px 29px; }
@@ -78,6 +78,9 @@
   .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tool-featured { grid-template-columns: 1fr; }
   .tool-filters { flex-wrap: wrap; gap: 12px; }
+}
+@media (max-width: 560px) {
+  .tool-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tool-tile, .tool-tile > a > img { transition: none; }

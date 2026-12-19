@@ -140,6 +140,24 @@ try {
     Invoke-FangcunControl '跳过'
     $null = Wait-FangcunControl '搜索工具'
     Save-FangcunWindow '03-tools'
+
+    # Exercise both reminder surfaces without enabling the public feed.
+    Invoke-FangcunControl '打开额度重置提醒'
+    $null = Wait-FangcunControl '开启自动检查'
+    Invoke-FangcunControl '测试提醒'
+    Invoke-FangcunControl '测试桌面浮窗'
+    $null = Wait-FangcunControl '测试浮窗已显示，15 秒后自动关闭'
+    $notice = [PreviewWindow]::FindWindow([IntPtr]::Zero, '方寸 · 额度重置提醒')
+    if (![PreviewWindow]::IsWindowVisible($notice)) { throw 'Missing desktop reminder' }
+    if ([PreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'Reminder stole focus' }
+    Invoke-FangcunControl '返回工具箱'
+    $null = Wait-FangcunControl '搜索工具'
+    $window = [AutomationElement]::FromHandle($notice)
+    Invoke-FangcunControl '查看'
+    $window = [AutomationElement]::FromHandle($handle)
+    $null = Wait-FangcunControl '仅检查一次'
+    Invoke-FangcunControl '返回工具箱'
+    $null = Wait-FangcunControl '搜索工具'
     if ([PreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'Fangcun lost focus' }
     [Windows.Forms.SendKeys]::SendWait('^k')
     $inputBox = Wait-FangcunControl '搜索方寸'

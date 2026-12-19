@@ -24,17 +24,43 @@ describe("ToolboxPage", () => {
     const destinations = {
       翻译: "translation", 公式识别: "formula", 查词: "dictionary", 单词本: "vocabulary", 网速测量: "speed-test",
       文字识别: "ocr", 图片处理: "image", 文本处理: "text", Markdown: "markdown", "JSON 工具": "json",
-      二维码: "qr", 颜色工具: "color", 时间转换: "time", "IP 纯净度": "ip",
+      二维码: "qr", 颜色工具: "color", 时间转换: "time", "IP 纯净度": "ip", 额度重置提醒: "reset-alerts",
     };
     for (const [name, id] of Object.entries(destinations)) {
       expect(screen.getByRole("link", { name: "打开" + name })).toHaveAttribute("href", "/tools/" + id);
     }
-    expect(screen.getAllByRole("link")).toHaveLength(14);
+    expect(screen.getAllByRole("link")).toHaveLength(15);
+    expect(screen.getByRole("link", { name: "打开额度重置提醒" })).toHaveAccessibleDescription(/联网 · AI 哨兵/);
     expect(screen.getByRole("link", { name: "打开单词本" })).toHaveAccessibleDescription(/仅在本机/);
     expect(screen.getByRole("link", { name: "打开翻译" })).toHaveAccessibleDescription(/有道或 AI/);
     expect(screen.getByRole("link", { name: "打开公式识别" })).toHaveAccessibleDescription(/需支持图片的 AI 模型/);
     expect(screen.getByRole("link", { name: "打开网速测量" })).toHaveAccessibleDescription(/消耗流量/);
     expect(screen.queryByText(/就绪/)).toBeNull();
+  });
+
+  it("finds reset alerts by provider or reset card", () => {
+    renderToolbox();
+    fireEvent.click(screen.getByRole("button", { name: "写作与开发" }));
+    const search = screen.getByRole("searchbox");
+    for (const value of ["Codex", "gemini", "Claude", "Antigravity", "重置卡"]) {
+      fireEvent.change(search, { target: { value } });
+      expect(screen.getByRole("link")).toHaveAccessibleName("打开额度重置提醒");
+    }
+  });
+
+  it("features reset alerts once alongside translation and formula until a tool is pinned or filtered", () => {
+    renderToolbox();
+    const featured = () => screen.queryByRole("region", { name: "推荐工具" });
+    const destinations = within(featured()!).getAllByRole("link").map(link => link.getAttribute("href"));
+    expect(destinations).toEqual(["/tools/translation", "/tools/formula", "/tools/reset-alerts"]);
+    fireEvent.click(screen.getByRole("button", { name: "置顶额度重置提醒" }));
+    expect(featured()).toBeNull();
+    expect(screen.getByRole("region", { name: "已置顶" })).toContainElement(screen.getByRole("link", { name: "打开额度重置提醒" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消置顶额度重置提醒" }));
+    expect(featured()).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Codex" } });
+    expect(featured()).toBeNull();
+    expect(screen.getByRole("link")).toHaveAccessibleName("打开额度重置提醒");
   });
 
   it("combines keyboard search with category filters and can recover from empty results", () => {
@@ -46,13 +72,13 @@ describe("ToolboxPage", () => {
     expect(screen.getByRole("link")).toHaveAccessibleName("打开文字识别");
     fireEvent.keyDown(search, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "写作与开发" }));
-    expect(screen.getAllByRole("link")).toHaveLength(3);
+    expect(screen.getAllByRole("link")).toHaveLength(4);
     fireEvent.change(search, { target: { value: "PDF" } });
     expect(screen.getByRole("link")).toHaveAccessibleName("打开文本处理");
     fireEvent.click(screen.getByRole("button", { name: "日常工具" }));
     expect(screen.getByText("没有匹配的工具")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "查看全部工具" }));
-    expect(screen.getAllByRole("link")).toHaveLength(14);
+    expect(screen.getAllByRole("link")).toHaveLength(15);
     expect(search).toHaveFocus();
   });
 
@@ -77,7 +103,7 @@ describe("ToolboxPage", () => {
     renderToolbox();
     const pinned = within(screen.getByRole("region", { name: "已置顶" }));
     expect(pinned.getAllByRole("link")[0]).toHaveAccessibleName("打开颜色工具");
-    expect(screen.getAllByRole("link")).toHaveLength(14);
+    expect(screen.getAllByRole("link")).toHaveLength(15);
     fireEvent.click(pinned.getByRole("button", { name: "取消置顶翻译" }));
     expect(pinned.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "置顶翻译" })).toHaveAttribute("aria-pressed", "false");
