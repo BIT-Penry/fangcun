@@ -40,7 +40,7 @@ pub fn run() {
         .setup(|app| {
             #[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
             app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
             app.handle().plugin(tauri_nspanel::init())?;
             #[cfg(not(feature = "mas-preflight"))]
             translation_window::restore_shortcut(app.handle());

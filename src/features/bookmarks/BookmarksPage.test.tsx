@@ -588,6 +588,35 @@ describe("BookmarksPage", () => {
     await waitFor(() => expect(repository.moveFolder).toHaveBeenCalledWith("folder-target", "folder-1"));
   });
 
+  it("holds a late import until requested without obscuring an open editor", async () => {
+    vi.stubGlobal("isTauri", true);
+    try {
+      const user = userEvent.setup();
+      let deliver!: (bytes: Uint8Array) => void;
+      vi.mocked(open).mockResolvedValueOnce("/tmp/bookmarks.html");
+      vi.mocked(readFile).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+      const store = createStore();
+      renderPage(store);
+      await user.click(screen.getByRole("button", { name: "导入 HTML" }));
+      await user.click(screen.getByRole("button", { name: "添加书签" }));
+      const field = screen.getByLabelText("网页地址");
+      await user.type(field, "https://draft.example");
+      deliver(new TextEncoder().encode('<DL><DT><A HREF="https://example.com">示例</A></DL>'));
+      await waitFor(() => expect(screen.getByRole("button", { name: "导入 HTML" })).toBeEnabled());
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(field).toHaveFocus();
+      expect(field).toHaveValue("https://draft.example");
+      const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+      await user.keyboard("{Escape}");
+      confirm.mockRestore();
+      await user.click(await screen.findByRole("button", { name: "继续检查" }));
+      expect(await screen.findByRole("dialog", { name: "导入检查" })).toBeVisible();
+      expect(store.importBookmarks).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["preview", "cancel", "read-error"] as const)("opens a single native picker on an import link (%s)", async (mode) => {
     vi.stubGlobal("isTauri", true);
     try {
@@ -607,6 +636,8 @@ describe("BookmarksPage", () => {
         expect(within(preview).getByRole("checkbox", { name: /联网补全/ })).not.toBeChecked();
         expect(readFile).toHaveBeenCalledWith(path);
         expect(readFile).toHaveBeenCalledTimes(1);
+        await userEvent.keyboard("{Escape}");
+        expect(screen.getByRole("button", { name: "导入 HTML" })).toHaveFocus();
       } else if (mode === "cancel") {
         expect(readFile).not.toHaveBeenCalled();
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

@@ -52,6 +52,10 @@ public static class FangcunTaskDialog {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr button, IntPtr unused);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr hwnd, StringBuilder text, int length);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -62,11 +66,42 @@ public static class FangcunTaskDialog {
         // process, whereas GetWindowText only retrieves the dialog caption.
         IntPtr button = GetDlgItem(dialog, 1001);
         if (button == IntPtr.Zero || !IsWindowEnabled(button) || !IsWindowVisible(button)) return "";
+        return ButtonLabel(button);
+    }
+    static string ButtonLabel(IntPtr button) {
         var text = new StringBuilder(80);
         UIntPtr result;
         if (SendMessageTimeout(button, 13, new UIntPtr((uint)text.Capacity), text, 2, 250, out result) == IntPtr.Zero)
             return "";
         return text.ToString();
+    }
+    // File dialogs can expose the primary action as a split button. Use the actual
+    // dialog item, not a descendant whose UIA AutomationId happens to match.
+    public static IntPtr FileButton(IntPtr dialog, int id) {
+        if (id != 1 && id != 2) return IntPtr.Zero;
+        IntPtr button = GetDlgItem(dialog, id);
+        var cls = new StringBuilder(40);
+        if (button == IntPtr.Zero || GetDlgCtrlID(button) != id || GetParent(button) != dialog ||
+            !IsWindowVisible(button) || !IsWindowEnabled(button) ||
+            GetClassName(button, cls, cls.Capacity) == 0 || cls.ToString() != "Button") return IntPtr.Zero;
+        string label = ButtonLabel(button).Replace("&", "").Trim();
+        bool match = id == 1 ? label == "Open" || label == "打开" || label == "打开(O)"
+                             : label == "Cancel" || label == "取消" || label == "取消(C)";
+        return match ? button : IntPtr.Zero;
+    }
+    public static bool ClickFileButton(IntPtr dialog, int id, IntPtr button) {
+        return button != IntPtr.Zero && FileButton(dialog, id) == button &&
+            PostMessage(button, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero);
+    }
+    // Only structural diagnostics, never log file names or dialog contents.
+    public static string FileButtonState(IntPtr dialog, int id) {
+        IntPtr button = GetDlgItem(dialog, id);
+        if (button == IntPtr.Zero) return "absent";
+        var cls = new StringBuilder(40);
+        GetClassName(button, cls, cls.Capacity);
+        return String.Format("direct={0}, class={1}, visible={2}, enabled={3}, labelLength={4}",
+            GetParent(button) == dialog, cls, IsWindowVisible(button), IsWindowEnabled(button),
+            ButtonLabel(button).Length);
     }
     public static bool HasOwner(IntPtr hwnd, IntPtr parent) {
         return GetWindow(hwnd, 4 /* GW_OWNER */) == parent;
@@ -107,6 +142,15 @@ function Test-FangcunBookmarkPicker([IntPtr]$picker) {
         [FangcunTaskDialog]::Caption($picker) -ceq '导入浏览器书签'
 }
 
+function Get-FangcunFileButton([IntPtr]$picker, [int]$id) {
+    $button = [FangcunTaskDialog]::FileButton($picker, $id)
+    if ($button -eq [IntPtr]::Zero) { return $button }
+    [uint32]$buttonProcess = 0
+    $null = [PreviewWindow]::GetWindowThreadProcessId($button, [ref]$buttonProcess)
+    if ($buttonProcess -ne $app.Id) { throw 'Unexpected system picker button process' }
+    return $button
+}
+
 function Open-FangcunBookmarkFile([string]$path) {
     Invoke-FangcunControl '导入 HTML'
     $last = 'No foreground picker owned by the preview'
@@ -126,12 +170,8 @@ function Open-FangcunBookmarkFile([string]$path) {
         if (!$hostElement) {
             $hostElement = $dialog.FindFirst([TreeScope]::Descendants, [PropertyCondition]::new($id, '1148'))
         }
-        $buttons = $dialog.FindAll([TreeScope]::Descendants, [PropertyCondition]::new($id, '1'))
-        $open = @($buttons | Where-Object {
-            $_.Current.ControlType.Id -eq [ControlType]::Button.Id -and $_.Current.ProcessId -eq $app.Id
-        })
-        $last = "File name host=$([bool]$hostElement), open buttons=$($open.Count)"
-        if (!$hostElement -or $open.Count -ne 1) { continue }
+        $last = "File name host=$([bool]$hostElement)"
+        if (!$hostElement) { continue }
         $editType = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit)
         $edits = $hostElement.FindAll([TreeScope]::Descendants, $editType)
         $last += ", file name edits=$($edits.Count)"
@@ -145,10 +185,13 @@ function Open-FangcunBookmarkFile([string]$path) {
         }
         if (!(Test-FangcunBookmarkPicker $picker)) { throw 'Bookmark picker changed before input' }
         $value.SetValue($path)
-        $invoke = $open[0].GetCurrentPattern([InvokePattern]::Pattern)
-        if ($value.Current.Value -cne $path -or !$open[0].Current.IsEnabled -or $open[0].Current.IsOffscreen -or
-            !(Test-FangcunBookmarkPicker $picker)) { throw 'Bookmark path or picker changed before opening' }
-        $invoke.Invoke()
+        $openButton = Get-FangcunFileButton $picker 1
+        $last += ", open button=$([FangcunTaskDialog]::FileButtonState($picker, 1))"
+        if ($openButton -eq [IntPtr]::Zero) { continue }
+        if ($value.Current.Value -cne $path -or !(Test-FangcunBookmarkPicker $picker) -or
+            ![FangcunTaskDialog]::ClickFileButton($picker, 1, $openButton)) {
+            throw 'Bookmark path or picker changed before opening'
+        }
         for ($wait = 0; $wait -lt 50; $wait++) {
             Start-Sleep -Milliseconds 150
             if (![PreviewWindow]::IsWindowVisible($picker) -and [PreviewWindow]::GetForegroundWindow() -eq $handle) {
@@ -407,8 +450,7 @@ for ($attempt = 0; $attempt -lt 60; $attempt++) {
     }
 }
 if ($picker -eq [IntPtr]::Zero) { throw 'Missing app-owned PowerToys image picker' }
-$cancelId = [PropertyCondition]::new([AutomationElement]::AutomationIdProperty, '2')
-$cancelInvoke = $null
+$cancelButton = [IntPtr]::Zero
 # The caption can become visible before the system has populated the file dialog.
 # ID 2 may also exist in a nested shell view. Require exactly one usable button.
 for ($attempt = 0; $attempt -lt 60; $attempt++) {
@@ -422,21 +464,16 @@ for ($attempt = 0; $attempt -lt 60; $attempt++) {
     if ($dialog.Current.ProcessId -ne $app.Id -or $dialog.Current.ClassName -cne '#32770') {
         throw 'Unexpected image picker process or class'
     }
-    $matchesById = $dialog.FindAll([TreeScope]::Descendants, $cancelId)
-    $buttons = @($matchesById | Where-Object {
-        $_.Current.ControlType.Id -eq [ControlType]::Button.Id -and $_.Current.ProcessId -eq $app.Id -and
-            $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
-            ($_.Current.Name -ceq 'Cancel' -or $_.Current.Name -ceq '取消')
-    })
-    if ($buttons.Count -eq 1 -and
-        $buttons[0].TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$cancelInvoke)) { break }
+    $cancelButton = Get-FangcunFileButton $picker 2
+    if ($cancelButton -ne [IntPtr]::Zero) { break }
     Start-Sleep -Milliseconds 150
 }
-if (!$cancelInvoke -or !(Test-FangcunPromptOwner $picker $handle) -or
-    [PreviewWindow]::GetForegroundWindow() -ne $picker) {
-    throw "No verified file picker cancel button (ID matches=$($matchesById.Count), usable=$($buttons.Count))"
+if ($cancelButton -eq [IntPtr]::Zero -or !(Test-FangcunPromptOwner $picker $handle) -or
+    [PreviewWindow]::GetForegroundWindow() -ne $picker -or
+    [FangcunTaskDialog]::Caption($picker) -cne '选择本机图片，用 PowerToys 识别文字' -or
+    ![FangcunTaskDialog]::ClickFileButton($picker, 2, $cancelButton)) {
+    throw "No verified file picker cancel button ($([FangcunTaskDialog]::FileButtonState($picker, 2)))"
 }
-$cancelInvoke.Invoke()
 for ($attempt = 0; $attempt -lt 50; $attempt++) {
     if (![PreviewWindow]::IsWindowVisible($picker) -and [PreviewWindow]::GetForegroundWindow() -eq $handle) { break }
     Start-Sleep -Milliseconds 150

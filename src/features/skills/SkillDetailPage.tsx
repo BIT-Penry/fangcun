@@ -1,8 +1,8 @@
 import { RemoteImage } from "../../shared/RemoteImage";
 import { confirmAction } from "../../shared/confirmAction";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readFile, writeFile } from "@tauri-apps/plugin-fs";
+import { readFile, stat, writeFile } from "@tauri-apps/plugin-fs";
 import {
   ArrowLeft, Check, ChevronDown, Clipboard, Download, FileArchive, FileCode2, Image as ImageIcon,
   Save, Sparkles, Star, Trash2, Upload, WandSparkles, X,
@@ -16,6 +16,7 @@ import { skillMarkdownBody } from "./import";
 import { useSkillsStore } from "./SkillsContext";
 import type { Skill, SkillInput, SkillResourceSummary } from "./types";
 import { formatSkillContent, generateSkillDescription, generateSkillTags } from "../../shared/aiService";
+import { confirmSkillAi } from "./confirmSkillAi";
 
 type AiPreview =
   | { kind: "formatting" | "describing"; text: string }
@@ -44,6 +45,39 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   }
   return `data:${mime};base64,${btoa(binary)}`;
+}
+
+async function readCover(path: string, signal: AbortSignal) {
+  const info = await stat(path).catch(() => null);
+  if (signal.aborted) return;
+  if (!info?.isFile || !info.size) throw new Error("无法读取封面，请检查文件和读取权限。");
+  if (info.size > 16 * 1024 * 1024) throw new Error("封面过大，请选择不超过 16 MB 的图片。");
+  const bytes = await readFile(path).catch(() => null);
+  if (signal.aborted) return;
+  if (!bytes || bytes.length !== info.size) throw new Error("无法读取封面，请检查文件后重试。");
+
+  const header = String.fromCharCode(...bytes.subarray(0, 12));
+  let mime: string;
+  if (header.startsWith("\x89PNG\r\n\x1a\n")) mime = "image/png";
+  else if (header.startsWith("\xff\xd8\xff")) mime = "image/jpeg";
+  else if (header.startsWith("RIFF") && header.slice(8) === "WEBP") mime = "image/webp";
+  else throw new Error("封面格式无效，请选择 PNG、JPEG 或 WebP 图片。");
+
+  const dataUrl = bytesToDataUrl(bytes, mime);
+  const image = new Image();
+  const release = () => image.removeAttribute("src");
+  signal.addEventListener("abort", release);
+  try {
+    image.src = dataUrl;
+    await image.decode().catch(() => { throw new Error("封面图片无法解析，请重新选择。"); });
+    const pixels = image.naturalWidth * image.naturalHeight;
+    if (!pixels) throw new Error("封面图片无法解析，请重新选择。");
+    if (pixels > 40_000_000) throw new Error("封面超过 4000 万像素，请先缩小图片。");
+    return dataUrl;
+  } finally {
+    signal.removeEventListener("abort", release);
+    release();
+  }
 }
 
 function countResources(resources: SkillResourceSummary[], kind: SkillResourceSummary["kind"]): number {
@@ -106,6 +140,18 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [status, setStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">(isNew ? "idle" : "loading");
   const [message, setMessage] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const coverRequest = useRef<AbortController | null>(null);
+  const coverButton = useRef<HTMLButtonElement>(null);
+  const restoreCoverFocus = useRef(false);
+  const [coverLoading, setCoverLoading] = useState(false);
+  const [coverError, setCoverError] = useState("");
+  useEffect(() => () => coverRequest.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (restoreCoverFocus.current && document.activeElement === document.body) {
+      coverButton.current?.focus({ preventScroll: true });
+    }
+    restoreCoverFocus.current = false;
+  }, [draft.coverDataUrl]);
   const deleteError = useRef<HTMLParagraphElement>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
   useEffect(() => {
@@ -119,6 +165,13 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [aiAction, setAiAction] = useState<AiPreview["kind"] | "idle">("idle");
   const [preview, setPreview] = useState<AiPreview | null>(null);
   const aiRequest = useRef(0);
+  const aiTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => () => { aiRequest.current += 1; }, []);
+  useLayoutEffect(() => {
+    if (aiAction !== "idle") return;
+    if (document.activeElement === document.body) aiTrigger.current?.focus({ preventScroll: true });
+    aiTrigger.current = null;
+  }, [aiAction]);
   const original = skill ?? EMPTY_INPUT;
   const changed = mode === "edit" && (
     tagText !== original.tags.join(", ")
@@ -151,7 +204,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
   };
 
   const saveSkill = async () => {
-    if (!isNew && skill?.id !== skillId) return;
+    if (coverRequest.current || status === "saving" || (!isNew && skill?.id !== skillId)) return;
     discardSuggestion();
     const input = { ...draft, tags: parseTags(tagText) };
     setStatus("saving"); setMessage("");
@@ -216,25 +269,51 @@ function SkillDetail({ skillId }: { skillId: string }) {
     }
   };
 
-  const chooseCover = async () => {
-    const source = await open({ multiple: false, directory: false, filters: [{ name: "封面图片", extensions: ["png", "jpg", "jpeg", "webp"] }] });
-    if (!source || Array.isArray(source)) return;
-    const extension = source.split(".").pop()?.toLocaleLowerCase();
-    const mime = extension === "png" ? "image/png" : extension === "webp" ? "image/webp" : "image/jpeg";
-    const coverDataUrl = bytesToDataUrl(await readFile(source), mime);
-    setDraft((current) => ({ ...current, coverDataUrl }));
+  const cancelCover = () => {
+    coverRequest.current?.abort();
+    coverRequest.current = null;
+    setCoverLoading(false);
+    setCoverError("");
   };
 
-  const requestSuggestion = async (kind: AiPreview["kind"]) => {
+  const chooseCover = async () => {
+    if (coverRequest.current || status === "saving") return;
+    const request = new AbortController();
+    coverRequest.current = request;
+    setCoverLoading(true);
+    setCoverError("");
+    try {
+      const source = await open({ multiple: false, directory: false, filters: [{ name: "封面图片", extensions: ["png", "jpg", "jpeg", "webp"] }] })
+        .catch(() => { throw new Error("无法打开封面选择窗口，请重试。"); });
+      if (!source || Array.isArray(source) || request.signal.aborted) return;
+      const coverDataUrl = await readCover(source, request.signal);
+      if (coverDataUrl && !request.signal.aborted) {
+        restoreCoverFocus.current = document.activeElement === coverButton.current;
+        setDraft((current) => ({ ...current, coverDataUrl }));
+      }
+    } catch (error) {
+      if (!request.signal.aborted) setCoverError(error instanceof Error ? error.message : "无法读取封面，请重新选择。");
+    } finally {
+      if (!request.signal.aborted) {
+        coverRequest.current = null;
+        setCoverLoading(false);
+      }
+    }
+  };
+
+  const requestSuggestion = async (kind: AiPreview["kind"], trigger: HTMLButtonElement) => {
     if (!draft.content.trim() || aiAction !== "idle") return;
     const request = ++aiRequest.current;
+    aiTrigger.current = trigger;
     setStatus("idle"); setAiAction(kind); setPreview(null); setMessage("");
     try {
+      const recipient = await confirmSkillAi(kind, () => aiRequest.current === request);
+      if (aiRequest.current !== request || !recipient) return;
       if (kind === "tagging") {
         const tags = parseTags(tagText);
         const result = await generateSkillTags([{
           id: "0", name: draft.name, description: draft.description, content: draft.content.slice(0, 6_000),
-        }], tags);
+        }], tags, recipient);
         if (aiRequest.current !== request) return;
         const existing = new Set(tags.map((tag) => tag.toLocaleLowerCase()));
         const additions = result.skills[0]?.tags.filter((tag) => !existing.has(tag.toLocaleLowerCase())) ?? [];
@@ -242,8 +321,8 @@ function SkillDetail({ skillId }: { skillId: string }) {
         else setMessage("没有新的推荐标签");
       } else {
         const text = kind === "describing"
-          ? (await generateSkillDescription(draft.name, draft.content)).description
-          : (await formatSkillContent(draft.content)).content;
+          ? (await generateSkillDescription(draft.name, draft.content, recipient)).description
+          : (await formatSkillContent(draft.content, recipient)).content;
         if (aiRequest.current !== request) return;
         if (text === (kind === "describing" ? draft.description : draft.content)) setMessage("建议与当前内容相同");
         else setPreview({ kind, text });
@@ -320,17 +399,18 @@ function SkillDetail({ skillId }: { skillId: string }) {
         }}><ArrowLeft aria-hidden="true" size={17} />返回技能库</button>
         <div className="skill-detail-actions">
           {!isNew && <button type="button" className="button-secondary" onClick={() => void copyContent()}>{copied ? <Check aria-hidden="true" size={15} /> : <Clipboard aria-hidden="true" size={15} />}{copied ? "已复制" : "复制正文"}</button>}
-          {!isNew && <button type="button" className="button-secondary" disabled={deleting || status === "saving"} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
+          {!isNew && <button type="button" className="button-secondary" disabled={deleting || status === "saving" || coverLoading} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
           {mode === "preview" ? <button type="button" className="button-primary" disabled={deleting} onClick={() => {
             setDeleteFailed(false);
             setMode("edit");
           }}>编辑 Skill</button>
             : <><button type="button" className="button-secondary" disabled={deleting || status === "saving"} onClick={async () => {
               if (changed && !await confirmAction(isNew ? "确定清空还未创建的技能内容？" : "确定放弃对这项技能的更改？")) return;
+              cancelCover();
               setDraft(skill ? toInput(skill) : EMPTY_INPUT); setTagText(skill?.tags.join(", ") ?? "");
               discardSuggestion(); setMode(isNew ? "edit" : "preview");
             }}>{isNew ? "重置" : "取消编辑"}</button>
-              <button type="button" className="button-primary" disabled={status === "saving" || aiAction !== "idle"} onClick={() => void saveSkill()}><Save aria-hidden="true" size={15} />{status === "saving" ? "正在保存" : isNew ? "创建 Skill" : "保存更改"}</button></>}
+              <button type="button" className="button-primary" disabled={status === "saving" || aiAction !== "idle" || coverLoading} onClick={() => void saveSkill()}><Save aria-hidden="true" size={15} />{status === "saving" ? "正在保存" : isNew ? "创建 Skill" : "保存更改"}</button></>}
         </div>
       </header>
       {message && <p className={status === "error" ? "inline-error" : "skill-inline-message"} role={status === "error" ? "alert" : "status"}>{message}</p>}
@@ -377,7 +457,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
           <div className="form-field">
             <span className="skill-field-heading">
               <label htmlFor="skill-description-input">简介</label>
-              <button type="button" aria-describedby="skill-describe-scope" onClick={() => void requestSuggestion("describing")} disabled={!draft.content.trim() || aiAction !== "idle"}>
+              <button type="button" aria-describedby="skill-describe-scope" onClick={event => void requestSuggestion("describing", event.currentTarget)} disabled={!draft.content.trim() || aiAction !== "idle"}>
                 <Sparkles aria-hidden="true" size={13} />{aiAction === "describing" ? "正在生成" : "AI 生成简介"}
               </button>
             </span>
@@ -398,7 +478,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
           <div className="form-field skill-content-field">
             <span className="skill-field-heading">
               <label htmlFor="skill-content-input">SKILL.md</label>
-              <button type="button" aria-describedby="skill-format-scope" onClick={() => void requestSuggestion("formatting")} disabled={!draft.content.trim() || aiAction !== "idle"}>
+              <button type="button" aria-describedby="skill-format-scope" onClick={event => void requestSuggestion("formatting", event.currentTarget)} disabled={!draft.content.trim() || aiAction !== "idle"}>
                 <WandSparkles aria-hidden="true" size={13} />{aiAction === "formatting" ? "正在校正" : "AI 校正格式"}
               </button>
             </span>
@@ -418,12 +498,26 @@ function SkillDetail({ skillId }: { skillId: string }) {
           </div>
         </div>
         <aside className="skill-editor-sidebar">
-          <section><h2>封面</h2>{draft.coverDataUrl ? <div className="skill-cover-editor"><img src={draft.coverDataUrl} alt="Skill 封面预览" /><button type="button" className="icon-button" aria-label="移除封面" onClick={() => setDraft((current) => ({ ...current, coverDataUrl: null }))}><X aria-hidden="true" size={15} /></button></div> : <button type="button" className="skill-cover-picker" title="建议选择横图" onClick={() => void chooseCover()}><Upload aria-hidden="true" size={16} />选择封面</button>}</section>
+          <section>
+            <h2>封面</h2>
+            {draft.coverDataUrl ? <div className="skill-cover-editor">
+              <img src={draft.coverDataUrl} alt="Skill 封面预览" />
+              <button ref={coverButton} type="button" className="icon-button" aria-label="移除封面" onClick={() => {
+                restoreCoverFocus.current = document.activeElement === coverButton.current;
+                setDraft((current) => ({ ...current, coverDataUrl: null }));
+              }}><X aria-hidden="true" size={15} /></button>
+            </div> : coverLoading ? <button ref={coverButton} type="button" className="skill-cover-picker" aria-label="取消读取封面" onClick={cancelCover}>
+              <span role="status">正在读取封面…</span><small>取消读取</small>
+            </button> : <button ref={coverButton} type="button" className="skill-cover-picker" disabled={status === "saving"} title="建议选择横图" onClick={() => void chooseCover()}>
+              <Upload aria-hidden="true" size={16} />选择封面
+            </button>}
+            {coverError && <p className="inline-error" role="alert">{coverError}</p>}
+          </section>
           <section><h2>兼容平台</h2><div className="skill-compatibility-options">{COMPATIBILITY_OPTIONS.map((name) => <label key={name}><input type="checkbox" checked={draft.compatibility.includes(name)} onChange={() => setDraft((current) => ({ ...current, compatibility: current.compatibility.includes(name) ? current.compatibility.filter((item) => item !== name) : [...current.compatibility, name] }))} /><span>{name}</span></label>)}</div></section>
           <div className="form-field">
             <span className="skill-field-heading">
               <label htmlFor="skill-tags">标签</label>
-              <button type="button" aria-describedby="skill-tags-scope" onClick={() => void requestSuggestion("tagging")} disabled={!draft.content.trim() || aiAction !== "idle" || status === "saving"}>
+              <button type="button" aria-describedby="skill-tags-scope" onClick={event => void requestSuggestion("tagging", event.currentTarget)} disabled={!draft.content.trim() || aiAction !== "idle" || status === "saving"}>
                 <Sparkles aria-hidden="true" size={13} />{aiAction === "tagging" ? "正在推荐" : "AI 推荐标签"}
               </button>
             </span>

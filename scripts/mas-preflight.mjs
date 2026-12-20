@@ -98,6 +98,12 @@ function audit() {
     /_(AXUIElement\w*|AXIsProcessTrusted\w*|CGEvent(CreateKeyboardEvent|SourceButtonState|SourceKeyState|Post\w*)|RegisterEventHotKey)$/.test(s));
   assert.deepEqual(restricted, [], "Unexpected input or accessibility imports: " + restricted.join(", "));
   const bytes = readFileSync(binary);
+  // Objective-C selectors sent via objc_msgSend do not appear as nm -u imports.
+  assert(!bytes.includes("_setPreventsActivation:"), "Private AppKit activation selector in preflight app");
+  assert(!bytes.includes("ResetNoticePanel"), "Standalone notification panel compiled into preflight app");
+  for (const marker of ["reset_popup_action", "reset-notice-", "orderFrontRegardless"]) {
+    assert(bytes.includes(marker), "Missing preflight desktop notification marker: " + marker);
+  }
   for (const marker of ["com.fangcun.app", "fangcun/releases/latest/download/latest.json", homedir()]) {
     assert(!bytes.includes(marker), "Found a production identifier, updater endpoint or home path");
   }

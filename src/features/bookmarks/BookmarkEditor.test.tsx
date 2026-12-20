@@ -137,6 +137,7 @@ describe("BookmarkEditor metadata", () => {
     expect(aiMetadataLoader).not.toHaveBeenCalled();
     expect(metadataLoader).not.toHaveBeenCalled();
     await act(async () => { answer(false); await pending; });
+    expect(screen.getByRole("button", { name: "AI 获取网页信息" })).toHaveFocus();
     expect(aiMetadataLoader).not.toHaveBeenCalled();
     expect(metadataLoader).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "联网读取" }));

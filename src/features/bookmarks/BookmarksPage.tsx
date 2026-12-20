@@ -363,15 +363,15 @@ function FolderBookmarkRow({ bookmark, folderBadge, copied, dragging, onOpen, on
   );
 }
 
-function useBookmarkDialog(open: boolean, busy: boolean, close: () => void) {
+function useBookmarkDialog(open: boolean, busy: boolean, close: () => void, returnTo?: React.RefObject<HTMLButtonElement | null>) {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!open) return;
-    const opener = document.activeElement;
+    const opener = returnTo?.current ?? document.activeElement;
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-  }, [open]);
+  }, [open, returnTo]);
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!open || !dialog) return;
@@ -430,6 +430,7 @@ export function BookmarksPage() {
   const refreshBookmark = (bookmark: Bookmark) => { setRefreshEditor(true); setEditor(bookmark); };
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<BookmarkImportPreview | null>(null);
+  const [deferredImport, setDeferredImport] = useState<BookmarkImportPreview | null>(null);
   const [importStrategy, setImportStrategy] = useState<BookmarkImportStrategy>("skip");
   const [enrichAfterImport, setEnrichAfterImport] = useState<ImportEnrichment>("local");
   const [importing, setImporting] = useState(false);
@@ -460,8 +461,9 @@ export function BookmarksPage() {
   const editingFolder = !!folderContextMenu && folderContextMenu.mode !== "menu";
   const folderDirty = folderNameDraft !== (folderContextMenu?.mode === "rename" ? folderContextMenu.folderName : "");
   const importInput = useRef<HTMLInputElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
   const [modalError, setModalError] = useState("");
-  const importDialog = useBookmarkDialog(!!importPreview, importing, () => setImportPreview(null));
+  const importDialog = useBookmarkDialog(!!importPreview, importing, () => setImportPreview(null), importButton);
   const deleteDialog = useBookmarkDialog(!!folderDeleteRequest, deletingFolder, () => setFolderDeleteRequest(null));
   const pointerDrag = useRef<PointerDragSession | null>(null);
   const suppressDragClick = useRef(false);
@@ -608,14 +610,35 @@ export function BookmarksPage() {
     setSelectedFolderId(nextId === ROOT_DROP_TARGET ? "" : nextId);
     if (nextId) expandAncestorsOf(nextId);
   }, [expandAncestorsOf, setFolderFilter, setSelectedFolderId]);
-  const chooseImportFile = useCallback(async (file?: File) => {
+  const reviewImport = useCallback(async (preview: BookmarkImportPreview) => {
+    // A user can start editing while a large file is being read. Don't cover their dialog.
+    const existingCount = await repository.countExistingBookmarks(
+      preview.bookmarks.map((bookmark) => bookmark.normalizedUrl),
+    );
+    if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+      setDeferredImport(preview);
+      return;
+    }
+    setDeferredImport(null);
+    setModalError("");
+    setImportPreview({ ...preview, existingCount });
+    setImportStrategy("skip");
+    setEnrichAfterImport("local");
+  }, [repository]);
+
+  const chooseImportFile = useCallback(async (file?: File, resume?: BookmarkImportPreview) => {
     // A routed click has already lost WebKit's user gesture by the time this page mounts.
-    if (!file && !isTauri()) {
+    if (!resume && !file && !isTauri()) {
       importInput.current?.click();
       return;
     }
     setReadingImport(true);
     try {
+      if (resume) {
+        setImportError("");
+        await reviewImport(resume);
+        return;
+      }
       let html: string;
       if (file) {
         html = await file.text();
@@ -629,6 +652,7 @@ export function BookmarksPage() {
       }
       setImportNotice("");
       setImportError("");
+      setDeferredImport(null);
       let preview: BookmarkImportPreview;
       try {
         preview = parseBookmarkHtml(html);
@@ -636,20 +660,21 @@ export function BookmarksPage() {
         setImportError("没有找到书签列表，请选择浏览器导出的 HTML 文件");
         return;
       }
-      const existingCount = await repository.countExistingBookmarks(
-        preview.bookmarks.map((bookmark) => bookmark.normalizedUrl),
-      );
-      setModalError("");
-      setImportPreview({ ...preview, existingCount });
-      setImportStrategy("skip");
-      setEnrichAfterImport("local");
+      await reviewImport(preview);
     } catch {
       setImportError("无法读取书签文件或检查资料库，请重新选择文件");
     } finally {
       setReadingImport(false);
       if (importInput.current) importInput.current.value = "";
     }
-  }, [repository]);
+  }, [reviewImport]);
+
+  const wasReading = useRef(false);
+  useLayoutEffect(() => {
+    if (wasReading.current && !readingImport && !importPreview && document.activeElement === document.body
+        && !document.querySelector('[role="dialog"], dialog[open]')) importButton.current?.focus();
+    wasReading.current = readingImport;
+  }, [readingImport, importPreview]);
 
   const handledAction = useRef<URLSearchParams | null>(null);
   useEffect(() => {
@@ -1182,7 +1207,7 @@ export function BookmarksPage() {
               const file = event.target.files?.[0];
               if (file) void chooseImportFile(file);
             }} />
-          <button type="button" className="button-secondary" {...tip("import")} disabled={enrichingImport || readingImport} onClick={() => void chooseImportFile()}>
+          <button type="button" ref={importButton} className="button-secondary" {...tip("import")} disabled={enrichingImport || readingImport} onClick={() => void chooseImportFile()}>
             <Upload aria-hidden="true" size={16} />{enrichingImport ? "正在补全…" : readingImport ? "正在读取…" : "导入 HTML"}
           </button>
           <button type="button" className="button-secondary" disabled={exporting || loading || (bookmarks.length === 0 && folders.length === 0)}
@@ -1295,6 +1320,11 @@ export function BookmarksPage() {
       {importError && <div role="alert" className="inline-error">
         <span>{importError}</span>
         <button type="button" disabled={readingImport || enrichingImport} onClick={() => void chooseImportFile()}>重新选择</button>
+      </div>}
+      {deferredImport && <div role="status" className="import-notice">
+        书签文件已读取，尚未导入。
+        <button type="button" disabled={readingImport} onClick={() => void chooseImportFile(undefined, deferredImport)}>继续检查</button>
+        <button type="button" disabled={readingImport} onClick={() => { setDeferredImport(null); importButton.current?.focus(); }}>取消导入</button>
       </div>}
       {importNotice && <div role="status" className="import-notice">
         {importNotice}

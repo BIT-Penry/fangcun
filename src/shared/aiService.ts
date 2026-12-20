@@ -63,12 +63,17 @@ export function formatPromptContent(content: string, recipient: { name: string; 
   return invoke<FormattedPromptContent>("format_prompt_content", { content, recipient });
 }
 
-export function formatSkillContent(content: string): Promise<FormattedPromptContent> {
-  return invoke<FormattedPromptContent>("format_skill_content", { content });
+export interface SkillAiRecipient {
+  name: string;
+  endpoint: string;
 }
 
-export function generateSkillDescription(name: string, content: string): Promise<{ description: string }> {
-  return invoke<{ description: string }>("generate_skill_description", { name, content });
+export function formatSkillContent(content: string, recipient: SkillAiRecipient): Promise<FormattedPromptContent> {
+  return invoke<FormattedPromptContent>("format_skill_content", { content, recipient });
+}
+
+export function generateSkillDescription(name: string, content: string, recipient: SkillAiRecipient): Promise<{ description: string }> {
+  return invoke<{ description: string }>("generate_skill_description", { name, content, recipient });
 }
 
 export interface ColorScheme {
@@ -88,10 +93,10 @@ export interface SkillTagSuggestionInput {
   content: string;
 }
 
-export function generateSkillTags(skills: SkillTagSuggestionInput[], existingTags: string[] = []): Promise<{
+export function generateSkillTags(skills: SkillTagSuggestionInput[], existingTags: string[], recipient: SkillAiRecipient): Promise<{
   skills: Array<{ id: string; tags: string[] }>;
 }> {
-  return invoke("generate_skill_tags", { skills, existingTags });
+  return invoke("generate_skill_tags", { skills, existingTags, recipient });
 }
 
 export function recognizeFormula(imageDataUrl: string): Promise<RecognizedFormula> {

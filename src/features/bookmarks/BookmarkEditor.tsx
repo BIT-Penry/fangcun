@@ -79,6 +79,13 @@ export function BookmarkEditor({
     if (!saving && (!dirty || await confirmAction("书签尚未保存，确定放弃更改？"))) onClose();
   };
   const [metadataStatus, setMetadataStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const metadataTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (metadataStatus === "loading") return;
+    // WebKit and Chromium can drop focus when the invoking button becomes disabled.
+    if (document.activeElement === document.body) metadataTrigger.current?.focus({ preventScroll: true });
+    metadataTrigger.current = null;
+  }, [metadataStatus]);
   const [metadataMessage, setMetadataMessage] = useState("");
   const [sourcePreview, setSourcePreview] = useState<BookmarkMetadata | null>(null);
   const refreshStarted = useRef(false);
@@ -118,7 +125,7 @@ export function BookmarkEditor({
     setFolderPickerOpen(false);
   };
 
-  const loadMetadata = async (useAi = false) => {
+  const loadMetadata = async (useAi = false, trigger?: HTMLButtonElement) => {
     if (submitting.current) return;
     let normalizedUrl: string;
     try {
@@ -129,6 +136,7 @@ export function BookmarkEditor({
       return;
     }
     const request = ++metadataRequest.current;
+    metadataTrigger.current = trigger ?? null;
     const isCurrent = () => request === metadataRequest.current && dialog.current !== null;
     setMetadataStatus("loading");
     try {
@@ -286,10 +294,10 @@ export function BookmarkEditor({
               <label htmlFor="bookmark-url">网页地址</label>
               <div className="metadata-actions">
                 <button type="button" className="metadata-button" disabled={metadataStatus === "loading" || !input.url.trim()}
-                  onClick={() => void loadMetadata()}><RefreshCw aria-hidden="true" size={12} />
+                  onClick={(event) => void loadMetadata(false, event.currentTarget)}><RefreshCw aria-hidden="true" size={12} />
                   {refreshOnOpen ? "重新读取" : "联网读取"}</button>
                 <button type="button" className="metadata-button" data-metadata-ai="true"
-                  aria-describedby="bookmark-ai-scope" onClick={() => void loadMetadata(true)}
+                  aria-describedby="bookmark-ai-scope" onClick={(event) => void loadMetadata(true, event.currentTarget)}
                   disabled={metadataStatus === "loading" || !input.url.trim()}>
                   <Sparkles aria-hidden="true" size={12} />AI 获取网页信息
                 </button>

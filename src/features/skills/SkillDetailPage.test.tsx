@@ -1,13 +1,20 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
-import { generateSkillDescription, generateSkillTags } from "../../shared/aiService";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { open } from "@tauri-apps/plugin-dialog";
+import { readFile, stat } from "@tauri-apps/plugin-fs";
+import { formatSkillContent, generateSkillDescription, generateSkillTags } from "../../shared/aiService";
+import { confirmSkillAi } from "./confirmSkillAi";
 import { SkillDetailPage } from "./SkillDetailPage";
 import { SkillsProvider } from "./SkillsContext";
 import type { Skill, SkillsStore } from "./types";
 
-vi.mock("../../shared/aiService", () => ({ generateSkillDescription: vi.fn(), generateSkillTags: vi.fn() }));
+const recipient = vi.hoisted(() => ({ name: "示例服务", endpoint: "https://model.example/v1" }));
+vi.mock("./confirmSkillAi", () => ({ confirmSkillAi: vi.fn().mockResolvedValue(recipient) }));
+vi.mock("../../shared/aiService", () => ({ formatSkillContent: vi.fn(), generateSkillDescription: vi.fn(), generateSkillTags: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn(), stat: vi.fn(), writeFile: vi.fn() }));
 
 const skill: Skill = {
   id: "example", name: "figure-skill", description: "帮助研究者选择图表并生成可重复的科学绘图。".repeat(20),
@@ -28,6 +35,124 @@ function setup(content = skill.content, getSkill = vi.fn().mockResolvedValue({ .
   </SkillsProvider></MemoryRouter>);
   return repository;
 }
+
+describe("SkillDetailPage cover", () => {
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), c => c.charCodeAt(0));
+  const info = (size: number) => ({ isFile: true, size }) as Awaited<ReturnType<typeof stat>>;
+  const picker = () => screen.getByRole("button", { name: "选择封面" });
+  const save = () => screen.getByRole("button", { name: "保存更改" });
+
+  async function edit() {
+    vi.mocked(open).mockResolvedValue("封面.jpg");
+    vi.mocked(stat).mockResolvedValue(info(png.length));
+    vi.mocked(readFile).mockResolvedValue(png);
+    const image = document.createElement("img");
+    const decode = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperties(image, {
+      naturalWidth: { value: 1, configurable: true }, naturalHeight: { value: 1, configurable: true },
+      decode: { value: decode },
+    });
+    vi.stubGlobal("Image", vi.fn(function () { return image; }));
+    const store = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    return { store, image, decode };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(open).mockReset();
+    vi.mocked(stat).mockReset();
+    vi.mocked(readFile).mockReset();
+  });
+
+  it("取消编辑后迟到的图片不会污染重新打开的草稿和下次保存", async () => {
+    const { store, decode } = await edit();
+    let finish!: (value: Uint8Array) => void;
+    const reading = new Promise<Uint8Array>(resolve => { finish = resolve; });
+    vi.mocked(readFile).mockReturnValueOnce(reading);
+    await act(async () => { fireEvent.click(picker()); });
+    expect(readFile).toHaveBeenCalledOnce();
+    expect(save()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "导出 Skill" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消编辑" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 Skill" }));
+    await act(async () => { finish(png); await reading; });
+    expect(decode).not.toHaveBeenCalled();
+    expect(screen.queryByRole("img", { name: /封面/ })).toBeNull();
+    expect(document.querySelector("[data-unsaved=true]")).toBeNull();
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "仅改标题" } });
+    await act(async () => { fireEvent.click(save()); });
+    expect(store.updateSkill).toHaveBeenCalledExactlyOnceWith(skill.id, expect.objectContaining({ name: "仅改标题", coverDataUrl: null }));
+  });
+
+  it("按文件内容识别格式，解码成功后才能保存并释放临时图像", async () => {
+    const { store, image, decode } = await edit();
+    await act(async () => { fireEvent.click(picker()); });
+    expect(decode).toHaveBeenCalledOnce();
+    expect(image).not.toHaveAttribute("src");
+    const cover = screen.getByRole("img", { name: "Skill 封面预览" });
+    expect(cover.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    expect(save()).toBeEnabled();
+    await act(async () => { fireEvent.click(save()); });
+    expect(store.updateSkill).toHaveBeenCalledWith(skill.id, expect.objectContaining({ coverDataUrl: cover.getAttribute("src") }));
+  });
+
+  it("替换封面按钮后保留键盘焦点，读取期间已转去编辑则不抢焦点", async () => {
+    await edit();
+    picker().focus();
+    await act(async () => { fireEvent.click(picker()); });
+    const remove = screen.getByRole("button", { name: "移除封面" });
+    expect(remove).toHaveFocus();
+    fireEvent.click(remove);
+    expect(picker()).toHaveFocus();
+    const name = screen.getByLabelText("名称");
+    await act(async () => { fireEvent.click(picker()); name.focus(); });
+    expect(screen.getByRole("button", { name: "移除封面" })).toBeInTheDocument();
+    expect(name).toHaveFocus();
+  });
+
+  it("取消解码立即解除资源，旧请求不能覆盖下一次选择", async () => {
+    const { image, decode } = await edit();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    decode.mockReturnValueOnce(pending);
+    await act(async () => { fireEvent.click(picker()); });
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消读取封面" }));
+    expect(image).not.toHaveAttribute("src");
+    vi.mocked(readFile).mockRejectedValueOnce(new Error("unreadable"));
+    await act(async () => { fireEvent.click(picker()); });
+    await act(async () => { finish(); await pending; });
+    expect(screen.getByRole("alert")).toHaveTextContent("无法读取封面");
+    expect(screen.queryByRole("img", { name: /封面/ })).toBeNull();
+    expect(save()).toBeEnabled();
+  });
+
+  it.each(["取消选择", "选择失败", "读取失败", "格式无效", "图片损坏", "文件过大", "像素过多"])("%s不写入草稿，允许重试", async scenario => {
+    const { store, image, decode } = await edit();
+    if (scenario === "取消选择") vi.mocked(open).mockResolvedValueOnce(null);
+    if (scenario === "选择失败") vi.mocked(open).mockRejectedValueOnce(new Error("private path"));
+    if (scenario === "读取失败") vi.mocked(readFile).mockRejectedValueOnce(new Error("private path"));
+    if (scenario === "格式无效") vi.mocked(readFile).mockResolvedValueOnce(new Uint8Array(png.length));
+    if (scenario === "图片损坏") decode.mockRejectedValueOnce(new Error("invalid"));
+    if (scenario === "文件过大") vi.mocked(stat).mockResolvedValueOnce(info(16 * 1024 * 1024 + 1));
+    if (scenario === "像素过多") Object.defineProperty(image, "naturalWidth", { value: 40_000_001 });
+    await act(async () => { fireEvent.click(picker()); });
+    if (scenario === "取消选择") expect(screen.queryByRole("alert")).toBeNull();
+    else {
+      expect(screen.getByRole("alert")).toHaveTextContent(/封面/);
+      expect(screen.getByRole("alert")).not.toHaveTextContent("private path");
+    }
+    if (["取消选择", "选择失败", "文件过大"].includes(scenario)) expect(readFile).not.toHaveBeenCalled();
+    if (scenario === "格式无效") expect(decode).not.toHaveBeenCalled();
+    expect(image).not.toHaveAttribute("src");
+    expect(screen.queryByRole("img", { name: /封面/ })).toBeNull();
+    expect(document.querySelector("[data-unsaved=true]")).toBeNull();
+    expect(picker()).toBeEnabled();
+    expect(save()).toBeEnabled();
+    expect(store.updateSkill).not.toHaveBeenCalled();
+  });
+});
 
 describe("SkillDetailPage reader", () => {
   it("never exposes the previous skill's actions when a new ID fails to load", async () => {
@@ -116,7 +241,56 @@ describe("SkillDetailPage reader", () => {
     expect(store.updateSkill).toHaveBeenCalledWith(skill.id, expect.objectContaining({ description: "AI 给出的简介" }));
   });
 
+  it.each(["AI 校正格式", "AI 推荐标签", "AI 生成简介"])("cancels %s before invoking the model", async (name) => {
+    vi.clearAllMocks();
+    vi.mocked(confirmSkillAi).mockResolvedValueOnce(null);
+    const user = userEvent.setup();
+    const store = setup();
+    await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    const trigger = screen.getByRole("button", { name });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(confirmSkillAi).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    expect(formatSkillContent).not.toHaveBeenCalled();
+    expect(generateSkillDescription).not.toHaveBeenCalled();
+    expect(generateSkillTags).not.toHaveBeenCalled();
+    expect(store.updateSkill).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "保存更改" })).toBeEnabled();
+  });
+
+  it.each(["编辑正文", "取消编辑", "切换技能"])("ignores outdated consent after %s", async (action) => {
+    vi.clearAllMocks();
+    let finish!: (value: typeof recipient) => void;
+    const pending = new Promise<typeof recipient>(resolve => { finish = resolve; });
+    vi.mocked(confirmSkillAi).mockReturnValueOnce(pending);
+    setup();
+    fireEvent.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    fireEvent.click(screen.getByRole("button", { name: "AI 校正格式" }));
+    expect(confirmSkillAi).toHaveBeenCalledWith("formatting", expect.any(Function));
+    if (action === "编辑正文") {
+      fireEvent.change(screen.getByDisplayValue(skill.content, { normalizer: value => value }), { target: { value: "新草稿" } });
+    } else {
+      fireEvent.click(screen.getByText(action));
+    }
+    await act(async () => { finish(recipient); await pending; });
+    expect(formatSkillContent).not.toHaveBeenCalled();
+  });
+
+  it("sends the confirmed recipient only with the requested formatting operation", async () => {
+    vi.clearAllMocks();
+    vi.mocked(formatSkillContent).mockResolvedValueOnce({ content: "新格式" });
+    const user = userEvent.setup();
+    const store = setup();
+    await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    await user.click(screen.getByRole("button", { name: "AI 校正格式" }));
+    expect(formatSkillContent).toHaveBeenCalledWith(skill.content, recipient);
+    expect(await screen.findByRole("region", { name: "格式校正预览" })).toBeVisible();
+    expect(store.updateSkill).not.toHaveBeenCalled();
+  });
+
   it("drops pending suggestions when the user types a description or tag", async () => {
+    vi.clearAllMocks();
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     vi.mocked(generateSkillDescription).mockReturnValueOnce(pending.then(() => ({ description: "过期简介" })));
@@ -124,9 +298,11 @@ describe("SkillDetailPage reader", () => {
     setup();
     fireEvent.click(await screen.findByRole("button", { name: "编辑 Skill" }));
     fireEvent.click(screen.getByRole("button", { name: "AI 生成简介" }));
+    await waitFor(() => expect(generateSkillDescription).toHaveBeenCalledWith(skill.name, skill.content, recipient));
     const field = screen.getByRole("textbox", { name: "简介" });
     fireEvent.change(field, { target: { value: "手写简介" } });
     fireEvent.click(screen.getByRole("button", { name: "AI 推荐标签" }));
+    await waitFor(() => expect(generateSkillTags).toHaveBeenCalledWith(expect.any(Array), ["科研"], recipient));
     const tags = screen.getByRole("textbox", { name: "标签" });
     fireEvent.change(tags, { target: { value: "手写标签" } });
     await act(async () => { finish(); await pending; });
@@ -136,6 +312,7 @@ describe("SkillDetailPage reader", () => {
   });
 
   it.each(["取消编辑", "切换技能"])("ignores a response from the previous edit after %s", async (action) => {
+    vi.clearAllMocks();
     let finish!: (result: { description: string }) => void;
     const pending = new Promise<{ description: string }>((resolve) => { finish = resolve; });
     vi.mocked(generateSkillDescription).mockReturnValueOnce(pending);
@@ -143,6 +320,7 @@ describe("SkillDetailPage reader", () => {
     setup(skill.content, vi.fn().mockResolvedValueOnce(skill).mockResolvedValue(next));
     fireEvent.click(await screen.findByRole("button", { name: "编辑 Skill" }));
     fireEvent.click(screen.getByRole("button", { name: "AI 生成简介" }));
+    await waitFor(() => expect(generateSkillDescription).toHaveBeenCalledWith(skill.name, skill.content, recipient));
     fireEvent.click(screen.getByText(action));
     fireEvent.click(await screen.findByRole("button", { name: "编辑 Skill" }));
     await act(async () => { finish({ description: "过期简介" }); await pending; });

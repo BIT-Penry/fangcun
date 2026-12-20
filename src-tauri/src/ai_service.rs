@@ -373,12 +373,24 @@ pub async fn format_prompt_content(
     Ok(formatted)
 }
 
+fn confirmed_skill_service(
+    service: Option<SavedAiService>,
+    recipient: &BookmarkRecipient,
+) -> Result<SavedAiService, String> {
+    let service = service.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
+    recipient.check(&service).map_err(|_| "智能服务已更改，未发送技能资料。请重新确认接收方。")?;
+    Ok(service)
+}
+
 #[tauri::command]
-pub async fn format_skill_content(content: String) -> Result<FormattedPromptContent, String> {
+pub async fn format_skill_content(
+    content: String,
+    recipient: BookmarkRecipient,
+) -> Result<FormattedPromptContent, String> {
     let content = content.trim();
     if content.is_empty() { return Err("SKILL.md 为空，无法校正格式".to_string()); }
     if content.chars().count() > 40_000 { return Err("SKILL.md 过长，请缩短到 40000 字以内后重试".to_string()); }
-    let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
+    let service = confirmed_skill_service(read_saved_service()?, &recipient)?;
     let max_tokens = ((content.chars().count() / 2) + 900).clamp(900, 7_000) as u16;
     let response = request_completion(
         &service,
@@ -394,10 +406,14 @@ pub async fn format_skill_content(content: String) -> Result<FormattedPromptCont
 }
 
 #[tauri::command]
-pub async fn generate_skill_description(name: String, content: String) -> Result<GeneratedSkillDescription, String> {
+pub async fn generate_skill_description(
+    name: String,
+    content: String,
+    recipient: BookmarkRecipient,
+) -> Result<GeneratedSkillDescription, String> {
     let content = content.trim();
     if content.is_empty() { return Err("SKILL.md 为空，无法生成简介".to_string()); }
-    let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
+    let service = confirmed_skill_service(read_saved_service()?, &recipient)?;
     let excerpt = content.chars().take(12_000).collect::<String>();
     let response = request_completion(
         &service,
@@ -408,10 +424,14 @@ pub async fn generate_skill_description(name: String, content: String) -> Result
 }
 
 #[tauri::command]
-pub async fn generate_skill_tags(skills: Vec<SkillTagInput>, existing_tags: Vec<String>) -> Result<GeneratedSkillTags, String> {
+pub async fn generate_skill_tags(
+    skills: Vec<SkillTagInput>,
+    existing_tags: Vec<String>,
+    recipient: BookmarkRecipient,
+) -> Result<GeneratedSkillTags, String> {
     if skills.is_empty() { return Err("没有可分类的 Skill".to_string()); }
     if skills.len() > 40 { return Err("每次最多为 40 个 Skill 生成标签".to_string()); }
-    let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
+    let service = confirmed_skill_service(read_saved_service()?, &recipient)?;
     let prompt = build_skill_tags_prompt(&skills, &existing_tags)?;
     let response = request_completion(
         &service,
@@ -1595,6 +1615,33 @@ mod tests {
             validate_protected_fragments(original, unsafe_content).unwrap_err(),
             "AI 改动了变量、代码或标签，已保留原正文"
         );
+    }
+
+    #[test]
+    fn skill_content_requires_the_confirmed_service_before_sending() {
+        let recipient = BookmarkRecipient {
+            name: "Example".into(),
+            endpoint: "https://model.example/v1".into(),
+        };
+        let service = |name: &str, endpoint: &str| SavedAiService {
+            display_name: name.into(),
+            base_url: endpoint.into(),
+            provider: "custom".into(),
+            model: "sample".into(),
+            translation_model: String::new(),
+            api_key: String::new(),
+        };
+        assert!(confirmed_skill_service(None, &recipient).is_err());
+        for other in [
+            service("Changed", &recipient.endpoint),
+            service("Example", "https://model.example/another"),
+            service("Example", "https://other.example/v1"),
+        ] {
+            let result = confirmed_skill_service(Some(other), &recipient);
+            assert!(result.err().unwrap().contains("未发送技能资料"));
+        }
+        let current = service("Example", &recipient.endpoint);
+        assert!(confirmed_skill_service(Some(current), &recipient).is_ok());
     }
 
     #[test]

@@ -10,7 +10,8 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { FeatureGuide } from "../guide/Guide";
 import { useSessionState } from "../../shared/useSessionState";
 import { localDateKey } from "../../shared/date";
-import { generateSkillTags, getAiServiceConfig } from "../../shared/aiService";
+import { generateSkillTags, type SkillAiRecipient } from "../../shared/aiService";
+import { confirmSkillAi } from "./confirmSkillAi";
 import { buildSkillCollectionExport, buildSkillExport, type SkillExportArchive } from "./export";
 import { parseSkillFile, parseSkillZipCollection } from "./import";
 import { collectionSourceLabel, groupSkillsBySource, type SkillCollection } from "./library";
@@ -32,13 +33,14 @@ function resourceCount(skill: Skill, kind: "script" | "reference" | "asset"): nu
 async function suggestedTagMap(
   items: Array<Pick<SkillInput, "name" | "description" | "content">>,
   existingTags: string[],
+  recipient: SkillAiRecipient,
 ): Promise<Map<number, string[]>> {
   const response = await generateSkillTags(items.map((item, index) => ({
     id: String(index),
     name: item.name,
     description: item.description,
     content: item.content.slice(0, 6_000),
-  })), existingTags);
+  })), existingTags, recipient);
   const existingByName = new Map(existingTags.map((tag) => [tag.toLocaleLowerCase(), tag]));
   return new Map(response.skills.map((item) => [
     Number(item.id),
@@ -134,13 +136,15 @@ function CollectionCard({ collection, onOpen, onUpdate }: { collection: SkillCol
   </article>;
 }
 
+const githubSteps = { reading: "正在读取", confirming: "等待确认", tagging: "正在推荐", saving: "正在保存" };
+
 export function SkillsPage() {
   const repository = useSkillsStore();
   const navigate = useNavigate();
   const [routeParams, setRouteParams] = useSearchParams();
   const library = useRef<HTMLElement>(null);
   const interaction = useRef(0);
-  const { state } = useLocation();
+  const { state, key } = useLocation();
   const returnTarget = useRef<{ id: string; neighbor?: string; index: number; offset: number } | null>(state?.skillAnchor);
   const importRequested = useRef(false);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -153,7 +157,10 @@ export function SkillsPage() {
   const [githubImportOpen, setGithubImportOpen] = useState(false);
   const [githubUrl, setGithubUrl] = useState("");
   const [useAiTags, setUseAiTags] = useState(false);
-  const [githubLoading, setGithubLoading] = useState(false);
+  const githubRequest = useRef<symbol | null>(null);
+  const [githubStep, setGithubStep] = useState<keyof typeof githubSteps | null>(null);
+  const githubLoading = githubStep !== null;
+  const githubSaving = githubStep === "saving";
   const [status, setStatus] = useState<"idle" | "loading" | "error">("loading");
   const [message, setMessage] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -291,36 +298,69 @@ export function SkillsPage() {
     }
   }, [importSkill, routeParams, setRouteParams, setSearch, setTagFilter, setCompatibilityFilter, setFavoriteOnly, setSelectedCollectionSource]);
 
+  const closeGithubImport = useCallback(() => {
+    githubRequest.current = null;
+    setGithubStep(null);
+    setGithubUrl("");
+    setGithubImportOpen(false);
+    setUseAiTags(false);
+    setMessage("");
+  }, []);
+
+  // Navigating to a different collection may reuse the same mounted library.
+  useLayoutEffect(() => {
+    if (githubRequest.current) closeGithubImport();
+  }, [key, closeGithubImport]);
+
   const importGithubSkill = async () => {
-    if (!githubUrl.trim() || githubLoading) return;
-    const request = ++interaction.current;
     const sourceUrl = githubUrl.trim();
+    if (!sourceUrl || githubRequest.current) return;
+    const request = ++interaction.current;
+    const token = Symbol();
+    githubRequest.current = token;
+    const current = () => githubRequest.current === token && library.current !== null;
+    let writing = false;
     setStatus("idle");
-    setGithubLoading(true); setMessage("正在从 GitHub 读取 Skill…");
+    setGithubStep("reading");
+    setMessage("正在从 GitHub 读取技能，关闭可取消导入。");
     try {
       const source = await fetchGithubSkill(sourceUrl);
+      if (!current()) return;
       const inputs = source.filename.toLocaleLowerCase().endsWith(".zip")
         ? parseSkillZipCollection(source.filename, source.data, source.preferredSkillPath)
         : [parseSkillFile(source.filename, source.data, source.preferredSkillPath)];
-      let tagMessage = "";
       if (useAiTags) {
+        setGithubStep("confirming");
+        setMessage("正在确认 AI 服务和发送内容…");
         try {
-          if ((await getAiServiceConfig()).configured) {
-            setMessage(`检测到 ${inputs.length} 个 Skill，正在生成 AI 标签…`);
-            const suggestions = await suggestedTagMap(inputs, allTags);
-            inputs.forEach((input, index) => { input.tags = [...new Set([...input.tags, ...(suggestions.get(index) ?? [])])]; });
-            tagMessage = "，并已生成 AI 推荐标签";
-          } else {
-            tagMessage = "；尚未配置 AI，未生成标签";
+          if (inputs.length > 40) throw new Error("每次最多为 40 个技能推荐标签");
+          const recipient = await confirmSkillAi("import", current, inputs.length);
+          if (!current()) return;
+          if (!recipient) {
+            setUseAiTags(false);
+            setMessage("已取消，尚未导入。再次点击「读取并导入」可跳过 AI 推荐。");
+            return;
           }
+          setGithubStep("tagging");
+          setMessage("正在推荐标签。关闭可取消导入，已发送的内容无法撤回。");
+          const suggestions = await suggestedTagMap(inputs, allTags, recipient);
+          if (!current()) return;
+          inputs.forEach((input, index) => { input.tags = [...new Set([...input.tags, ...(suggestions.get(index) ?? [])])]; });
         } catch (error) {
-          tagMessage = `；AI 标签生成失败：${error instanceof Error ? error.message : typeof error === "string" ? error : "请稍后重试"}`;
+          if (!current()) return;
+          const reason = error instanceof Error ? error.message : typeof error === "string" ? error : "无法生成标签";
+          setStatus("error");
+          setMessage(`${reason}。尚未导入，可重试或取消勾选 AI 推荐标签。`);
+          return;
         }
       }
-      setMessage(inputs.length > 1 ? `检测到 ${inputs.length} 个 Skill，正在导入…` : "正在创建 Skill…");
+      writing = true;
+      setGithubStep("saving");
+      setMessage(`正在保存 ${inputs.length} 个技能，写入完成前请勿离开。`);
       const createdIds: string[] = [];
       try {
         for (const input of inputs) {
+          if (!current()) throw new Error("已离开技能库，停止导入剩余技能");
           input.sourceName = sourceUrl;
           createdIds.push(await repository.createSkill(input));
         }
@@ -328,21 +368,30 @@ export function SkillsPage() {
         await Promise.all(createdIds.map((id) => repository.deleteSkill(id)));
         throw error;
       }
-      if (!canOpenImport(request)) {
+      const tagMessage = useAiTags ? "，并已生成 AI 推荐标签" : "";
+      const openImported = current() && canOpenImport(request);
+      if (current()) closeGithubImport();
+      if (!openImported) {
         const path = inputs.length === 1 ? `/skills/${encodeURIComponent(createdIds[0])}` : `/skills?collection=${encodeURIComponent(sourceUrl)}`;
-        setMessage("");
         notifyImport(`已导入 ${inputs.length} 个技能${tagMessage}`, path);
         return;
       }
-      setGithubUrl(""); setGithubImportOpen(false); setUseAiTags(false);
       setMessage(inputs.length === 1 ? `已从 GitHub 导入“${inputs[0].name}”${tagMessage}` : `已从 GitHub 导入 ${inputs.length} 个 Skill${tagMessage}`);
       if (inputs.length === 1) navigate(`/skills/${encodeURIComponent(createdIds[0])}`);
       else { setSelectedCollectionSource(sourceUrl); await load(); }
     } catch (error) {
-      if (!library.current) { notifyImport("GitHub Skill 导入失败"); return; }
+      if (!current()) {
+        if (writing) notifyImport("GitHub 技能导入未完成，请检查技能库");
+        return;
+      }
       setStatus("error");
       setMessage(error instanceof Error ? error.message : typeof error === "string" ? error : "GitHub Skill 导入失败");
-    } finally { setGithubLoading(false); }
+    } finally {
+      if (current()) {
+        githubRequest.current = null;
+        setGithubStep(null);
+      }
+    }
   };
 
   const copyContent = async (skill: Skill) => {
@@ -424,10 +473,11 @@ export function SkillsPage() {
           }}>清除筛选</button>}
         </div>
         <div className="bookmark-header-actions">
-          <button type="button" className="button-secondary" data-tour="skill-import" onClick={() => { setUseAiTags(false); setGithubImportOpen((value) => !value); }}>
+          <button type="button" className="button-secondary" data-tour="skill-import" disabled={githubSaving}
+            aria-expanded={githubImportOpen} onClick={() => githubImportOpen ? closeGithubImport() : setGithubImportOpen(true)}>
             <Link2 aria-hidden="true" size={16} />链接导入
           </button>
-          <button type="button" className="button-secondary" onClick={() => void importSkill()} title="导入 SKILL.md 或 ZIP 文件">
+          <button type="button" className="button-secondary" disabled={githubLoading} onClick={() => void importSkill()} title="导入 SKILL.md 或 ZIP 文件">
             <Upload aria-hidden="true" size={16} />导入文件
           </button>
           <button type="button" className="button-primary" onClick={startNew}>
@@ -467,13 +517,13 @@ export function SkillsPage() {
         setUpdateTargets(null); await load(); setMessage(`已更新 ${count} 个 Skill，个人设置已保留`);
       }} />}
 
-      {githubImportOpen && <form className="skill-github-import" onSubmit={(event) => { event.preventDefault(); void importGithubSkill(); }}>
+      {githubImportOpen && <form className="skill-github-import" data-save-pending={githubSaving || undefined} onSubmit={(event) => { event.preventDefault(); void importGithubSkill(); }}>
         <Link2 aria-hidden="true" size={16} />
-        <label><span className="sr-only">GitHub Skill 链接</span><input autoFocus type="url" value={githubUrl} placeholder="粘贴 GitHub 仓库、目录或 SKILL.md 链接" onChange={(event) => setGithubUrl(event.target.value)} /></label>
-        <button type="submit" className="button-primary" disabled={!githubUrl.trim() || githubLoading}>{githubLoading ? "正在读取" : "读取并导入"}</button>
-        <button type="button" className="icon-button" aria-label="关闭链接导入" onClick={() => { setGithubImportOpen(false); setGithubUrl(""); }}><X aria-hidden="true" size={16} /></button>
+        <label><span className="sr-only">GitHub Skill 链接</span><input autoFocus type="url" disabled={githubLoading} value={githubUrl} placeholder="粘贴 GitHub 仓库、目录或 SKILL.md 链接" onChange={(event) => setGithubUrl(event.target.value)} /></label>
+        <button type="submit" className="button-primary" disabled={!githubUrl.trim() || githubLoading}>{githubStep ? githubSteps[githubStep] : "读取并导入"}</button>
+        <button type="button" className="icon-button" aria-label="关闭链接导入" disabled={githubSaving} onClick={closeGithubImport}><X aria-hidden="true" size={16} /></button>
         <label className="skill-import-ai"><input type="checkbox" checked={useAiTags} onChange={(event) => setUseAiTags(event.target.checked)} disabled={githubLoading} />
-          使用 AI 推荐标签，将名称、简介、正文片段和已有标签发送给 AI 服务商
+          使用 AI 推荐标签，发送技能名称、简介、正文片段和本地技能库标签前会请你确认。
         </label>
       </form>}
 
@@ -501,7 +551,7 @@ export function SkillsPage() {
       {!readFailed && status !== "loading" && totalVisible === 0 && <div className="skill-empty-state">
         <FileCode2 aria-hidden="true" size={26} />
         <h2>{filtering ? "没有符合条件的 Skill" : "技能库还是空的"}</h2>
-        {!filtering && <div><button type="button" className="button-secondary" onClick={() => void importSkill()} title="导入 SKILL.md 或 ZIP 文件"><Upload aria-hidden="true" size={15} />导入 Skill</button><button type="button" className="button-primary" onClick={startNew}><Plus aria-hidden="true" size={15} />新建 Skill</button></div>}
+        {!filtering && <div><button type="button" className="button-secondary" disabled={githubLoading} onClick={() => void importSkill()} title="导入 SKILL.md 或 ZIP 文件"><Upload aria-hidden="true" size={15} />导入 Skill</button><button type="button" className="button-primary" onClick={startNew}><Plus aria-hidden="true" size={15} />新建 Skill</button></div>}
       </div>}
       {!readFailed && status !== "loading" && totalVisible > 0 && selectedCollection && <div className="skill-card-grid">
         {visibleSkills.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}

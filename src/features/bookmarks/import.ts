@@ -41,20 +41,27 @@ export function parseBookmarkHtml(html: string): BookmarkImportPreview {
   const parseList = (list: Element, path: string[]) => {
     const entries = Array.from(list.children).flatMap((child) =>
       child.tagName.toLowerCase() === "p" ? Array.from(child.children) : [child]);
-    for (let index = 0; index < entries.length; index += 1) {
-      const entry = entries[index];
-      if (entry.tagName.toLowerCase() !== "dt") continue;
-      const folder = directChild(entry, "h3");
-      const anchor = directChild(entry, "a");
-      if (anchor) addBookmark(anchor, path);
-      if (!folder) continue;
-      const name = folder.textContent?.trim();
-      if (!name) continue;
-      const nextPath = [...path, name];
-      folderPaths.push(nextPath);
-      const nested = directChild(entry, "dl")
-        ?? (entries[index + 1]?.tagName.toLowerCase() === "dl" ? entries[index + 1] : null);
-      if (nested) parseList(nested, nextPath);
+    // Browsers may put a folder's list inside DT, inside its DD note, or after both.
+    // Only the next list belongs to that folder. Unnamed folders keep the parent path.
+    let pendingPath = path;
+    for (const entry of entries) {
+      if (entry.tagName === "DT") {
+        const name = directChild(entry, "h3")?.textContent?.trim();
+        pendingPath = name ? [...path, name] : path;
+        if (name) folderPaths.push(pendingPath);
+        const anchor = directChild(entry, "a");
+        if (anchor) addBookmark(anchor, path);
+      }
+      if (entry.tagName === "DL") {
+        parseList(entry, pendingPath);
+        pendingPath = path;
+      } else if (entry.tagName === "DT" || entry.tagName === "DD") {
+        for (const child of entry.children) {
+          if (child.tagName !== "DL") continue;
+          parseList(child, pendingPath);
+          pendingPath = path;
+        }
+      }
     }
   };
 

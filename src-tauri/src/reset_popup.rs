@@ -7,7 +7,7 @@ const WIDTH: f64 = 368.0;
 const HEIGHT: f64 = 134.0;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 tauri_nspanel::tauri_panel! {
     panel!(ResetNoticePanel {
         config: {
@@ -18,7 +18,7 @@ tauri_nspanel::tauri_panel! {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 fn present(window: &WebviewWindow) -> Result<(), String> {
     use tauri_nspanel::{objc2_app_kit::NSWindowStyleMask, CollectionBehavior, WebviewWindowExt};
     let panel = window
@@ -40,6 +40,43 @@ fn present(window: &WebviewWindow) -> Result<(), String> {
     panel.set_transparent(true);
     panel.set_corner_radius(12.0);
     panel.order_front_regardless();
+    Ok(())
+}
+
+#[cfg(all(target_os = "macos", feature = "mas-preflight"))]
+fn present(window: &WebviewWindow) -> Result<(), String> {
+    // Use only the AppKit bindings. Converting to a panel and then changing
+    // the activation style makes the panel plugin send a private selector.
+    use tauri_nspanel::objc2_app_kit::{
+        NSColor, NSPopUpMenuWindowLevel, NSWindow, NSWindowCollectionBehavior as Behavior,
+    };
+
+    let handle = window.ns_window().map_err(|_| "无法定位提醒窗口")?;
+    // SAFETY: Tauri owns this NSWindow. We borrow it only while presenting
+    // this live WebviewWindow on the main thread.
+    let native = unsafe { handle.cast::<NSWindow>().as_ref() }.ok_or("提醒窗口已关闭")?;
+    if native.canBecomeKeyWindow() || native.canBecomeMainWindow() {
+        return Err("无法以非聚焦方式显示提醒窗口".into());
+    }
+    native.setHidesOnDeactivate(false);
+    native.setLevel(NSPopUpMenuWindowLevel);
+    native.setCollectionBehavior(
+        Behavior::CanJoinAllSpaces | Behavior::FullScreenAuxiliary | Behavior::Transient,
+    );
+    native.setOpaque(false);
+    native.setBackgroundColor(Some(&NSColor::clearColor()));
+    let view = native.contentView().ok_or("无法定位提醒视图")?;
+    view.setWantsLayer(true);
+    if let Some(layer) = view.layer() {
+        // SAFETY: CALayer's public setter takes CGFloat (f64 on 64-bit macOS).
+        // The transitive QuartzCore bindings do not enable its typed setter.
+        let _: () = unsafe { tauri_nspanel::objc2::msg_send![&*layer, setCornerRadius: 12.0_f64] };
+        layer.setMasksToBounds(true);
+    }
+    native.orderFrontRegardless();
+    if !native.isVisible() || native.isKeyWindow() || native.isMainWindow() {
+        return Err("无法以非聚焦方式显示提醒窗口".into());
+    }
     Ok(())
 }
 
@@ -90,7 +127,7 @@ fn position_and_present(window: &WebviewWindow) -> Result<(), String> {
 }
 
 fn destroy(window: &WebviewWindow) {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
     {
         use tauri_nspanel::ManagerExt;
         if let Ok(panel) = window.app_handle().get_webview_panel(window.label()) {

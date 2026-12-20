@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { strToU8, zipSync } from "fflate";
 import { StrictMode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { generateSkillTags, getAiServiceConfig } from "../../shared/aiService";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SkillsPage } from "./SkillsPage";
 import { SkillDetailPage } from "./SkillDetailPage";
 import { fetchGithubSkill } from "./github";
@@ -23,6 +24,130 @@ function setup(records: Skill[], route = "/skills", listSkills = vi.fn().mockRes
   return repository;
 }
 
+const service = { configured: true, displayName: "测试服务", provider: "custom" as const, baseUrl: "https://example.invalid:8443/v1", model: "sample" };
+const recipient = { name: service.displayName, endpoint: service.baseUrl };
+const source = { filename: "read.md", data: strToU8("# 读取文档"), preferredSkillPath: null };
+
+function pending<T>() {
+  let finish!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => { finish = resolve; });
+  return { promise, finish };
+}
+
+function startGithubImport(url = "https://github.com/acme/reader") {
+  fireEvent.click(screen.getByRole("button", { name: "链接导入" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /使用 AI 推荐标签/ }));
+  fireEvent.change(screen.getByLabelText("GitHub Skill 链接"), { target: { value: url } });
+  fireEvent.click(screen.getByRole("button", { name: "读取并导入" }));
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("GitHub skill consent and cancellation", () => {
+  beforeEach(() => {
+    vi.mocked(fetchGithubSkill).mockReset().mockResolvedValue(source);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(getAiServiceConfig).mockResolvedValue(service);
+    vi.mocked(generateSkillTags).mockResolvedValue({ skills: [{ id: "0", tags: ["阅读"] }] });
+  });
+
+  it.each(["关闭链接导入", "链接导入", "切换页面"])("stops after %s while GitHub is pending", async (action) => {
+    const fetch = pending<typeof source>();
+    vi.mocked(fetchGithubSkill).mockReturnValueOnce(fetch.promise);
+    const store: SkillsStore = { listSkills: vi.fn().mockResolvedValue([]), getSkill: vi.fn(), createSkill: vi.fn(), updateSkill: vi.fn(),
+      deleteSkill: vi.fn(), searchSkills: vi.fn(), updateSkillsFromSource: vi.fn() };
+    render(<MemoryRouter initialEntries={["/skills"]}><SkillsProvider repository={store}>
+      <Link to="/bookmarks">切换页面</Link>
+      <Routes><Route path="/skills" element={<SkillsPage />} /><Route path="/bookmarks" element={<h1>书签</h1>} /></Routes>
+    </SkillsProvider></MemoryRouter>);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    fireEvent.click(screen.getByRole(action === "切换页面" ? "link" : "button", { name: action }));
+    await act(async () => fetch.finish(source));
+    expect(getAiServiceConfig).not.toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(generateSkillTags).not.toHaveBeenCalled();
+    expect(store.createSkill).not.toHaveBeenCalled();
+    expect(screen.queryByText(/正在从 GitHub/)).not.toBeInTheDocument();
+  });
+
+  it("does not ask for consent after closing during service lookup", async () => {
+    const lookup = pending<typeof service>();
+    vi.mocked(getAiServiceConfig).mockReturnValueOnce(lookup.promise);
+    const store = setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    await waitFor(() => expect(getAiServiceConfig).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "关闭链接导入" }));
+    await act(async () => lookup.finish(service));
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(generateSkillTags).not.toHaveBeenCalled();
+    expect(store.createSkill).not.toHaveBeenCalled();
+  });
+
+  it("cancels before sending, allowing an explicit local-only retry", async () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
+    const store = setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
+    const message = vi.mocked(window.confirm).mock.calls[0][0];
+    expect(message).toContain("测试服务（example.invalid:8443）");
+    expect(message).toMatch(/名称.*简介.*正文.*技能库.*标签/);
+    expect(message).toMatch(/收费/);
+    expect(generateSkillTags).not.toHaveBeenCalled();
+    expect(store.createSkill).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: /使用 AI 推荐标签/ })).not.toBeChecked();
+    expect(screen.getByLabelText("GitHub Skill 链接")).toHaveValue("https://github.com/acme/reader");
+    fireEvent.click(screen.getByRole("button", { name: "读取并导入" }));
+    await waitFor(() => expect(store.createSkill).toHaveBeenCalledTimes(1));
+    expect(generateSkillTags).not.toHaveBeenCalled();
+  });
+
+  it("ignores an old AI response after closing and starting another import", async () => {
+    const tags = pending<{ skills: { id: string; tags: string[] }[] }>();
+    const next = pending<typeof source>();
+    vi.mocked(generateSkillTags).mockReturnValueOnce(tags.promise);
+    const store = setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    await waitFor(() => expect(generateSkillTags).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "关闭链接导入" }));
+    vi.mocked(fetchGithubSkill).mockReturnValueOnce(next.promise);
+    startGithubImport("https://github.com/acme/writer");
+    await act(async () => tags.finish({ skills: [{ id: "0", tags: ["过期"] }] }));
+    expect(store.createSkill).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("GitHub Skill 链接")).toHaveValue("https://github.com/acme/writer");
+    expect(screen.getByText(/正在从 GitHub/)).toBeInTheDocument();
+    await act(async () => next.finish(source));
+    expect(store.createSkill).toHaveBeenCalledTimes(1);
+    expect(store.createSkill).toHaveBeenCalledWith(expect.objectContaining({ sourceName: "https://github.com/acme/writer", tags: ["阅读"] }));
+  });
+
+  it("binds an entire collection to one approval, including saved library tags", async () => {
+    vi.mocked(fetchGithubSkill).mockResolvedValueOnce({ ...source, filename: "skills.zip", data: zipSync({
+      "reader/SKILL.md": strToU8("# Reader"), "writer/SKILL.md": strToU8("# Writer"),
+    }) });
+    const store = setup([item("existing", "local.md")]);
+    await screen.findByRole("button", { name: "打开 existing 详情" });
+    startGithubImport();
+    await waitFor(() => expect(store.createSkill).toHaveBeenCalledTimes(2));
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("2 个技能"));
+    expect(generateSkillTags).toHaveBeenCalledWith([expect.objectContaining({ id: "0" }), expect.objectContaining({ id: "1" })], ["研究"], recipient);
+  });
+
+  it("keeps the URL and explains when the confirmed recipient is rejected", async () => {
+    vi.mocked(generateSkillTags).mockRejectedValueOnce("AI 服务已变更，请重新确认");
+    const store = setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    expect(await screen.findByRole("alert")).toHaveTextContent("AI 服务已变更");
+    expect(store.createSkill).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("GitHub Skill 链接")).toHaveValue("https://github.com/acme/reader");
+  });
+});
+
 describe("skill library update entries", () => {
   it.each([true, false])("only opens a completed import when still on the original page (left: %s)", async (left) => {
     const imported = item("reader", "SKILL.md");
@@ -31,10 +156,9 @@ describe("skill library update entries", () => {
       createSkill: vi.fn().mockResolvedValue(imported.id), updateSkill: vi.fn(),
       deleteSkill: vi.fn(), searchSkills: vi.fn(), updateSkillsFromSource: vi.fn(),
     };
-    let finish!: () => void;
-    vi.mocked(fetchGithubSkill).mockReturnValueOnce(new Promise((resolve) => {
-      finish = () => resolve({ filename: "read.md", data: new TextEncoder().encode("# 读取文档"), preferredSkillPath: null });
-    }));
+    // Once the store has accepted a write, navigation cannot cancel that write.
+    const write = pending<string>();
+    vi.mocked(store.createSkill).mockReturnValueOnce(write.promise);
     const notify = vi.fn();
     window.addEventListener("fangcun:skill-import", notify);
     try {
@@ -50,13 +174,17 @@ describe("skill library update entries", () => {
       fireEvent.click(screen.getByRole("button", { name: "链接导入" }));
       fireEvent.change(screen.getByLabelText("GitHub Skill 链接"), { target: { value: "https://github.com/acme/reader" } });
       fireEvent.click(screen.getByRole("button", { name: "读取并导入" }));
+      await waitFor(() => expect(store.createSkill).toHaveBeenCalledTimes(1));
+      expect(screen.getByText(/正在保存.*技能/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "关闭链接导入" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "链接导入" })).toBeDisabled();
       if (left) {
         fireEvent.click(screen.getByRole("link", { name: "书签" }));
         const input = screen.getByLabelText("标题");
         input.focus();
         fireEvent.change(input, { target: { value: "未保存的书签" } });
       }
-      await act(async () => finish());
+      await act(async () => write.finish(imported.id));
       expect(store.createSkill).toHaveBeenCalledTimes(1);
       if (left) {
         expect(screen.getByLabelText("标题")).toHaveValue("未保存的书签");
@@ -110,9 +238,8 @@ describe("skill library update entries", () => {
   it.each([false, true])("only calls AI when selected on import (opt-in %s)", async (optIn) => {
     const store = setup([]);
     await screen.findByText("技能库还是空的");
-    vi.mocked(getAiServiceConfig).mockResolvedValue({
-      configured: true, displayName: "测试", provider: "custom", baseUrl: "", model: "",
-    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(getAiServiceConfig).mockResolvedValue(service);
     vi.mocked(generateSkillTags).mockResolvedValue({ skills: [{ id: "0", tags: ["研究"] }] });
     fireEvent.click(screen.getByRole("button", { name: "链接导入" }));
     const option = screen.getByRole("checkbox", { name: /使用 AI 推荐标签/ });
@@ -124,6 +251,8 @@ describe("skill library update entries", () => {
       tags: optIn ? ["研究"] : [],
     })));
     expect(generateSkillTags).toHaveBeenCalledTimes(optIn ? 1 : 0);
+    expect(window.confirm).toHaveBeenCalledTimes(optIn ? 1 : 0);
+    if (optIn) expect(generateSkillTags).toHaveBeenCalledWith([expect.objectContaining({ id: "0" })], [], recipient);
   });
 
   it("shows a retry action instead of the empty library on read failure", async () => {
