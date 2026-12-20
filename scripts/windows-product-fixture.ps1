@@ -38,8 +38,8 @@ function Set-FangcunText([string]$label, [string]$text) {
     Assert-FangcunText $label $text
 }
 
-# tauri-plugin-dialog 2.7.2 uses rfd 0.16.0 with common-controls-v6. TaskDialogIndirect
-# sets pszWindowTitle separately from pszContent. The UIA root name can include both.
+# Both the native close prompt and the rfd bookmark dialog use TaskDialogIndirect.
+# The window title and content are separate. The UIA root name can include both.
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -58,7 +58,7 @@ public static class FangcunTaskDialog {
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, UIntPtr size,
                                           StringBuilder text, uint flags, uint timeout, out UIntPtr result);
     public static string NativeCancelLabel(IntPtr dialog) {
-        // rfd's custom cancel ID. WM_GETTEXT can read a child of the verified preview
+        // The safe choice is ID 1001. WM_GETTEXT can read a child of the verified preview
         // process, whereas GetWindowText only retrieves the dialog caption.
         IntPtr button = GetDlgItem(dialog, 1001);
         if (button == IntPtr.Zero || !IsWindowEnabled(button) || !IsWindowVisible(button)) return "";
@@ -95,6 +95,7 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
     # Use function-local window/handle variables for the existing PrintWindow helper.
     # Restrict automation to the expected app-owned native dialog, never just send Escape.
     $parent = $handle
+    $expected = if ($captureName -ceq '13-cancel-close') { '继续编辑' } else { '取消' }
     $last = 'No visible owned popup'
     $diagnosticSaved = $false
     for ($attempt = 0; $attempt -lt 60; $attempt++) {
@@ -119,12 +120,12 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
             $null = $labels.Append($info.Name)
             $null = $labels.Append($info.HelpText)
             # Windows Server's TaskDialog exposes custom commands as UIA panes.
-            # Only rfd's cancel command can qualify, even if another pane has the same label.
+            # Only the safe command can qualify, even if another pane has the same label.
             $cancelPane = $info.ControlType.Id -eq [System.Windows.Automation.ControlType]::Pane.Id -and
                 $info.AutomationId -ceq 'CommandButton_1001'
             if ($cancelPane -or $info.ControlType.Id -eq [System.Windows.Automation.ControlType]::Button.Id) {
                 $label = $info.Name -replace '[\s\p{Cf}&]', '' -replace '\([A-Za-z]\)$', ''
-                if ($info.IsEnabled -and $label -in '取消', 'Cancel' -and
+                if ($info.IsEnabled -and $label -ceq $expected -and
                     $info.AutomationId -cnotmatch '^(CommandButton_)?(1000|1004|1008)$') {
                     $matchesCancel += $item
                 }
@@ -138,7 +139,7 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
         $foundBody = ($labels.ToString() -replace '[\s\p{Cf}]', '').Contains($body)
         $foreground = [PreviewWindow]::GetForegroundWindow() -eq $handle
         $nativeLabel = [FangcunTaskDialog]::NativeCancelLabel($handle) -replace '[\s\p{Cf}&]', '' -replace '\([A-Za-z]\)$', ''
-        $nativeCancel = $nativeLabel -in '取消', 'Cancel'
+        $nativeCancel = $nativeLabel -ceq $expected
         $last = "native=[$title] UIA=[$($window.Current.Name)] class=$($window.Current.ClassName) foreground=$foreground body=$foundBody cancel=[$nativeLabel] controls=[$($controls -join ', ')]"
         if ($title -cne $caption -or !$foundBody -or !$foreground -or $window.Current.ClassName -ne '#32770' -or
             $matchesCancel.Count -gt 1 -or ($matchesCancel.Count -eq 0 -and !$nativeCancel)) {

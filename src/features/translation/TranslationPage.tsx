@@ -47,12 +47,17 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const [text, setText] = useState("");
   const [activeDirty, setActiveDirty] = useState(false);
   // Keep a text draft separate from the source sent for screenshot translation.
-  const [heldText, setHeldText] = useState<{ text: string; dirty: boolean; origin: SourceOrigin } | null>(null);
+  const [heldText, setHeldText] = useState<{
+    text: string; dirty: boolean; origin: SourceOrigin; range: [number, number];
+  } | null>(null);
   const sourceDirty = activeDirty || !!heldText?.dirty;
   const [incoming, setIncoming] = useState<IncomingSelection | null>(null);
   const [closing, setClosing] = useState(false);
   const sourceOrigin = useRef<SourceOrigin>("empty");
   const sourceInput = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
+  const imageButton = useRef<HTMLButtonElement>(null);
+  const restoreRange = useRef<[number, number] | null>(null);
   const markInput = (filled: boolean) => {
     sourceOrigin.current = filled ? "manual" : "empty";
     setActiveDirty(filled);
@@ -88,6 +93,8 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const shortcutDetails = useRef<HTMLDetailsElement>(null);
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
+  const currentAiName = useRef("AI 精译");
+  const [requestService, setRequestService] = useState("");
   const [shortcut, setShortcut] = useState<ShortcutStatus | null>(null);
   const [changingShortcut, setChangingShortcut] = useState(false);
   const [barPrefs, setBarPrefs] = useState<SelectionBarPreferences>({ enabled: false, triggerMode: "pill", unwrapPdf: true });
@@ -133,6 +140,22 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     dirty, sourceDirty, saving: savingBackground, onSave: background.save, label: "翻译背景",
     failureHint: background.conflict ? "其他窗口已经修改背景。请继续编辑，核对两个版本后再保存。" : undefined,
   });
+  const confirmingLeave = Boolean(leaveDialog);
+  const wasConfirmingLeave = useRef(false);
+  useEffect(() => {
+    const resume = wasConfirmingLeave.current && !confirmingLeave;
+    wasConfirmingLeave.current = confirmingLeave;
+    if (closing || confirmingLeave) return;
+    if (resume && dirty && backgroundPanel.current?.open) {
+      backgroundPanel.current.querySelector("textarea")?.focus();
+    } else if (resume && image) {
+      imageButton.current?.focus();
+    } else if (!image && (resume || restoreRange.current)) {
+      sourceInput.current?.focus();
+      if (restoreRange.current) sourceInput.current?.setSelectionRange(...restoreRange.current);
+      restoreRange.current = null;
+    }
+  }, [closing, confirmingLeave, dirty, image]);
 
   const stop = useCallback(() => {
     generation.current += 1;
@@ -144,6 +167,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
 
   const translate = useCallback(async (source: string, language: TranslationTarget, activeEngine: TranslationEngine, screenshot?: string, dictionary = false) => {
     stop();
+    setRequestService("");
     setDictionaryResult(dictionary);
     setCopied(false);
     setOutput("");
@@ -157,6 +181,9 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       return;
     }
     const useFast = !screenshot && activeEngine === "fast";
+    // A late preference refresh can change the next recipient while this
+    // request is streaming. Keep its original service label with the result.
+    setRequestService(useFast ? "有道" : currentAiName.current);
     const current = generation.current;
     setBusy(true);
     setMessage(useFast ? "正在极速翻译…" : "正在连接翻译服务…");
@@ -190,7 +217,11 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
 
   useEffect(() => {
     let alive = true;
-    const refresh = () => { void getAiServiceConfig().then((value) => { if (alive) setConfig(value); })
+    const refresh = () => { void getAiServiceConfig().then((value) => {
+      if (!alive) return;
+      currentAiName.current = value.configured ? value.displayName : "AI 精译";
+      setConfig(value);
+    })
       .catch((e) => { if (alive) setError(messageOf(e)); });
     };
     refresh();
@@ -286,7 +317,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   useEffect(() => {
     if (!popup) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing.current) return;
       if (event.repeat) { event.preventDefault(); return; }
       if (document.querySelector("dialog[open]")) return;
       event.preventDefault();
@@ -336,6 +367,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const clear = async (restoreText = false) => {
     if (!restoreText && sourceDirty && !await approveReplacement(`确定清空${draftLabel}？`)) return;
     const restored = restoreText ? heldText : null;
+    if (restoreText) restoreRange.current = restored?.range ?? [0, 0];
     sourceOrigin.current = restored?.origin ?? "empty";
     setActiveDirty(restored?.dirty ?? false);
     setText(restored?.text ?? "");
@@ -357,7 +389,12 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       if (current !== sourceGeneration.current) return;
       sourceGeneration.current++;
       setImageLoading(false);
-      if (text) setHeldText({ text, dirty: activeDirty, origin: sourceOrigin.current });
+      const input = sourceInput.current;
+      if (text) setHeldText({
+        text, dirty: activeDirty, origin: sourceOrigin.current,
+        range: [input?.selectionStart ?? text.length, input?.selectionEnd ?? text.length],
+      });
+      composing.current = false;
       markInput(true); setImage(data); setText("");
       setMessage(text || heldText ? "移除截图可恢复原文" : "");
     } catch (e) {
@@ -449,6 +486,17 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const run = () => { if (canTranslate) void translate(text, target, engine, image || undefined); };
   const aiRecipient = config?.configured ? config.displayName : "AI 服务商";
   const backgroundSuffix = savedBackground?.trim() ? "和翻译背景" : "";
+  const fastText = !image && engine === "fast";
+  const subject = fastText ? "原文" : (image ? "截图" : "原文") + backgroundSuffix;
+  const nextService = fastText ? "有道" : aiRecipient;
+  const sending = fastText ? "原文会发给有道，不附带翻译背景。" : `${subject}会发给 ${aiRecipient}。`;
+  let disclosure = image ? needsConfig ? "截图尚未发送。" : "点击翻译后，" + sending : sending;
+  if (requestService && (output || busy)) {
+    const current = requestService === "有道" ? "本次使用有道。" : `本次使用 ${requestService}。`;
+    disclosure = current + (needsConfig ? "下次翻译前请先配置 AI 服务。"
+      : nextService !== requestService ? "下次翻译时，" + sending
+      : fastText ? "仅使用原文，不附带翻译背景。" : `再次翻译会发送${subject}。`);
+  }
   const selectionRecipient = engine === "fast" ? "选中文字会发给有道" : `选中文字${backgroundSuffix}会发给 ${aiRecipient}`;
   const instantHint = barPrefs.enabled || barPrefs.triggerMode === "instant";
   const outputPlaceholder = needsConfig && text.trim() && !popup
@@ -534,10 +582,19 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
                 )}
               </div>
             </header>
-            {image ? <div className="translation-image-preview"><button className="translation-image-open" aria-label="放大核对截图" onClick={() => setImageViewer(true)}><img src={image} alt="待翻译截图" /></button><div className="translation-copy-actions"><button className="button-secondary" onClick={() => setImageViewer(true)}>放大核对</button><button className="dictionary-clear" onClick={() => void clear(true)}>移除截图，改用文本</button></div></div> : <textarea ref={sourceInput} id="translation-source" value={text} placeholder="输入或粘贴原文" spellCheck={false}
+            {image ? <div className="translation-image-preview"><button ref={imageButton} className="translation-image-open" aria-label="放大核对截图" onClick={() => setImageViewer(true)}><img src={image} alt="待翻译截图" /></button><div className="translation-copy-actions"><button className="button-secondary" onClick={() => setImageViewer(true)}>放大核对</button><button className="dictionary-clear" onClick={() => void clear(true)}>移除截图，改用文本</button></div></div> : <textarea ref={sourceInput} id="translation-source" value={text} placeholder="输入或粘贴原文" spellCheck={false}
               onSelect={(event) => { const input = event.currentTarget; const value = input.value.slice(input.selectionStart, input.selectionEnd).trim(); if (!popup && value && value.length <= 120) setSelection({ term: value, context: input.value.slice(Math.max(0, input.selectionStart - 800), input.selectionEnd + 800).slice(0, 2000) }); }}
               onChange={(event) => { stop(); setSelection(null); setShowSource(false); sourceGeneration.current += 1; setImageLoading(false); markInput(!!event.target.value); setText(event.target.value); setOutput(""); setMessage(""); setError(""); setCopied(false); }}
-              onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); run(); } }} />}
+              onCompositionStart={() => { composing.current = true; }}
+              onCompositionEnd={() => { composing.current = false; }}
+              onBlur={() => { composing.current = false; }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.defaultPrevented) return;
+                // WebKit may report only 229 on the final IME commitment key.
+                if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                if (!event.repeat) run();
+              }} />}
             <footer className="translation-source-footer">
               <div className="translation-source-meta">
                 {text && <span>{[...text].length} / 8000</span>}
@@ -593,10 +650,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
         </div>
         <p className="translation-privacy translation-recipient">
           <Globe size={15} aria-hidden="true" />
-          {image
-            ? needsConfig ? "截图尚未发送。" : `点击翻译后，截图${backgroundSuffix}会发给 ${aiRecipient}。方寸不保存截图历史。`
-            : engine === "fast" ? "原文会发给有道，不附带翻译背景。"
-              : `原文${backgroundSuffix}会发给 ${aiRecipient}。`}
+          {disclosure + (image && !needsConfig ? "方寸不保存截图历史。" : "")}
         </p>
       </div>
 

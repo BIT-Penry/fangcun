@@ -473,6 +473,51 @@ describe("arXiv subscriptions", () => {
     expect(await screen.findByText("近 7 天无相关论文")).toBeVisible();
   });
 
+  it.each([
+    ["HTML 错误页", "<html><body>temporarily unavailable</body></html>"],
+    ["空响应", ""],
+    ["空 feed 缺少结果数", "<feed/>"],
+    ["XML 被截断", feed(entry(2)).slice(0, -9)],
+    ["有结果数却缺少记录", feed().replace(">0<", ">2<")],
+    ["结果数为零却有记录", feed(entry(2)).replace(">1<", ">0<")],
+    ["错误页中的零值", "<feed><error><totalResults>0</totalResults></error></feed>"],
+    ["完整检索缺少摘要", feed(entry(2).replace(/<summary>[\s\S]*?<\/summary>/, ""))],
+    ["arXiv 错误条目", feed(entry(2).replace("/abs/2512.00312v2", "/api/errors#invalid_query"))],
+  ])("HTTP 200 但%s时保留本地论文与已读状态，允许重试", async (_, xml) => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7, keywords: "navigation" }]));
+    vi.mocked(invoke).mockResolvedValueOnce(feed(entry(1))).mockResolvedValueOnce(xml).mockResolvedValueOnce(feed(entry(2)));
+    renderTracker();
+    await userEvent.click(await screen.findByText(title));
+    const saved = readCache(readTopics());
+    expect(saved.read).toEqual(["2512.00312v1"]);
+    await userEvent.click(button("刷新论文"));
+    expect(screen.getByRole("alert")).toHaveTextContent(/arXiv.*保留上次结果/);
+    expect(screen.getByText(title)).toBeVisible();
+    expect(readCache(readTopics())).toEqual(saved);
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+    await userEvent.click(button("重试"));
+    expect(await screen.findByText("修订 v2")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("1");
+  });
+
+  it("空日刊只合并缓存，明确的零条完整检索才更新为无匹配", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7, keywords: "navigation" }]));
+    vi.mocked(invoke).mockResolvedValueOnce(feed(entry(1))).mockResolvedValueOnce(daily()).mockResolvedValueOnce(feed());
+    renderTracker();
+    await userEvent.click(await screen.findByText(title));
+    await userEvent.click(button("刷新论文"));
+    expect(screen.getByText(/部分结果/)).toBeVisible();
+    expect(screen.getByText(title)).toBeVisible();
+    expect(readCache(readTopics()).feeds.one.papers).toHaveLength(1);
+    await userEvent.click(button("重试完整检索"));
+    expect(await screen.findByText("近 7 天无精确匹配")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(title)).toBeNull();
+    expect(readCache(readTopics()).feeds.one.papers).toEqual([]);
+    expect(readCache(readTopics()).read).toEqual(["2512.00312v1"]);
+  });
+
   it("ranks title matches before newer abstract-only suggestions and caches the ranking", async () => {
     localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 14 }]));
     const recent = entry(1).replace("Navigation &amp; Mapping", "Aerial tasks").replace("We study", "UAV");

@@ -259,3 +259,76 @@ it("从单条提醒进入对应平台的具体公告，包括第二页", async (
   expect(screen.getByRole("article", { name: "公告详情" })).toHaveTextContent("合成公告30");
   expect(screen.getByRole("button", { name: /合成公告30/ })).toHaveAttribute("aria-pressed", "true");
 });
+
+it("同一条公告由预告变为完成时只提醒一次，不会被迟到的预告改回", async () => {
+  const user = await start();
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  await user.click(screen.getByRole("button", { name: "提醒设置" }));
+  emit("notice", [scheduled]);
+  emit("status", { ...status, events: [status.events[3], done] });
+  emit("notice", [done, scheduled]);
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  const popup = await screen.findByRole("dialog");
+  expect(popup).toHaveTextContent("重置已完成");
+  expect(popup).not.toHaveTextContent("重置预告");
+  expect(within(popup).getAllByText(/Codex/)).toHaveLength(1);
+  await user.click(within(popup).getByRole("button", { name: "查看记录" }));
+  expect(screen.getByRole("article")).not.toHaveTextContent("上一次 Codex");
+});
+
+it("查看不在缓存中的排队公告会明确告知，避免把其他记录当作原公告", async () => {
+  const user = await start();
+  emit("notice", [done]);
+  emit("status", { ...status, events: [status.events[3]] });
+  await user.click(await screen.findByRole("button", { name: "查看记录" }));
+  expect(await screen.findByText(/该公告已不在记录中/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("键盘选中的记录移出缓存时，焦点跟随新的选中项", async () => {
+  const user = await start();
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  await user.click(screen.getByRole("button", { name: /上一次 Codex/ }));
+  emit("status", { ...status, events: [scheduled] });
+  expect(screen.getByRole("button", { name: /重置预告/ })).toHaveFocus();
+});
+
+it("关闭自动检查遇到写入错误时说明重启风险，重试保存无需重新开启", async () => {
+  const user = await start();
+  const failed = { ...status, enabled: false, storageError: "无法保存重置提醒设置和缓存" };
+  emit("status", failed);
+  const link = screen.getByRole("link", { name: /额度重置提醒/ });
+  expect(link).toHaveTextContent("设置未保存");
+  await user.click(link);
+  await user.click(screen.getByRole("button", { name: "提醒设置" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("alert")).toHaveTextContent(/仅本次运行生效.*重启后.*联网/);
+  vi.mocked(invoke).mockClear();
+  await user.click(dialog.getByRole("button", { name: "重试保存" }));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("reset_alerts", { request: { action: "configure", enabled: false, muted: [] } });
+  emit("status", { ...failed, storageError: null });
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(dialog.getByRole("switch", { name: "自动检查" })).toHaveAttribute("aria-checked", "false");
+});
+
+it("无法读取既有缓存时不提供覆盖写入的重试按钮", async () => {
+  const user = await start();
+  emit("status", { ...status, enabled: false, events: [], storageError: "提醒缓存损坏", cacheReadFailed: true });
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  expect(screen.getByRole("alert")).toHaveTextContent("提醒缓存损坏");
+  expect(screen.queryByRole("button", { name: "重试保存" })).toBeNull();
+});
+
+it("到达预计时间后，不刷新也能同步更新列表和详情", async () => {
+  const user = await start();
+  const soon = { ...scheduled, forecastAt: new Date(Date.now() + 15_000).toISOString() };
+  emit("status", { ...status, enabled: false, events: [soon] });
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  vi.useFakeTimers();
+  try {
+    emit("status", { ...status, enabled: false, events: [{ ...soon, forecastAt: new Date(Date.now() + 10_000).toISOString() }] });
+    act(() => { vi.advanceTimersByTime(31_000); });
+    expect(screen.getByRole("button", { name: /重置预告/ })).toHaveTextContent("待确认");
+    expect(screen.getByRole("article")).toHaveTextContent("等待公告确认");
+  } finally { vi.useRealTimers(); }
+});

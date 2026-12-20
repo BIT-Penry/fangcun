@@ -187,6 +187,40 @@ mod tests {
         assert_eq!(retry_delay("Wed, 21 Oct 2015 07:28:00 GMT"), Some(0));
     }
 
+    // An arXiv error entry can echo the query. Log only fixed labels, sizes
+    // and structure hints, never the response text or request URL.
+    fn response_summary(xml: &str) -> String {
+        let matches = |pattern: &str| regex::Regex::new(pattern).unwrap().is_match(xml);
+        format!(
+            "bytes={} feed={} html={} entry={} daily={} zero_results={} error_entry={} abs={} summary={} updated={}",
+            xml.len(),
+            matches(r"^\s*(?:<\?xml[^>]*>\s*)?<(?:[\w.-]+:)?feed\b"),
+            matches(r"(?i)^\s*(?:<!doctype\s+html[^>]*>\s*)?<html\b"),
+            matches(r"<(?:[\w.-]+:)?entry\b"),
+            xml.contains("rss.arxiv.org/atom/") || xml.contains("oai:arXiv.org:"),
+            matches(r"<(?:[\w.-]+:)?totalResults(?:\s[^>]*)?>\s*0\s*</"),
+            xml.contains("arxiv.org/api/errors"),
+            xml.contains("/abs/"),
+            xml.contains("<summary"),
+            xml.contains("<updated>"),
+        )
+    }
+
+    #[test]
+    fn diagnostics_distinguish_empty_and_error_feeds_without_echoing_content() {
+        let empty = response_summary(
+            r#"<?xml version="1.0"?><feed><os:totalResults xmlns:os="test">0</os:totalResults></feed>"#,
+        );
+        assert!(empty.contains("feed=true html=false entry=false"));
+        assert!(empty.contains("zero_results=true error_entry=false"));
+        let error = response_summary(
+            "<feed><entry><id>https://arxiv.org/api/errors#private-query</id><summary>private-value</summary></entry></feed>",
+        );
+        assert!(error.contains("error_entry=true abs=false summary=true updated=false"));
+        assert!(!error.contains("private"));
+        assert!(response_summary("<!DOCTYPE html><html/>").contains("html=true"));
+    }
+
     #[test]
     #[ignore = "requires network"]
     fn live_arxiv() {
@@ -195,7 +229,10 @@ mod tests {
             Some(vec!["cs.RO".into(), "cs.AI".into(), "cs.CV".into()]),
         ))
         .unwrap();
-        println!("daily feed: {}", xml.contains("oai:arXiv.org:"));
-        assert!(xml.contains("/abs/") && xml.contains("<summary") && xml.contains("<updated>"));
+        assert!(
+            xml.contains("/abs/") && xml.contains("<summary") && xml.contains("<updated>"),
+            "{}",
+            response_summary(&xml)
+        );
     }
 }

@@ -37,8 +37,14 @@ function Invoke-FangcunControl([string]$name) {
         $pattern.Invoke()
     } elseif ($element.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$pattern)) {
         $pattern.Toggle()
+    } elseif ($name -like '更多操作 *' -and $element.TryGetCurrentPattern([ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+        # WebView2 may expose an aria-expanded menu trigger only as ExpandCollapse.
+        $state = $pattern.Current.ExpandCollapseState
+        if ($state -ne [ExpandCollapseState]::Collapsed) { throw "Expected a closed menu: $name ($state)" }
+        $pattern.Expand()
     } else {
-        throw "Cannot activate control: $name"
+        $available = ($element.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
+        throw "Cannot activate control: $name ($available)"
     }
 }
 

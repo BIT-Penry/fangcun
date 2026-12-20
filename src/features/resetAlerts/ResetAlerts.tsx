@@ -37,6 +37,7 @@ type Status = Preferences & {
   busy: boolean;
   error: string | null;
   storageError: string | null;
+  cacheReadFailed?: boolean;
 };
 type Request = { action: "start" | "refresh" | "testDesktop" } | ({ action: "configure" } & Preferences);
 
@@ -68,7 +69,7 @@ export function dateLabel(value: string | number, withTime = true) {
 export function forecast(item: ResetEvent, compact = false) {
   if (item.stage !== "scheduled") return "";
   if (!item.forecastAt) return "时间待定";
-  if (Date.parse(item.forecastAt) < Date.now()) return compact ? "待确认" : "预计时间已过，待确认";
+  if (Date.parse(item.forecastAt) <= Date.now()) return compact ? "待确认" : "预计时间已过，待确认";
   return (compact ? "" : "预计 ") + dateLabel(item.forecastAt) + forecastBound(item);
 }
 
@@ -76,10 +77,37 @@ export function forecastBound(item: ResetEvent) {
   return item.forecastBound === "before" ? " 前" : item.forecastBound === "after" ? " 后" : "";
 }
 
+// Wake at the next deadline. Only the detail view needs countdown ticks.
+export function useForecastClock(events: ResetEvent[], countdown = false) {
+  const [revision, tick] = useState(0);
+  const now = Date.now();
+  let next = Infinity;
+  for (const event of events) {
+    if (event.stage !== "scheduled" || !event.forecastAt) continue;
+    const time = Date.parse(event.forecastAt);
+    if (time > now && time < next) next = time;
+  }
+  useEffect(() => {
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => tick(value => value + 1),
+      Math.min(Math.max(0, next - Date.now()), countdown ? 30_000 : 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [next, countdown, revision]);
+}
+
 const editing = '[data-unsaved="true"], [data-save-pending="true"], [role="dialog"], dialog[open]';
 
 function audible(items: ResetEvent[], state: Preferences) {
   return state.enabled ? items.filter(item => !state.muted.includes(item.tool)) : [];
+}
+
+function mergeNotices(items: ResetEvent[]) {
+  const byKey = new Map<string, ResetEvent>();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (item.stage !== "scheduled" || byKey.get(key)?.stage !== "completed") byKey.set(key, item);
+  }
+  return [...byKey.values()];
 }
 
 export function ResetAlerts({ children }: { children: ReactNode }) {
@@ -132,12 +160,14 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
           setPending(old => {
             if (!old?.length) return old;
             const remaining = audible(old, payload);
-            return remaining.length ? remaining : null;
+            if (!remaining.length) return null;
+            const keys = new Set(remaining.map(keyOf));
+            return mergeNotices([...remaining, ...payload.events.filter(item => keys.has(keyOf(item)))]);
           });
         }, target),
         listen<ResetEvent[]>("reset-alerts-notice", ({ payload }) => {
           const incoming = audible(payload, latestPreferences.current);
-          if (incoming.length) setPending(old => [...(old ?? []), ...incoming]);
+          if (incoming.length) setPending(old => mergeNotices([...(old ?? []), ...incoming]));
         }, target),
         listen<string | null>("reset-alerts-open", ({ payload }) => setOpenRequested({ key: payload || undefined }), target),
         listen<string>("reset-alerts-hint", ({ payload }) => setNotice(payload), target),
@@ -176,15 +206,16 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
 
   return <Context.Provider value={{ state, run, configuring, configError, test: () => setPending([]) }}>
     {children}
-    {pending && !configuring && <ResetDialog items={pending} close={() => setPending(null)} />}
+    {pending && !configuring && <ResetDialog items={pending} close={() => setPending(null)}
+      view={() => setOpenRequested({ key: pending.length === 1 ? keyOf(pending[0]) : undefined })} />}
     {notice && <div className="app-notice" role="status">{notice}</div>}
   </Context.Provider>;
 }
 
-function ResetDialog({ items, close }: { items: ResetEvent[]; close: () => void }) {
+function ResetDialog({ items, close, view }: { items: ResetEvent[]; close: () => void; view: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const { run } = useResetAlerts();
-  const navigate = useNavigate();
+  useForecastClock(items);
   const test = items.length === 0;
 
   useEffect(() => {
@@ -214,7 +245,7 @@ function ResetDialog({ items, close }: { items: ResetEvent[]; close: () => void 
       {test ? <button className="button-primary" onClick={() => { close(); run({ action: "testDesktop" }); }}>测试桌面浮窗</button>
         : <button className="button-primary" onClick={() => {
           close();
-          navigate(noticePath(items.length === 1 ? items[0] : undefined));
+          view();
         }}>查看记录</button>}
     </footer>
   </dialog>;
@@ -232,8 +263,10 @@ function platformPath(tool: Platform) {
 }
 
 export function HomeResetSummary() {
-  const { events, checkedAt, busy, error, enabled, muted, storageError } = useContext(Context)?.state ?? initial;
-  const status = error || storageError ? (events.length ? "仅缓存" : "检查失败")
+  const { events, checkedAt, busy, error, enabled, muted, storageError, cacheReadFailed } = useContext(Context)?.state ?? initial;
+  useForecastClock(events);
+  const status = storageError ? (cacheReadFailed ? "读取设置失败" : "设置未保存")
+    : error ? (events.length ? "仅缓存" : "检查失败")
     : !enabled ? (checkedAt ? "已暂停" : "设置提醒")
     : !checkedAt ? (busy ? "检查中…" : "待检查")
     : muted.length === tools.length ? "仅同步 · 全部静音"

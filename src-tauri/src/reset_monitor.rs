@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
+    path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -50,17 +51,31 @@ impl Cache {
             .ok_or_else(|| "提醒缓存损坏，已暂停自动检查，请重新开启".into())
     }
 
-    fn save(&self, app: &AppHandle) -> Result<(), String> {
+    fn save(&self, app: &AppHandle, preserve_old: bool) -> Result<(), String> {
         let dir = app
             .path()
             .app_config_dir()
             .map_err(|_| "无法读取提醒设置目录")?;
+        self.save_in(&dir, preserve_old)
+    }
+
+    fn save_in(&self, dir: &Path, preserve_old: bool) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|_| "无法生成提醒缓存")?;
         let tmp = dir.join("reset-alerts.json.tmp");
-        fs::create_dir_all(&dir)
+        let file = dir.join(CACHE);
+        fs::create_dir_all(dir)
             .and_then(|_| fs::write(&tmp, bytes))
-            .and_then(|_| fs::rename(&tmp, dir.join(CACHE)))
-            .map_err(|_| "无法保存重置提醒设置和缓存，重启后可能重复提醒".to_string())
+            .map_err(|_| "无法保存重置提醒设置和缓存")?;
+        if preserve_old {
+            // Do not replace a cache we could not read without a recovery copy.
+            let backup = dir.join(format!("reset-alerts-recovery-{}.json", now_secs()));
+            if let Err(error) = fs::hard_link(&file, backup) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err("无法保留原有提醒缓存，未覆盖原文件".into());
+                }
+            }
+        }
+        fs::rename(&tmp, file).map_err(|_| "无法保存重置提醒设置和缓存".to_string())
     }
 
     // Keep known IDs across partial responses. A stale replica must not undo a completion.
@@ -117,6 +132,7 @@ struct Status {
     busy: bool,
     error: Option<String>,
     storage_error: Option<String>,
+    cache_read_failed: bool,
     #[serde(skip)]
     started: bool,
     #[serde(skip)]
@@ -244,7 +260,10 @@ async fn check(app: &AppHandle, manual: bool) -> Result<(), String> {
     match result {
         Ok(items) => {
             fresh = status.cache.merge(items, now_secs());
-            status.storage_error = status.cache.save(app).err();
+            // A one-time refresh does not authorize replacing unreadable settings.
+            if !status.cache_read_failed {
+                status.storage_error = status.cache.save(app, false).err();
+            }
             status.error = None;
         }
         Err(FetchError::Backoff { status: code, .. }) => {
@@ -298,6 +317,7 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
                 Err(reason) => {
                     status.cache.enabled = false;
                     status.storage_error = Some(reason);
+                    status.cache_read_failed = true;
                 }
             }
             report(app, &status)?;
@@ -327,7 +347,10 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
             let resume = enabled && !status.cache.enabled;
             status.cache.enabled = enabled;
             status.cache.muted = muted;
-            status.storage_error = status.cache.save(app).err();
+            status.storage_error = status.cache.save(app, status.cache_read_failed).err();
+            if status.storage_error.is_none() {
+                status.cache_read_failed = false;
+            }
             report(app, &status)?;
             drop(status);
             if resume {
@@ -349,6 +372,48 @@ mod tests {
     use super::*;
 
     const START: u64 = 1_767_225_600; // 2026-01-01T00:00:00Z
+
+    #[test]
+    fn failed_write_preserves_the_last_file_and_retry_keeps_checks_off() {
+        let dir = std::env::temp_dir().join(format!(
+            "fangcun-reset-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join(CACHE);
+        let tmp = dir.join("reset-alerts.json.tmp");
+        let mut cache = Cache {
+            enabled: true,
+            ..Cache::default()
+        };
+        cache.save_in(&dir, false).unwrap();
+        let before = fs::read(&file).unwrap();
+        fs::create_dir(&tmp).unwrap();
+        cache.enabled = false;
+        assert!(cache.save_in(&dir, false).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+        fs::remove_dir(&tmp).unwrap();
+        cache.save_in(&dir, false).unwrap();
+        let reopened: Cache = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert!(!reopened.enabled);
+        fs::write(&file, b"incomplete").unwrap();
+        cache.save_in(&dir, true).unwrap();
+        let recovery = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("reset-alerts-recovery-")
+            })
+            .unwrap();
+        assert_eq!(fs::read(recovery.path()).unwrap(), b"incomplete");
+        fs::remove_file(recovery.path()).unwrap();
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn auto_checks_are_opt_in_and_saved_choices_and_cache_shape_are_preserved() {

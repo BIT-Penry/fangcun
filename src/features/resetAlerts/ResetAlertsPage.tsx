@@ -8,13 +8,26 @@ import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvide
 import { openExternalUrl } from "../../shared/openExternal";
 import { ToolPage } from "../tools/ToolPage";
 import {
-  dateLabel, forecast, forecastBound, keyOf, kind, PlatformMark, platforms, tools, useResetAlerts, type ResetEvent,
+  dateLabel, forecast, forecastBound, keyOf, kind, PlatformMark, platforms, tools, useForecastClock, useResetAlerts, type ResetEvent,
 } from "./ResetAlerts";
 
 const source = "https://airesetalert.com/";
 
+function SettingsError() {
+  const { state: { storageError, cacheReadFailed, enabled, muted }, run, configuring, configError } = useResetAlerts();
+  if (!storageError && !configError) return null;
+  const retry = storageError && !cacheReadFailed;
+  return <div className="reset-error" role="alert">
+    {configError || storageError}
+    {retry && <>。当前设置仅本次运行生效，重启后可能按旧设置联网或弹窗。
+      <button type="button" className="reset-link" disabled={configuring}
+        onClick={() => run({ action: "configure", enabled, muted })}>{configuring ? "正在保存…" : "重试保存"}</button>
+    </>}
+  </div>;
+}
+
 function ReminderSettings({ close }: { close: () => void }) {
-  const { state: { enabled, muted, storageError }, run, configuring, configError } = useResetAlerts();
+  const { state: { enabled, muted }, run, configuring } = useResetAlerts();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -44,7 +57,7 @@ function ReminderSettings({ close }: { close: () => void }) {
     <p role="status">{configuring ? "正在保存提醒设置…" : !enabled ? "自动检查和弹窗已暂停。你仍可手动刷新公告。"
       : muted.length === tools.length ? "所有平台已静音。方寸仅同步最新公告，不再弹窗。"
       : "已开启弹窗的平台有新公告时会在方寸内提醒。切到其他应用时，桌面浮窗会显示 15 秒。"}</p>
-    {(configError || storageError) && <p role="alert">{configError || storageError}</p>}
+    <SettingsError />
     <footer><button className="button-primary" onClick={close}>完成</button></footer>
   </dialog>;
 }
@@ -56,13 +69,7 @@ function EventDetail({ item, open }: { item: ResetEvent; open: (url: string) => 
   const when = pending ? item.forecastAt : item.completedAt;
   const time = when ? new Date(when) : null;
   const Icon = pending ? CalendarClock : card ? Ticket : CircleCheck;
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!pending || !when) return;
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [pending, when]);
-  const minutes = time ? Math.ceil((time.getTime() - now) / 60_000) : 0;
+  const minutes = time ? Math.ceil((time.getTime() - Date.now()) / 60_000) : 0;
   const hours = Math.floor(minutes / 60);
   const horizon = minutes > 0
     ? "距预计时间约 " + (hours ? hours + " 小时" : "") + (minutes % 60 ? " " + (minutes % 60) + " 分钟" : "")
@@ -106,8 +113,8 @@ function EventDetail({ item, open }: { item: ResetEvent; open: (url: string) => 
 }
 
 export function ResetAlertsPage() {
-  const { state, run, test, configuring, configError } = useResetAlerts();
-  const { checkedAt, enabled, muted, busy, error, storageError, events } = state;
+  const { state, run, test, configuring } = useResetAlerts();
+  const { checkedAt, enabled, muted, busy, error, events } = state;
   const { preference } = useBrowserPreference();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -125,11 +132,13 @@ export function ResetAlertsPage() {
   const [selection, setSelection] = useState("");
   const [limit, setLimit] = useState(24);
   const list = useRef<HTMLDivElement>(null);
+  const focusedRow = useRef<HTMLButtonElement | null>(null);
   const filtered = events.filter(item => (!platform || item.tool === platform) && (!type || item.type === type));
   const scheduled = filtered.filter(item => item.stage === "scheduled").length;
   const requestedEvent = platform && params.get("event") ? platform + ":" + params.get("event") : "";
   const selectedIndex = Math.max(0, filtered.findIndex(item => keyOf(item) === (selection || requestedEvent)));
   const selected = filtered[selectedIndex];
+  useForecastClock(filtered, selected?.stage === "scheduled" && !!selected.forecastAt);
   // Keep the selected keyed row mounted if a newer announcement pushes it
   // across the page boundary while the user is navigating by keyboard.
   const visible = Math.max(limit, (Math.floor(selectedIndex / 24) + 1) * 24);
@@ -155,10 +164,14 @@ export function ResetAlertsPage() {
   }, [location.key]);
   useLayoutEffect(() => {
     const row = list.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (focusedRow.current && !focusedRow.current.isConnected) {
+      focusedRow.current = null;
+      if (document.activeElement === document.body) row?.focus();
+    }
     if (row && ((requestedEvent && !selection) || row === document.activeElement)) {
       row.scrollIntoView?.({ block: "nearest" });
     }
-  }, [requestedEvent, selectedIndex, selection, events]);
+  }, [location.key, requestedEvent, selectedIndex, selection, events]);
   const last = checkedAt ? "上次同步 " + dateLabel(checkedAt * 1000) : "尚未同步";
   const automatic = enabled ? (muted.length === tools.length ? "所有平台已静音" : "每 5 分钟自动检查") : "自动检查已关闭";
   return <ToolPage id="reset-alerts" note={firstUse ? "跟踪 Codex、Gemini 和 Claude Code 的公开公告" : automatic + " · " + last} actions={
@@ -171,8 +184,7 @@ export function ResetAlertsPage() {
     </div>
   }>
     {error && <p className="reset-error" role="alert">{error}{events.length ? "，当前显示本机缓存。" : ""}</p>}
-    {storageError && <p className="reset-error" role="alert">{storageError}</p>}
-    {!settings && configError && <p className="reset-error" role="alert">{configError}</p>}
+    {!settings && <SettingsError />}
     {linkError && <p className="reset-error" role="alert">无法打开公告来源，请检查浏览器设置</p>}
     {!events.length ? <section className="reset-intro">
       <div>{tools.map(tool => <PlatformMark key={tool} tool={tool} />)}</div>
@@ -203,6 +215,8 @@ export function ResetAlertsPage() {
             const active = selected === item;
             const date = item.completedAt ?? item.announcedAt;
             return <button key={keyOf(item)} aria-pressed={active}
+              onFocus={event => { focusedRow.current = event.currentTarget; }}
+              onBlur={event => { if (event.relatedTarget) focusedRow.current = null; }}
               onClick={() => { setSelection(keyOf(item)); setLinkError(false); }}
               onKeyDown={event => {
                 const button = event.currentTarget;

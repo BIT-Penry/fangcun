@@ -66,9 +66,14 @@ function parseFeed(xml: string) {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   const feed = doc.documentElement;
   if (feed.localName !== "feed" || doc.querySelector("parsererror")) throw new Error("未能读取 arXiv 返回的论文");
-  const entries = [...feed.getElementsByTagNameNS("*", "entry")];
-  const daily = /^https?:\/\/rss\.arxiv\.org\/atom\//.test(feed.getElementsByTagNameNS("*", "id")[0]?.textContent?.trim() ?? "");
-  if (!daily && !entries.length && feed.getElementsByTagNameNS("*", "totalResults")[0]?.textContent?.trim() !== "0") {
+  // Only feed-level metadata can establish a successful empty search.
+  const children = [...feed.children];
+  const field = (name: string) => children.find(child => child.localName === name)?.textContent?.trim();
+  const entries = children.filter(child => child.localName === "entry");
+  const daily = /^https?:\/\/rss\.arxiv\.org\/atom\//.test(field("id") ?? "");
+  const total = field("totalResults");
+  const invalidTotal = total !== undefined && (!/^\d+$/.test(total) || Number(total) < entries.length);
+  if (!daily && (invalidTotal || (!entries.length && total !== "0"))) {
     throw new Error("arXiv 返回数据不完整");
   }
   const papers = entries.map((entry) => {
@@ -79,13 +84,15 @@ function parseFeed(xml: string) {
     if (!match || !validId(match[1]) || !title || !Number.isFinite(Date.parse(updated))) {
       throw new Error("arXiv 无法解析该检索，请检查订阅条件");
     }
+    const summary = value("summary");
+    if (!daily && !summary) throw new Error("arXiv 返回数据不完整");
     const authors = daily ? [...entry.getElementsByTagNameNS("*", "creator")].map((creator) => creator.textContent?.trim()).filter(Boolean)
       : [...entry.getElementsByTagNameNS("*", "author")]
       .map((author) => author.getElementsByTagNameNS("*", "name")[0]?.textContent?.trim()).filter(Boolean);
     return {
       id: match[1], version: Number(match[2] ?? 1), title, updated,
       authors: authors.join(", "),
-      summary: daily ? value("summary").replace(/^arXiv:\S+\s+Announce Type:\s*\S+\s+Abstract:\s*/i, "") : value("summary"),
+      summary: daily ? summary.replace(/^arXiv:\S+\s+Announce Type:\s*\S+\s+Abstract:\s*/i, "") : summary,
       category: entry.getElementsByTagNameNS("*", "primary_category")[0]?.getAttribute("term")
         ?? entry.getElementsByTagNameNS("*", "category")[0]?.getAttribute("term") ?? "",
     };

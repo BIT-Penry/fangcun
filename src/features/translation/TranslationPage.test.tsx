@@ -49,6 +49,57 @@ it("does not send a Chinese title as a chat request when Chinese is selected", a
 });
 
 describe("TranslationPage", () => {
+  it.each([false, true])("ignores composing and repeated translation shortcuts in the source (popup=%s)", async (popup) => {
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("翻译结果示例"), cancel: vi.fn() });
+    renderPage(popup);
+    await screen.findByText("DeepSeek · test-model");
+    const field = screen.getByLabelText("原文");
+    field.focus();
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      vi.mocked(startTranslation).mockClear();
+      const chord = { ...modifier, key: "Enter", code: "Enter" };
+      fireEvent.change(field, { target: { value: "unfinished pinyin" } });
+      expect(fireEvent.keyDown(field, { ...chord, isComposing: true })).toBe(true);
+      expect(fireEvent.keyDown(field, { ...chord, keyCode: 229 })).toBe(true);
+      fireEvent.compositionStart(field);
+      expect(fireEvent.keyDown(field, chord)).toBe(true);
+      fireEvent.compositionEnd(field);
+      fireEvent.keyDown(field, { ...chord, repeat: true });
+      expect(startTranslation).not.toHaveBeenCalled();
+      expect(field).toHaveValue("unfinished pinyin");
+      expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
+      fireEvent.change(field, { target: { value: "confirmed text" } });
+      await act(async () => { expect(fireEvent.keyDown(field, chord)).toBe(false); });
+      fireEvent.keyDown(field, { ...chord, repeat: true });
+      expect(startTranslation).toHaveBeenCalledOnce();
+      expect(startTranslation).toHaveBeenCalledWith("confirmed text", "zh", expect.any(Function));
+      expect(field).toHaveFocus();
+    }
+  });
+
+  it.each([false, true])("returns to the draft on continue or cancel without sending it (popup=%s)", async (popup) => {
+    renderPage(popup);
+    await screen.findByText("DeepSeek · test-model");
+    const field = screen.getByLabelText("原文") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "draft text" } });
+    const close = popup ? screen.getByRole("button", { name: "关闭翻译" }) : screen.getByRole("link", { name: /返回工具箱/ });
+    for (const cancel of [false, true]) {
+      field.focus();
+      field.setSelectionRange(4, 4);
+      close.focus();
+      fireEvent.click(close);
+      const keep = await screen.findByRole("button", { name: "继续编辑" });
+      keep.focus();
+      if (cancel) fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+      else fireEvent.click(keep);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(field).toHaveFocus();
+      expect(field.selectionStart).toBe(4);
+      expect(field).toHaveValue("draft text");
+      expect(startTranslation).not.toHaveBeenCalled();
+    }
+  });
+
   it.each([false, true])("keeps the original when replacing or clearing is declined (popup=%s)", async (popup) => {
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(true);
     vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText: async () => "replacement" } });
@@ -131,6 +182,8 @@ describe("TranslationPage", () => {
     expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "移除截图，改用文本" }));
     expect(screen.getByLabelText("原文")).toHaveValue("private draft");
+    expect(screen.getByLabelText("原文")).toHaveFocus();
+    expect(screen.getByLabelText("原文")).toMatchObject({ selectionStart: 2, selectionEnd: 6 });
     expect(screen.queryByText("截图译文")).toBeNull();
     expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
     expect(startTranslation).toHaveBeenCalledOnce();
@@ -339,6 +392,50 @@ describe("TranslationPage", () => {
     expect(startTranslation).not.toHaveBeenCalled();
   });
 
+  it("keeps the current translation attributed to Youdao when delayed preferences select AI", async () => {
+    const prefs = { enabled: false, triggerMode: "pill", unwrapPdf: true } as const;
+    vi.mocked(getSelectionBarPreferences).mockResolvedValue({ ...prefs, engine: "fast" });
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("模拟译文"), cancel: vi.fn() });
+    renderPage();
+    await screen.findByText("无需 API Key");
+    const input = screen.getByLabelText("原文");
+    fireEvent.change(input, { target: { value: "before focus" } });
+    let finish!: () => void;
+    vi.mocked(getSelectionBarPreferences).mockReturnValueOnce(new Promise(done => { finish = () => done({ ...prefs, engine: "ai" }); }));
+    fireEvent.focus(window);
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await screen.findByText("模拟译文");
+    await act(async () => finish());
+    expect(screen.getByText(/本次使用有道.*下次.*原文和翻译背景会发给 DeepSeek/)).toBeVisible();
+    expect(startTranslation).toHaveBeenCalledOnce();
+    expect(startTranslation).toHaveBeenCalledWith("before focus", "zh", expect.any(Function), undefined, undefined, "fast");
+    fireEvent.change(input, { target: { value: "next text" } });
+    expect(screen.queryByText(/本次使用有道/)).toBeNull();
+    expect(screen.getByText(/原文和翻译背景会发给 DeepSeek/)).toBeVisible();
+  });
+
+  it.each([false, true])("retains the active AI service during a profile refresh (popup=%s)", async (popup) => {
+    let finish!: (value: string) => void;
+    vi.mocked(startTranslation).mockReturnValue({ result: new Promise(done => { finish = done; }), cancel: vi.fn().mockResolvedValue(undefined) });
+    renderPage(popup);
+    await screen.findByText("DeepSeek · test-model");
+    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "first draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, provider: "kimi", displayName: "Kimi", model: "test", baseUrl: "https://example.com" });
+    fireEvent.focus(window);
+    await screen.findByText("Kimi · test");
+    expect(screen.getByText(/本次使用 DeepSeek.*下次.*会发给 Kimi/)).toBeVisible();
+    await act(async () => finish("模拟译文"));
+    expect(screen.getByText(/本次使用 DeepSeek.*下次.*会发给 Kimi/)).toBeVisible();
+    expect(startTranslation).toHaveBeenCalledOnce();
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("新版译文"), cancel: vi.fn() });
+    fireEvent.click(screen.getByRole("button", { name: "重新翻译" }));
+    await screen.findByText("新版译文");
+    expect(screen.getByText(/本次使用 Kimi/)).toBeVisible();
+    expect(screen.queryByText(/本次使用 DeepSeek/)).toBeNull();
+    expect(startTranslation).toHaveBeenCalledTimes(2);
+  });
+
   it("retains the draft when background saving fails", async () => {
     vi.mocked(saveTranslationBackground).mockRejectedValue("无法保存翻译背景");
     renderPage();
@@ -452,6 +549,7 @@ describe("TranslationPage", () => {
     expect(await screen.findByRole("dialog")).toBeVisible();
     expect(fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape", repeat: true })).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect(field).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "保存背景" }));
     expect(document.querySelector("[data-save-pending=true]")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "关闭翻译" }));

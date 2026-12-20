@@ -1,7 +1,9 @@
 // Only the editing state crosses IPC. Drafts never leave the editor or get written to disk.
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use tauri::{plugin::TauriPlugin, Listener, Manager, RunEvent, Runtime, WindowEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
+use tauri::{
+    plugin::TauriPlugin, Listener, Manager, RunEvent, Runtime, WebviewWindow, WindowEvent,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 #[derive(Default)]
 struct Guard {
@@ -24,7 +26,7 @@ static STATE: Guard = Guard {
 #[cfg(target_os = "macos")]
 extern "C" {
     fn fangcun_install_quit_guard(check: extern "C" fn() -> bool) -> bool;
-    fn fangcun_confirm_quit(saving: bool) -> bool;
+    fn fangcun_confirm_close(saving: bool, quit: bool) -> bool;
 }
 
 #[cfg(target_os = "macos")]
@@ -36,9 +38,8 @@ extern "C" fn may_quit() -> bool {
         Decision::Ask | Decision::Saving => {
             // AppKit invokes this on its main thread. Recheck after the modal
             // loop so a write started meanwhile cannot be interrupted.
-            let discard = unsafe { fangcun_confirm_quit(decision == Decision::Saving) };
-            STATE.prompting.store(false, Ordering::SeqCst);
-            discard && STATE.status(None) != SAVING
+            let discard = unsafe { fangcun_confirm_close(decision == Decision::Saving, true) };
+            STATE.finish(None, discard)
         }
     }
 }
@@ -81,6 +82,11 @@ impl Guard {
             Decision::Ask
         }
     }
+
+    fn finish(&self, window: Option<&str>, discard: bool) -> bool {
+        self.prompting.store(false, Ordering::SeqCst);
+        discard && self.status(window) != SAVING
+    }
 }
 
 #[derive(PartialEq, Debug)]
@@ -97,6 +103,101 @@ pub fn ensure_ready_for_update() -> Result<(), String> {
         return Err("还有内容未保存。请检查主窗口和翻译浮窗后再安装更新。".into());
     }
     Ok(())
+}
+
+// Called on a blocking worker after CloseRequested is prevented. AppKit owns
+// the modal loop on the main thread. Never block that thread waiting on IPC.
+#[cfg(target_os = "macos")]
+fn confirm_discard<R: Runtime>(window: &WebviewWindow<R>, quit: bool) -> Result<bool, ()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(unsafe { fangcun_confirm_close(false, quit) });
+        })
+        .map_err(|_| ())?;
+    rx.recv().map_err(|_| ())
+}
+
+#[cfg(any(windows, test))]
+const KEEP_EDITING: i32 = 1001;
+#[cfg(any(windows, test))]
+const DISCARD: i32 = 1008;
+
+#[cfg(any(windows, test))]
+fn windows_discard(button: i32) -> bool {
+    button == DISCARD
+}
+
+#[cfg(windows)]
+fn confirm_discard<R: Runtime>(window: &WebviewWindow<R>, quit: bool) -> Result<bool, ()> {
+    use windows::{
+        core::w,
+        Win32::UI::Controls::{
+            TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
+            TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW, TDF_SIZE_TO_CONTENT,
+            TD_WARNING_ICON,
+        },
+    };
+    // The dialog plugin maps Esc to the second custom OkCancel label. Native
+    // IDs distinguish that dismissal (IDCANCEL) from an explicit discard.
+    let buttons = [
+        TASKDIALOG_BUTTON {
+            nButtonID: KEEP_EDITING,
+            pszButtonText: w!("继续编辑"),
+        },
+        TASKDIALOG_BUTTON {
+            nButtonID: DISCARD,
+            pszButtonText: if quit {
+                w!("放弃并退出")
+            } else {
+                w!("放弃并关闭")
+            },
+        },
+    ];
+    let config = TASKDIALOGCONFIG {
+        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+        hwndParent: window.hwnd().map_err(|_| ())?,
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION
+            | TDF_POSITION_RELATIVE_TO_WINDOW
+            | TDF_SIZE_TO_CONTENT,
+        pszWindowTitle: w!("保留正在编辑的内容？"),
+        Anonymous1: TASKDIALOGCONFIG_0 {
+            pszMainIcon: TD_WARNING_ICON,
+        },
+        pszContent: w!("仍有内容尚未保存。放弃后，本次更改将丢失。"),
+        cButtons: buttons.len() as u32,
+        pButtons: buttons.as_ptr(),
+        nDefaultButton: KEEP_EDITING,
+        ..Default::default()
+    };
+    let mut clicked = 0;
+    // All pointers remain valid through this synchronous call.
+    unsafe { TaskDialogIndirect(&config, Some(&mut clicked), None, None) }.map_err(|_| ())?;
+    Ok(windows_discard(clicked))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn confirm_discard<R: Runtime>(window: &WebviewWindow<R>, quit: bool) -> Result<bool, ()> {
+    use tauri_plugin_dialog::MessageDialogResult;
+    let discard = if quit {
+        "放弃并退出"
+    } else {
+        "放弃并关闭"
+    };
+    let answer = window
+        .app_handle()
+        .dialog()
+        .message("仍有内容尚未保存。放弃后，本次更改将丢失。")
+        .parent(window)
+        .title("保留正在编辑的内容？")
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            "继续编辑".into(),
+            discard.into(),
+            "取消".into(),
+        ))
+        .blocking_show_with_result();
+    Ok(matches!(answer, MessageDialogResult::No)
+        || answer == MessageDialogResult::Custom(discard.into()))
 }
 
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
@@ -172,30 +273,9 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                 return;
             }
             let handle = app.clone();
-            let discard = if quit {
-                "放弃并退出"
-            } else {
-                "放弃并关闭"
-            };
-            app.dialog()
-                .message("仍有内容尚未保存。放弃后，本次更改将丢失。")
-                .parent(&window)
-                .title("保留正在编辑的内容？")
-                .buttons(MessageDialogButtons::YesNoCancelCustom(
-                    "继续编辑".into(),
-                    discard.into(),
-                    "取消".into(),
-                ))
-                .show_with_result(move |answer| {
-                    state.prompting.store(false, Ordering::SeqCst);
-                    if state.status(target.as_deref()) == SAVING {
-                        return;
-                    }
-                    if !matches!(answer, MessageDialogResult::No)
-                        && answer != MessageDialogResult::Custom(discard.into())
-                    {
-                        return;
-                    }
+            tauri::async_runtime::spawn_blocking(move || {
+                let answer = confirm_discard(&window, quit);
+                if state.finish(target.as_deref(), answer == Ok(true)) {
                     if quit {
                         handle.exit(0);
                     } else if window.destroy().is_err() {
@@ -204,7 +284,13 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                             .message("窗口关闭失败，内容仍在。请保存后重试。")
                             .show(|_| {});
                     }
-                });
+                } else if answer.is_err() {
+                    handle
+                        .dialog()
+                        .message("无法确认是否放弃更改，已取消关闭。请先保存内容。")
+                        .show(|_| {});
+                }
+            });
         })
         .build()
 }
@@ -246,5 +332,30 @@ mod tests {
         guard.sync("translation", "false");
         assert_eq!(guard.request(Some("translation")), Decision::Allow);
         assert_eq!(guard.request(None), Decision::Ask);
+    }
+
+    #[test]
+    fn windows_discard_requires_the_explicit_destructive_command() {
+        for button in [0, 1, 2, 6, 7, 8, 1000, KEEP_EDITING, 1004, -1] {
+            assert!(!windows_discard(button));
+        }
+        assert!(windows_discard(DISCARD));
+    }
+
+    #[test]
+    fn dismissal_preserves_both_drafts_and_saving_wins_over_discard() {
+        let guard = Guard::default();
+        guard.sync("main", "true");
+        guard.sync("translation", "true");
+        assert_eq!(guard.request(None), Decision::Ask);
+        assert!(!guard.finish(None, false));
+        assert_eq!(guard.status(Some("main")), EDITING);
+        assert_eq!(guard.status(Some("translation")), EDITING);
+        assert_eq!(guard.request(None), Decision::Ask);
+        guard.sync("translation", "\"saving\"");
+        assert!(!guard.finish(None, true));
+        assert_eq!(guard.request(Some("main")), Decision::Ask);
+        assert!(guard.finish(Some("main"), true));
+        assert_eq!(guard.status(Some("translation")), SAVING);
     }
 }
