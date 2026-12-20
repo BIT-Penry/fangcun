@@ -1,6 +1,6 @@
 # 方寸产品路线图
 
-基线为 0.5.2（`2ea82a2`），工作分支 `codex/product-quality`（第 13 轮提交 `816995f` / `78eed58` / `93f29eb`，第 14 轮工作树已通过独立复核）。第 12 轮评审 84.05 分，第 13 轮评审 88.40 分，第 14 轮评审 90.15 分，连续合格 0 轮，尚未放行。未发布新版、提交商店或迁移正式资料。每次接手先检查本文件、[发布检查](RELEASE_CHECKLIST.md)、工作区差异及本机测试结果。
+基线为 0.5.2（`2ea82a2`），工作分支 `codex/product-quality`（第 13 轮提交 `816995f` / `78eed58` / `93f29eb`，第 14 轮提交 `aefe55f`）。第 12 轮评审 84.05 分，第 13 轮评审 88.40 分，第 14 轮评审 90.20 分，连续合格 0 轮，尚未放行。未发布新版、提交商店或迁移正式资料。每次接手先检查本文件、[发布检查](RELEASE_CHECKLIST.md)、工作区差异及本机测试结果。
 
 ## 产品方向
 
@@ -23,7 +23,7 @@
 | R1 | P1 | 备份范围未明确列出色板及提醒历史，恢复前难判断 | 显示包含与不含范围，验证坏包、恢复及升级安全副本 | 第 13 轮 v0.1.0/v0.5.1/v0.5.2 迁移、17 类坏包拒绝、安全副本损坏拦截与 28 份只读库校验通过，待双端实机原地升级 |
 | N1 | P1 | 额度提醒外部服务异常、睡眠唤醒和静音需验证 | 公开公告、静音、历史、缓存、手动刷新和前后台通知分别验收 | 第 13 轮 Mac 前台计算器下独立版真实公告与 MAS 浮窗不抢焦点、去重、静音、实遇 429 退避与坏缓存恢复通过，Windows 桌面浮窗 CI 通过；真实休眠补报与断网切换待验 |
 | W1 | P1 | Windows 文字识别需要先切到其他应用 | 保留粘贴和校对，另可选用本机已有的 PowerToys 识别 | 第 13 轮 Windows CI 选图取消保稿与 5/5 阅读器通过，物理机 PowerToys 离线验签、真机 OCR 与语言包缺失仍待验 |
-| E1 | P2 | 首页加载了全部工具及公式排版依赖 | 实测主包、启动、空闲、长列表与大库查询，按数据决定分拆 | 第 13 轮关闭第 5 轮堆增长疑云与 Mac WebKit 辅助进程内存缺口；第 14 轮关闭 R13-01（5k 技能加载 −85.0%）、R13-02（5k 未归类书签加载 −36.8%、清筛选 p95 −72.8% 及目录视图分批）与 R13-03（KaTeX 统一 0.18.4 净省 261.13 kB 原始 JS 并修复 CSS 类名错配），入口 834.12 kB（gzip-9 266.93 kB），待原生 WKWebView/WebView2 与磁盘冷启动复测 |
+| E1 | P2 | 首页加载了全部工具及公式排版依赖 | 实测主包、启动、空闲、长列表与大库查询，按数据决定分拆 | 第 13 轮关闭第 5 轮堆增长疑云与 Mac WebKit 辅助进程内存缺口；第 14 轮关闭 R13-01（5k 技能加载 −85.0%）、R13-02（5k 未归类书签加载 −36.8%、清筛选 p95 −72.8% 及目录视图分批）与 R13-03（KaTeX 统一 0.18.4 净省 261.13 kB 原始 JS 并修复 CSS 类名错配），并通过 Mac 真实 WKWebView 5k/KaTeX 抽检与 Windows CI，入口 834.12 kB（gzip-9 266.93 kB），待 Windows WebView2 大列表与磁盘冷启动复测 |
 | M1 | P1 | 商店沙盒、跨应用取词、站外更新、授权、签名与支持渠道 | 逐项跟踪 C01–11、M01–09、W01–05，独立构建和真实环境复测 | 见商店矩阵 |
 | P3 | P3 | 公告时间线长期复盘、论文筛选可更快捷 | 仅在已有数据足以支持时实现，区分公开事件和个人用量 | 候选 |
 
@@ -196,13 +196,13 @@
 
 ## 第 14 轮独立评审后的追踪
 
-[第 14 轮报告](docs/qa/review-14.md)对应 `93f29eb` 之后的第 14 轮工作树（入口 `index-CvrcFwlt.js`）。第 13 轮新发现的 R13-01、R13-02、R13-03 全部修复并通过同环境基准与集成复核，同步消除 KaTeX 0.18.4 CSS 与 0.16.47 HTML 类名错配。无新增产品缺陷，综合 90.15，应用商店发布准备维持 62，连续合格 0 轮，暂缓发布。
+[第 14 轮报告](docs/qa/review-14.md)对应提交 `aefe55f`（入口 `index-CvrcFwlt.js`）。第 13 轮新发现的 R13-01、R13-02、R13-03 全部修复并通过同环境基准、3 条 GitHub Actions 流水线（含 Windows [Run 50630519820](https://github.com/BIT-Penry/fangcun/actions/runs/50630519820)）及 Mac 真实 WKWebView 抽检，同步消除 KaTeX 0.18.4 CSS 与 0.16.47 HTML 类名错配。无新增产品缺陷，综合 90.20，应用商店发布准备维持 62，连续合格 0 轮，暂缓发布。
 
 | 编号 | 级别 | 第 14 轮整改与复核 | 剩余待验与后续重点 |
 | --- | --- | --- | --- |
-| R13-01 | P2 已关闭 | `SkillsPage` 按 60 卡片 / 30 合集渐进分批（含 `IntersectionObserver`、同步 `filterKey` 重置与锚点焦点恢复），清理 `library.ts` / `SkillsRepository.ts` $O(N^2)$；5,000 条技能加载绘制 2,965.0 → 443.4 ms（−85.0%）、DOM 165,135 → 2,118（−98.7%）、清筛选 p50 −98.1%，保留 R12-04 12 组完整显示 | 待原生 macOS WKWebView 与 Windows WebView2 复测 5,000 条滚动与焦点 |
-| R13-02 | P2 已关闭 | `BookmarksPage` 线性分组 `groupBookmarksByFolder()` 与 9 处次级热点（子树/计数/排序/查表/环路保护/单次 URL 解析）及文件夹视图 48 行分批落地；5,000 条未归类加载 770.3 → 486.8 ms（−36.8%）、清筛选 p95 179.3 → 48.7 ms（−72.8%）、文件夹切换 84.4 ms，R12-03 隐私与重复策略无回归 | 待原生 WKWebView / WebView2 复测大文件夹滚动与切换 |
-| R13-03 | P3 已关闭 | 通过 `package.json` `pnpm.overrides`（`"katex": "$katex"`）统一 `katex@0.18.4`，消除 `katex@0.16.47`；`dictionaryShared` 缩减 98.6%，翻译首开额外加载 JS −42.8%（净省 261.13 kB 原始 / 76.58 kB gzip-9），修复线上 0.18.4 CSS 与 0.16.47 HTML 类名错配，许可清单精简为 557 项零缺失 | 待 Windows CI 重跑 `--frozen-lockfile` 安装与打包，待双端原生核查 KaTeX 0.18.4 渲染 |
+| R13-01 | P2 已关闭 | `SkillsPage` 按 60 卡片 / 30 合集渐进分批（含 `IntersectionObserver`、同步 `filterKey` 重置与锚点焦点恢复），清理 `library.ts` / `SkillsRepository.ts` $O(N^2)$；Chrome 5,000 条加载 2,965.0 → 443.4 ms（−85.0%）、DOM 165,135 → 2,118（−98.7%）、清筛选 p50 −98.1%；Mac 真实 WKWebView 打开 313.7 ms、滚轮自动加载顺滑，保留 R12-04 完整显示 | 待 Windows WebView2 复测 5,000 条滚动与焦点 |
+| R13-02 | P2 已关闭 | `BookmarksPage` 线性分组 `groupBookmarksByFolder()` 与 9 处次级热点（子树/计数/排序/查表/环路保护/单次 URL 解析）及文件夹视图 48 行分批落地；Chrome 5,000 条未归类加载 770.3 → 486.8 ms（−36.8%）、清筛选 p95 179.3 → 48.7 ms（−72.8%）；Mac 真实 WKWebView 链接 337.4 ms / 文件夹 262.7 ms、滚轮流畅，R12-03 无回归 | 待 Windows WebView2 复测大文件夹滚动与切换 |
+| R13-03 | P3 已关闭 | 通过 `package.json` `pnpm.overrides`（`"katex": "$katex"`）统一 `katex@0.18.4`，消除 `katex@0.16.47`；两分块净省 261.13 kB 原始 / 76.58 kB gzip-9（翻译首开 −42.8%），修复线上 CSS/HTML 类名错配；Mac 真实 WKWebView 4 页面 × 双主题清晰无错（`/tools/formula` 居中公式下见轻微横向滚动条轨道），Mac / Windows 许可清单分别 557 / 550 项零缺失且通过 3 条 CI `--frozen-lockfile` | 待 Windows WebView2 复核 KaTeX 0.18.4 渲染；可选清理 `/tools/formula` 横向滚动条样式 |
 | 实机与商店缺口 | P1 外部/待验 | 延续第 13 轮所有外部资质、正式签名公证、`PrivacyInfo.xcprivacy`、第三方服务与素材授权、公开政策/私密支持/AI 举报流程、物理 Windows 10/11（W04/W02/IME/高 DPI/Narrator）、真实 OS 休眠/时区及 Mac VoiceOver 缺口 | 详见[发布检查](RELEASE_CHECKLIST.md)与[商店矩阵](docs/store/README.md)，按授权逐项推进 |
 
 ## 迭代日志
@@ -214,4 +214,4 @@
 - 第三轮。Mac 两个隔离包交替启动，首页显示同一条合成书签和三家公开公告。第二轮 12 项问题用第三轮前端复查，详见[独立评审](docs/qa/review-03.md)。[启动性能对照](docs/qa/startup.md)记录了首次加载资源和按需打开工具的代价，不能当作原生冷启动测量。
 - 第十二轮。独立评审在 `256ed74` 冻结前端跑通 11 组脚本、78 个场景与 123 张整窗截图，发现首页跨日覆盖（P0 R12-02）与 R12-01/03/04，得分 84.05（详见[第 12 轮评审](docs/qa/review-12.md)）。托管 Windows CI [50599826221](https://github.com/BIT-Penry/fangcun/actions/runs/50599826221) 与 [50601294442](https://github.com/BIT-Penry/fangcun/actions/runs/50601294442) 均因 UIA2 将 `#32770` 控件报告为 `50033/Pane` 在第 13 步中止。
 - 第十三轮。提交 `816995f` / `78eed58` 关闭 R12-01..04（含 React 19 跳过加载与未加载态 `choosePreset` 隐蔽缺陷），前端 70 文件 778 项、Rust 默认 162 项与 MAS 预检 147 项通过（各跳过 4 项公网测试）。Windows 托管预览 [Run 50608960623](https://github.com/BIT-Penry/fangcun/actions/runs/50608960623) 全绿（46 张截图、5/5 阅读器、Rust 143 项通过）。Mac 隔离独立包与 MAS 预检包补齐沙盒运行态、四路径退出保护与跨应用桌面浮窗证据；更新恢复（U1）、资料保护回滚与 HTTP 拦截（D1/D2/R1/C02/C08）及浏览器/原生内存性能（E1）完成专项验证，关闭第 5 轮堆增长疑云并新发现 R13-01..03。独立评审 88.40 分，暂缓发布（详见[第 13 轮评审](docs/qa/review-13.md)）。
-- 第十四轮。在 `93f29eb` 之后关闭 R13-01（`SkillsPage` 分批与线性分组，5,000 条加载绘制 −85.0%、DOM −98.7%）、R13-02（`BookmarksPage` 线性分组、9 处次级热点与目录视图分批，5,000 条未归类加载 −36.8%、清筛选 p95 −72.8%）及 R13-03（`pnpm.overrides` 统一 `katex@0.18.4`，净省 261.13 kB 原始 JS / 76.58 kB gzip-9 并修复线上 CSS/HTML 类名错配）。`pnpm@10 --frozen-lockfile`、类型检查、构建、许可清单（557 项零缺失）与前端 70 仓库测试文件 791 项（含本机未跟踪 `u1_frontend_recovery.test.tsx` 共 71 文件 792 项）全部通过；首页启动与 15,000 条全局搜索无退化。独立评审 90.15 分，应用商店发布准备 62 分，暂缓发布（详见[第 14 轮评审](docs/qa/review-14.md)）。
+- 第十四轮。提交 `aefe55f` 关闭 R13-01（`SkillsPage` 分批与线性分组，5,000 条加载绘制 −85.0%、DOM −98.7%）、R13-02（`BookmarksPage` 线性分组、9 处次级热点与目录视图分批，5,000 条未归类加载 −36.8%、清筛选 p95 −72.8%）及 R13-03（`pnpm.overrides` 统一 `katex@0.18.4`，净省 261.13 kB 原始 JS / 76.58 kB gzip-9 并修复线上 CSS/HTML 类名错配）。推送后 3 条 GitHub Actions 流水线（[50630517594](https://github.com/BIT-Penry/fangcun/actions/runs/50630517594)、[50630519868](https://github.com/BIT-Penry/fangcun/actions/runs/50630519868)、Windows 预览 [50630519820](https://github.com/BIT-Penry/fangcun/actions/runs/50630519820)：`--frozen-lockfile`、550 许可零缺失、46 图、5/5 `[readers]`、Rust 143 通过）全部通过，Mac 真实 WKWebView 抽检 4 页面 × 双主题 KaTeX 0.18.4 与 5,000 条技能/书签流畅滚动通过。独立评审 90.20 分，应用商店发布准备 62 分，暂缓发布（详见[第 14 轮评审](docs/qa/review-14.md)与[原生测试记录](docs/qa/native.md)）。
