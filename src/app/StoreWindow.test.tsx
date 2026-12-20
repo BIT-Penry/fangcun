@@ -10,10 +10,10 @@ vi.mock("../features/translation/TranslationPage", () => ({
 vi.mock("../features/translation/SelectionBar", () => ({ SelectionBar: () => <div>划词浮条</div> }));
 afterEach(() => window.history.replaceState(null, "", "/"));
 
-it("商店预检保留独立的手动翻译窗口", () => {
+it("商店预检保留独立的手动翻译窗口", async () => {
   window.history.replaceState(null, "", "/?translation=1");
   render(<App />);
-  expect(screen.getByText("手动翻译")).toBeVisible();
+  expect(await screen.findByText("手动翻译")).toBeVisible();
   expect(screen.queryByText("主窗口")).toBeNull();
 });
 

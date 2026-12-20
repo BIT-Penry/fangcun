@@ -406,6 +406,27 @@ describe("HomePage", () => {
 
     expect(await screen.findByText("先选一个表情")).toBeInTheDocument();
     expect(status.saveStatus).not.toHaveBeenCalled();
+    expect(words.closest('[data-unsaved="true"]')).not.toBeNull();
+    const ask = vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm", ask);
+    await user.click(screen.getByRole("button", { name: "快速添加" }));
+    await user.click(screen.getByRole("button", { name: "提示词" }));
+    expect(ask).toHaveBeenCalledOnce();
+    expect(words).toHaveValue("有点累");
+  });
+
+  it("今日状态写入失败可继续编辑，保存成功才解除离开保护", async () => {
+    const status = createStatusStore();
+    vi.mocked(status.saveStatus).mockRejectedValueOnce(new Error("busy"));
+    const user = userEvent.setup();
+    renderHome({ status });
+    await user.click(await screen.findByRole("button", { name: /调策略/ }));
+    expect(await screen.findByText("状态没有保存，请重试")).toBeVisible();
+    const words = screen.getByLabelText("今日状态描述");
+    expect(words.closest('[data-unsaved="true"]')).not.toBeNull();
+    await user.type(words, "中{Enter}");
+    await waitFor(() => expect(words.closest('[data-unsaved="true"]')).toBeNull());
+    expect(status.saveStatus).toHaveBeenLastCalledWith(localDateKey(), "🤖", "调策略中");
   });
 
   it("returns focus to quick add when its menu is dismissed", async () => {

@@ -86,6 +86,7 @@ export function SettingsPage() {
   const [kimiMode, setKimiMode] = useState<TextModelMode>("fast");
   const [aiKey, setAiKey] = useState("");
   const [editingConnection, setEditingConnection] = useState(false);
+  const [connectionChanged, setConnectionChanged] = useState(false);
   const [savedAiConfig, setSavedAiConfig] = useState<AiSettings | null>(null);
   const [tone, setTone] = useState(iconColors[0]);
   const [logo, setLogo] = useState("");
@@ -167,8 +168,9 @@ export function SettingsPage() {
     setAiTranslationModel(mode === "custom" ? config.translationModel ?? "" : "");
   }
 
-  const selectAiProvider = (id: string) => {
-    if (id === aiPreset) return;
+  const selectAiProvider = async (id: string) => {
+    if (id === aiPreset || aiBusy) return;
+    if (connectionChanged && !await confirmAction("切换服务商会放弃尚未保存的配置，并清空本次输入的密钥。确定切换？")) return;
     const option = options.find((candidate) => candidate.id === id)!;
     const profile = profiles.find((entry) => entry.card === id);
     const saved = profile?.config;
@@ -182,6 +184,7 @@ export function SettingsPage() {
     loadTextModel(saved ?? option);
     setAiKey("");
     setEditingConnection(false);
+    setConnectionChanged(false);
     setAiModels([]);
     setAiStatus("idle");
     setAiMessage(saved
@@ -196,7 +199,10 @@ export function SettingsPage() {
     try {
       const models = await listAiModels({ profileId: selected?.id, provider: aiProvider, displayName: aiDisplayName, baseUrl: aiBaseUrl, apiKey: aiKey });
       setAiModels(models);
-      if (!models.includes(aiModel.trim())) setAiModel(models[0]);
+      if (!models.includes(aiModel.trim())) {
+        setAiModel(models[0]);
+        setConnectionChanged(true);
+      }
       setAiMessage(`已读取 ${models.length} 个可用模型`);
     } catch (error) {
       setAiModels([]);
@@ -238,6 +244,7 @@ export function SettingsPage() {
       setEditingConnection(false);
       const logoSaved = readLogo(profileId) === logo || storeLogo(profileId, logo);
       const ok = logoSaved && (readIconColor(profileId) === tone || storeIconColor(profileId, tone));
+      setConnectionChanged(!ok);
       setAiStatus(ok ? "saved" : "error");
       setAiMessage(!ok ? "配置已保存，图标保存失败" : activate
         ? `连接成功，已启用 ${config.displayName}` : `已保存 ${config.displayName}`);
@@ -266,6 +273,7 @@ export function SettingsPage() {
       setAiModels([]);
       setAiKey("");
       setEditingConnection(false);
+      setConnectionChanged(false);
       setAiStatus("idle");
       setAiMessage(`已删除 ${selected.config.displayName}`);
     } catch (error) {
@@ -303,6 +311,11 @@ export function SettingsPage() {
   };
 
   const selectBackup = async () => {
+    if (connectionChanged || aiKey) {
+      setBackupStatus("error");
+      setBackupMessage("恢复会重新载入应用。请先回到「智能服务」保存或放弃正在编辑的配置。");
+      return;
+    }
     setBackupStatus("working");
     setBackupMessage("正在读取并检查备份文件…");
     try {
@@ -351,7 +364,9 @@ export function SettingsPage() {
   const retryInfo = infoFailed && <button type="button" className="button-secondary" onClick={readAppInfo}>重新读取</button>;
 
   return (
-    <section className="settings-page">
+    <section className="settings-page"
+      data-unsaved={connectionChanged || !!aiKey || aiStatus === "saving" || undefined}
+      data-save-pending={aiStatus === "saving" || backupStatus === "working" || undefined}>
       <header className="bookmarks-header"><h1>设置</h1></header>
       <nav className="preferences-nav" aria-label="设置分类">
         {SECTIONS.map(({ id, label, icon: Icon }) => (
@@ -431,7 +446,7 @@ export function SettingsPage() {
               {options.map((option) => (
                 <label key={option.id} title={option.domain}>
                   <input className="sr-only" type="radio" name="ai-provider" value={option.id}
-                    checked={aiPreset === option.id} onChange={() => selectAiProvider(option.id)} />
+                    checked={aiPreset === option.id} onChange={() => void selectAiProvider(option.id)} />
                   {option.tone && !option.logo
                     ? <ServiceInitial name={option.label} tone={option.tone} />
                     : <span className="provider-symbol">
@@ -448,7 +463,10 @@ export function SettingsPage() {
             </fieldset>
           </div>
           {savedAiConfig && (
-            <div className="preference-block provider-connection" onChangeCapture={() => setEditingConnection(true)}>
+            <div className="preference-block provider-connection" onChangeCapture={(event) => {
+              setEditingConnection(true);
+              if (!(event.target instanceof HTMLInputElement && event.target.type === "password")) setConnectionChanged(true);
+            }}>
               <div className="provider-heading">
                 <h2>{options.find((item) => item.id === aiPreset)?.label} 连接配置</h2>
                 {aiProvider === "custom" ? <span>OpenAI 兼容接口</span> : <code>{aiBaseUrl}</code>}
@@ -467,6 +485,7 @@ export function SettingsPage() {
                             setAiMessage("无法保存图标底色");
                             return;
                           }
+                          if (!selected) setConnectionChanged(true);
                           setTone(item);
                         }}>
                         {tone === item && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
@@ -485,7 +504,7 @@ export function SettingsPage() {
                         finally { setLoadingLogo(false); }
                       }} />
                   </label>
-                  {logo && <button disabled={aiBusy} className="button-secondary" onClick={() => { setLogo(""); setAiStatus("idle"); setAiMessage("图标待保存"); }}>移除图标</button>}
+                  {logo && <button disabled={aiBusy} className="button-secondary" onClick={() => { setLogo(""); setConnectionChanged(true); setAiStatus("idle"); setAiMessage("图标待保存"); }}>移除图标</button>}
                 </div>}
               <fieldset className="preferences-fields" disabled={aiBusy}>
                 {aiProvider === "custom" ? <>
@@ -503,9 +522,11 @@ export function SettingsPage() {
                 </> : null}
                 <label>API Key
                   <input data-tour="ai-key" type="password" autoComplete="new-password" value={aiKey}
+                    aria-describedby={aiKey ? "key-switch-hint" : undefined}
                     placeholder={canReuseAiKey ? "留空沿用已保存的密钥" : "输入密钥"}
                     onChange={(event) => setAiKey(event.target.value)} />
                 </label>
+                {aiKey && <small id="key-switch-hint">切换服务商时会清空本次输入的密钥。</small>}
                 <div>
                   <label htmlFor="ai-model">模型</label>
                   <div className="preferences-model">
@@ -632,7 +653,8 @@ export function SettingsPage() {
           <details className="about-privacy">
             <summary>隐私与联网说明<ChevronDown size={16} aria-hidden="true" /></summary>
             <p>书签、提示词和技能保存在本机。删除应用前请先到「数据与恢复」导出备份，备份不含 API Key。</p>
-            <p>打开网页、加载网站图标或补全资料时会访问相应网站。导入 HTML 默认只在本机处理，联网补全与 AI 简介可分别选择。</p>
+            <p>打开网页、加载网站图标或联网读取资料时会访问相应网站。填写书签和导入 HTML 默认只在本机处理。技能和公式预览中的外部图片点选后才会加载。</p>
+            <p>联网补全与 AI 简介可分别选择。单条书签的 AI 功能会提交完整网址及网页内容，批量补全会提交域名、标题和正文片段。请先确认没有敏感信息。</p>
             <p>翻译和查词会把提交的内容发给有道或已选 AI 服务。AI 处理还可能包含截图、原句或翻译背景，请勿提交机密资料。可在「智能服务」删除已保存的配置。</p>
             <p>简报、论文追踪和额度提醒会访问各自的公开来源。可在首页和提醒设置中关闭自动检查。测速和 IP 查询会让服务方看到当前网络出口。</p>
             {!macAppStore && !windows && <p>检查更新时会连接 GitHub。可在上方关闭自动检查和下载。</p>}

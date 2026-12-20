@@ -1,6 +1,6 @@
+import { lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { BookmarksPage } from "../features/bookmarks/BookmarksPage";
-import { FormulaPage } from "../features/formula/FormulaPage";
 import type { HomeStore } from "../features/home/HomeRepository";
 import { HomePage } from "../features/home/HomePage";
 import { PromptsPage } from "../features/prompts/PromptsPage";
@@ -12,9 +12,18 @@ import { ToolboxPage } from "../features/tools/ToolboxPage";
 import { IpPage } from "../features/tools/IpPage";
 import { SpeedTestPage } from "../features/tools/SpeedTestPage";
 import { ImagePage, OcrPage, QrPage } from "../features/tools/ImageTools";
-import { ColorPage, JsonPage, MarkdownPage, TextPage, TimePage } from "../features/tools/LocalTools";
-import { TranslationPage } from "../features/translation/TranslationPage";
-import { DictionaryPage } from "../features/translation/DictionaryPage";
+
+// Keep the current screen mounted while React Router loads a tool and its renderer.
+const FormulaPage = lazy(() => import("../features/formula/FormulaPage").then((m) => ({ default: m.FormulaPage })));
+const TranslationPage = lazy(() => import("../features/translation/TranslationPage").then((m) => ({ default: m.TranslationPage })));
+const DictionaryPage = lazy(() => import("../features/translation/DictionaryPage").then((m) => ({ default: m.DictionaryPage })));
+const localTool = (name: keyof typeof import("../features/tools/LocalTools")) =>
+  lazy(async () => ({ default: (await import("../features/tools/LocalTools"))[name] }));
+const ColorPage = localTool("ColorPage");
+const JsonPage = localTool("JsonPage");
+const MarkdownPage = localTool("MarkdownPage");
+const TextPage = localTool("TextPage");
+const TimePage = localTool("TimePage");
 
 export function AppRoutes({ homeRepository }: { homeRepository: HomeStore }) {
   return (

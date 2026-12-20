@@ -24,4 +24,17 @@
 .prompt-recent .prompt-card-tags > span { color: var(--text-muted); background: var(--surface-muted); }
 .prompt-recent .prompt-card-copy { font-size: 14px; color: var(--accent); }
 .prompt-editor-dialog .markdown-preview { min-height: clamp(150px, 29vh, 240px); max-height: 40vh; overflow-wrap: anywhere; }
+.prompt-editor-dialog .save-status.error { flex-wrap: wrap; column-gap: 14px; }
 .prompt-editor-dialog .save-status button { min-height: 28px; color: var(--text); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.prompt-editor-dialog .save-status button:first-child { color: var(--accent); font-weight: 600; }
+.prompt-editor-dialog :is(.prompt-title-input, .prompt-content-input):focus-visible { box-shadow: inset 0 -2px var(--accent); }
+
+@media (max-height: 760px) {
+  .prompt-editor-dialog .bookmark-editor-header { padding-block: 11px; }
+  .prompt-editor-dialog .prompt-editor-form { min-height: 0; padding-block: 12px 16px; }
+  .prompt-editor-dialog .prompt-title-input { padding-block: 5px 9px; }
+  .prompt-editor-dialog :is(.prompt-content-input, .markdown-preview) { min-height: clamp(116px, 100vh - 480px, 29vh); }
+  .prompt-editor-dialog .prompt-content-input { padding-bottom: 10px; }
+  .prompt-editor-dialog .prompt-detail-grid { padding-top: 10px; }
+  .prompt-editor-dialog .prompt-notes { margin-top: 9px; }
+}

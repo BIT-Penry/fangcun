@@ -1,6 +1,7 @@
 import { isWindows } from "../../shared/platform";
+import { confirmAction } from "../../shared/confirmAction";
 import { shortcut } from "../../shared/shortcut";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Check, Clipboard, Copy, Download, ImagePlus, Link2, Link2Off, QrCode, RotateCcw, ScanText, Upload, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { readDroppedImage, useDesktopImageDrop } from "./desktopImageDrop";
@@ -40,16 +41,25 @@ function validateImage({ type, size }: Pick<File, "type" | "size">) {
   if (size > MAX_INPUT_BYTES) throw new Error("请选择不超过 16 MB 的图片");
 }
 
-export function usePicture(active = true) {
+type PictureGuard = (action: "移除图片" | "更换图片") => Promise<boolean> | undefined;
+
+export function usePicture(active = true, beforeChange?: PictureGuard) {
   const [picture, setPicture] = useState<Picture | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const version = useRef(0);
 
-  const clear = () => {
+  const cancelChange = () => {
     version.current++;
     setLoading(false);
+  };
+
+  const clear = async () => {
+    cancelChange();
+    const id = version.current;
+    const decision = beforeChange?.("移除图片");
+    if (decision && (!await decision || id !== version.current)) return;
     setPicture(null);
     setError("");
   };
@@ -65,13 +75,17 @@ export function usePicture(active = true) {
       image.src = await dataUrl(file);
       await image.decode().catch(() => { throw new Error("无法解析图片，请重新选择"); });
       if (image.naturalWidth * image.naturalHeight > 40_000_000) throw new Error("图片超过 4000 万像素，请先缩小");
+      // Ask only for a valid replacement. Edits during decoding or the dialog invalidate this load.
+      if (id !== version.current) return;
+      const decision = beforeChange?.("更换图片");
+      if (decision && !await decision) return;
       if (id === version.current) setPicture({ id, file, image });
     } catch (reason) {
       if (id === version.current) setError(reason instanceof Error ? reason.message : "无法读取图片，请使用选择图片按钮");
     } finally {
       if (id === version.current) setLoading(false);
     }
-  }, []);
+  }, [beforeChange]);
 
   useEffect(() => {
     if (!active) {
@@ -93,7 +107,7 @@ export function usePicture(active = true) {
     };
   }, [select, active]);
   useDesktopImageDrop(select, setDragging, active);
-  return { picture, loading, error, select, clear, dragging, setDragging };
+  return { picture, loading, error, select, clear, cancelChange, dragging, setDragging };
 }
 
 type Source = ReturnType<typeof usePicture>;
@@ -201,21 +215,47 @@ function CopyButton({ text, png, onCopied }: { text?: string; png?: string; onCo
   </>;
 }
 
-function Recognition({ picture, qr }: { picture: Picture | null; qr: boolean }) {
+function discardCorrections(action: string) {
+  return confirmAction(`校对内容尚未复制。${action}会清空当前修改，确定继续？`);
+}
+
+function Recognition({ picture, qr, field, onEdit }: {
+  picture: Picture | null; qr: boolean; field: RefObject<HTMLTextAreaElement | null>; onEdit: () => void;
+}) {
   const [text, setText] = useState("");
+  const [original, setOriginal] = useState("");
+  const [copied, setCopied] = useState("");
+  const dirty = Boolean(!qr && text && text !== original && text !== copied);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const [busy, setBusy] = useState(Boolean(picture));
+  const [superseded, setSuperseded] = useState(false);
+  const [retry, setRetry] = useState<{ revision: number } | null>(null);
+  const edits = useRef(0);
+  const retryRecognition = async () => {
+    const revision = edits.current;
+    if (dirty && !await discardCorrections("重新识别")) return;
+    if (revision === edits.current) setRetry({ revision });
+  };
   useEffect(() => {
     if (!picture) return;
     let active = true;
     setError("");
+    setSuperseded(false);
     setBusy(true);
     const request = qr && isWindows()
       ? import("./windowsQr").then(({ readQr }) => readQr(picture.image))
       : picture.file.arrayBuffer().then(buffer => invoke<string>(qr ? "read_qr_code" : "recognize_text", new Uint8Array(buffer)));
     void request
-      .then(result => { if (active) setText(result); })
+      .then(result => {
+        if (!active) return;
+        if (edits.current !== (retry?.revision ?? 0)) {
+          setSuperseded(true);
+          return;
+        }
+        setOriginal(result);
+        setCopied("");
+        setText(result);
+      })
       .catch(reason => { if (active) setError(typeof reason === "string" ? reason : "识别失败，请换一张清晰的图片重试。"); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
@@ -224,24 +264,33 @@ function Recognition({ picture, qr }: { picture: Picture | null; qr: boolean }) 
   return (
     <section className={picture ? "picture-reader" : "picture-reader ink-empty"} aria-busy={busy}>
       <header><h2>识别结果</h2>{text && <small>{text.length} 字</small>}</header>
-      <textarea aria-label="识别结果" value={text} readOnly={busy || !picture || qr} spellCheck={false}
-        onChange={event => setText(event.target.value)} placeholder={busy ? "正在本机识别…" : qr ? "二维码内容" : "可编辑识别出的文字"} />
+      <textarea ref={field} aria-label="识别结果" value={text} readOnly={(busy && !retry) || !picture || qr}
+        data-unsaved={dirty || undefined} spellCheck={false}
+        onChange={event => {
+          edits.current++;
+          onEdit();
+          setText(event.target.value);
+        }} placeholder={busy ? "正在本机识别…" : qr ? "二维码内容" : "可编辑识别出的文字"} />
       {error && <p role="alert">{error}</p>}
       <footer>
-        <small>{qr ? "链接不会自动打开" : text && "请核对识别结果"}</small>
-        {error && <button className="picture-link" disabled={busy} onClick={() => setRetry(v => v + 1)}><RotateCcw size={14} />重试</button>}
-        <CopyButton text={text} />
+        <small aria-live="polite">{qr ? "链接不会自动打开" : busy && retry ? "正在重新识别…"
+          : superseded && dirty ? "已保留新修改，请先复制" : dirty ? "校对内容尚未复制" : text && "请核对识别结果"}</small>
+        {(error || superseded) && <button className="picture-link" disabled={busy} onClick={() => void retryRecognition()}><RotateCcw size={14} />重试</button>}
+        <CopyButton text={text} onCopied={() => setCopied(text)} />
       </footer>
     </section>
   );
 }
 
 function Reader({ qr = false }: { qr?: boolean }) {
-  const source = usePicture();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const beforeChange = useCallback<PictureGuard>(action =>
+    field.current?.dataset.unsaved === "true" ? discardCorrections(action) : undefined, []);
+  const source = usePicture(true, qr ? undefined : beforeChange);
   return (
     <div className="picture-desk">
       <ImageWell source={source} kind={qr ? "qr" : "ocr"} />
-      <Recognition key={source.picture?.id} qr={qr} picture={source.picture} />
+      <Recognition key={source.picture?.id} qr={qr} picture={source.picture} field={field} onEdit={source.cancelChange} />
     </div>
   );
 }

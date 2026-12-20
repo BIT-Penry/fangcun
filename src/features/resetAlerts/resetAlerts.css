@@ -42,6 +42,7 @@
 }
 .reset-workspace header button:hover { color: var(--text); }
 .reset-workspace header [aria-pressed=true] { color: var(--accent); border-color: currentColor; }
+.reset-tally { margin: 0 14px 5px auto; color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .reset-workspace label { position: relative; margin-bottom: 5px; }
 .reset-workspace select {
   appearance: none; cursor: pointer; padding: 4px 29px 4px 10px; border-radius: 8px;

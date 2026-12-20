@@ -1,4 +1,5 @@
 import { macAppStore } from "../../shared/distribution";
+import { allowDraftNavigation } from "../../app/useDraftGuard";
 import { isWindows } from "../../shared/platform";
 import { shortcut as shortcutLabel } from "../../shared/shortcut";
 import { FeatureGuide } from "../guide/Guide";
@@ -38,7 +39,12 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const [output, setOutput] = useState("");
   const [showSource, setShowSource] = useState(false);
   const [selection, setSelection] = useState<{ term: string; context: string } | null>(null);
-  const [lookupSelection, setLookupSelection] = useState<{ term: string; context: string } | null>(null);
+  const [lookupSelection, setLookupSelection] = useState<{ term: string; context: string; engine: TranslationEngine } | null>(null);
+  const lookupDrawer = useRef<HTMLElement>(null);
+  const changeLookup = async (next: typeof lookupSelection) => {
+    if (lookupDrawer.current?.querySelector('[data-unsaved="true"]') && !await allowDraftNavigation()) return;
+    setLookupSelection(next);
+  };
   const outputRef = useRef<HTMLDivElement>(null);
   const lookupCloseRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -56,7 +62,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const [pinned, setPinned] = useState(false);
   const [image, setImage] = useState("");
   const [imageLoading, setImageLoading] = useState(false);
-  const imageGeneration = useRef(0);
+  const sourceGeneration = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const shortcutDetails = useRef<HTMLDetailsElement>(null);
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
@@ -189,7 +195,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     return () => {
       alive = false;
       window.removeEventListener("focus", refresh);
-      imageGeneration.current += 1;
+      sourceGeneration.current += 1;
       generation.current += 1;
       void active.current?.cancel().catch(() => undefined);
       active.current = null;
@@ -229,7 +235,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
         latestSelection.current = selection.id;
         setBarPrefs(prefs);
         stop();
-        imageGeneration.current += 1; setImage(""); setImageLoading(false);
+        sourceGeneration.current += 1; setImage(""); setImageLoading(false);
         setText(selection.text);
         setTarget("zh");
         setOutput("");
@@ -293,33 +299,35 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   };
 
   const clear = () => {
-    setSelection(null); setLookupSelection(null); setShowSource(false); setImageViewer(false);
-    stop(); imageGeneration.current += 1;
+    setSelection(null); void changeLookup(null); setShowSource(false); setImageViewer(false);
+    stop(); sourceGeneration.current += 1;
     setText(""); setImage(""); setImageLoading(false); setOutput(""); setError(""); setMessage(""); setCopied(false);
     if (fileInput.current) fileInput.current.value = "";
   };
   const selectImage = async (file: File) => {
     stop();
-    const current = ++imageGeneration.current;
-    setSelection(null); setLookupSelection(null); setShowSource(false);
+    const current = ++sourceGeneration.current;
+    setSelection(null); void changeLookup(null); setShowSource(false);
     setImageLoading(true); setError(""); setOutput(""); setCopied(false);
     try {
       const data = await readTranslationImage(file);
-      if (current !== imageGeneration.current) return;
+      if (current !== sourceGeneration.current) return;
       setImage(data); setText(""); setMessage("");
-    } catch (e) { if (current === imageGeneration.current) setError(messageOf(e)); }
-    finally { if (current === imageGeneration.current) setImageLoading(false); }
+    } catch (e) { if (current === sourceGeneration.current) setError(messageOf(e)); }
+    finally { if (current === sourceGeneration.current) setImageLoading(false); }
   };
   const pasteFromClipboard = async () => {
+    const current = ++sourceGeneration.current;
+    setImageLoading(false);
     try {
       const value = await navigator.clipboard.readText();
+      if (current !== sourceGeneration.current) return;
       if (!value.trim()) {
         setMessage("剪贴板暂无可粘贴的文本");
         return;
       }
       stop();
       setSelection(null);
-      imageGeneration.current += 1;
       setShowSource(false);
       setImage("");
       setImageLoading(false);
@@ -329,6 +337,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       setCopied(false);
       setMessage("已从剪贴板粘贴文本");
     } catch {
+      if (current !== sourceGeneration.current) return;
       setError(`无法读取剪贴板，请直接按 ${shortcutLabel("V")} 粘贴`);
     }
   };
@@ -338,7 +347,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     stop();
     setSelection(null);
     setShowSource(false);
-    imageGeneration.current += 1;
+    sourceGeneration.current += 1;
     setImage("");
     setImageLoading(false);
     setText(output);
@@ -461,7 +470,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             </header>
             {image ? <div className="translation-image-preview"><button className="translation-image-open" aria-label="放大核对截图" onClick={() => setImageViewer(true)}><img src={image} alt="待翻译截图" /></button><div className="translation-copy-actions"><button className="button-secondary" onClick={() => setImageViewer(true)}>放大核对</button><button className="dictionary-clear" onClick={clear}>移除截图，改用文本</button></div></div> : <textarea id="translation-source" value={text} placeholder="输入或粘贴原文" spellCheck={false}
               onSelect={(event) => { const input = event.currentTarget; const value = input.value.slice(input.selectionStart, input.selectionEnd).trim(); if (!popup && value && value.length <= 120) setSelection({ term: value, context: input.value.slice(Math.max(0, input.selectionStart - 800), input.selectionEnd + 800).slice(0, 2000) }); }}
-              onChange={(event) => { stop(); setSelection(null); setShowSource(false); imageGeneration.current += 1; setImageLoading(false); setText(event.target.value); setOutput(""); setMessage(""); setError(""); setCopied(false); }}
+              onChange={(event) => { stop(); setSelection(null); setShowSource(false); sourceGeneration.current += 1; setImageLoading(false); setText(event.target.value); setOutput(""); setMessage(""); setError(""); setCopied(false); }}
               onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); run(); } }} />}
             <footer className="translation-source-footer">
               <div className="translation-source-meta">
@@ -525,8 +534,16 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
         </p>
       </div>
 
-      {selection && <div className="translation-selection-actions"><span>已选择：{selection.term}</span><button className="button-secondary" onClick={() => setLookupSelection(selection)}>查词与收藏</button><button className="dictionary-clear" onClick={() => setSelection(null)}>取消选择</button></div>}
-      {lookupSelection && <aside className="translation-lookup-drawer" aria-label="阅读查词" onKeyDown={(event) => { if (event.key === "Escape" && !(event.target as HTMLElement).closest("dialog")) { event.stopPropagation(); setLookupSelection(null); } }}><header><strong>阅读查词</strong><button ref={lookupCloseRef} className="icon-button" aria-label="关闭查词侧栏" onClick={() => setLookupSelection(null)}><X size={18} /></button></header><DictionaryPage key={`${engine}-${lookupSelection.term}-${lookupSelection.context}`} initialEngine={engine} embedded initialTerm={lookupSelection.term} initialContext={lookupSelection.context} /></aside>}
+      {selection && <div className="translation-selection-actions"><span>已选择：{selection.term}</span><button className="button-secondary" onClick={() => void changeLookup({ ...selection, engine })}>查词与收藏</button><button className="dictionary-clear" onClick={() => setSelection(null)}>取消选择</button></div>}
+      {lookupSelection && <aside ref={lookupDrawer} className="translation-lookup-drawer" aria-label="阅读查词" onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing && !(event.target as HTMLElement).closest("dialog")) {
+          event.stopPropagation();
+          void changeLookup(null);
+        }
+      }}>
+        <header><strong>阅读查词</strong><button ref={lookupCloseRef} className="icon-button" aria-label="关闭查词侧栏" onClick={() => void changeLookup(null)}><X size={18} /></button></header>
+        <DictionaryPage key={`${lookupSelection.engine}-${lookupSelection.term}-${lookupSelection.context}`} initialEngine={lookupSelection.engine} embedded initialTerm={lookupSelection.term} initialContext={lookupSelection.context} />
+      </aside>}
       {imageViewer && image && <TranslationImageViewer src={image} onClose={() => setImageViewer(false)} />}
       {error && <p className="translation-error" role="alert">{error}</p>}
 

@@ -13,9 +13,10 @@ import { ToolPage } from "./ToolPage";
 import { ColorWorkbench } from "./ColorWorkbench";
 import "./localTools.css";
 
-function CopyAction({ text, label }: { text: string; label: string }) {
+function CopyAction({ text, label, onCopied }: { text: string; label: string; onCopied?: () => void }) {
   const [status, setStatus] = useState("");
-  useEffect(() => { setStatus(""); }, [text]);
+  const attempt = useRef(0);
+  useEffect(() => { attempt.current++; setStatus(""); }, [text]);
   useEffect(() => {
     if (!status) return;
     const timer = window.setTimeout(() => setStatus(""), 2200);
@@ -23,8 +24,13 @@ function CopyAction({ text, label }: { text: string; label: string }) {
   }, [status]);
   return <button type="button" className="utility-copy" disabled={!text} aria-label={label}
     onClick={async () => {
-      try { await navigator.clipboard.writeText(text); setStatus("已复制"); }
-      catch { setStatus("复制失败"); }
+      const current = ++attempt.current;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (current !== attempt.current) return;
+        onCopied?.();
+        setStatus("已复制");
+      } catch { if (current === attempt.current) setStatus("复制失败"); }
     }}>
     {status === "已复制" ? <Check size={14} /> : <Copy size={14} />}
     <span aria-live="polite">{status || label}</span>
@@ -47,15 +53,21 @@ interface WorkspaceProps {
 
 function Workspace({ input, change, title, example, placeholder, outputTitle, output, children, copyLabel, code, confirmClear }: WorkspaceProps) {
   const [pasteFailed, setPasteFailed] = useState(false);
+  const [copied, setCopied] = useState<{ input: string; output: string }>();
+  // Markdown tracks its saved file separately, even when the source is copied.
+  const dirty = confirmClear ?? Boolean(input && input !== example && (input !== copied?.input || output !== copied.output));
   const source = useRef<HTMLTextAreaElement>(null);
   const update = (value: string) => { setPasteFailed(false); change(value); };
   return (
-    <div className="utility-workspace">
+    <div className="utility-workspace" data-unsaved={confirmClear === undefined && dirty || undefined}>
       <section>
         <header>
           <label htmlFor="utility-source">{title}</label>
           {input ? <button type="button" onClick={async () => {
-            if (!confirmClear || await confirmAction("当前内容尚未保存，确定清空？")) update("");
+            if (!dirty || await confirmAction(confirmClear === undefined
+              ? "处理结果尚未复制，确定清空原文？" : "当前内容尚未保存，确定清空？")) {
+              if (source.current?.value === input) update("");
+            }
           }}>清空</button> : <>
             <button type="button" onClick={() => update(example)}>载入示例</button>
             <button type="button" onClick={async () => {
@@ -71,7 +83,8 @@ function Workspace({ input, change, title, example, placeholder, outputTitle, ou
           onChange={(event) => update(event.target.value)} placeholder={placeholder} />
       </section>
       <section className={!input ? "ink-empty" : undefined}>
-        <header><h2>{outputTitle}</h2><CopyAction text={output} label={copyLabel || "复制结果"} /></header>
+        <header><h2>{outputTitle}</h2><CopyAction text={output} label={copyLabel || "复制结果"}
+          onCopied={confirmClear === undefined ? () => setCopied({ input, output }) : undefined} /></header>
         {children}
       </section>
     </div>
@@ -150,7 +163,7 @@ export function MarkdownPage() {
 
   return <ToolPage id="markdown" note="预览不加载远程图片，离开前请另存" actions={
     <div className="utility-actions">
-      <span role="status" data-unsaved={dirty || undefined}>
+      <span role="status" data-unsaved={dirty || saving || undefined} data-save-pending={saving || undefined}>
         {saveError ? "保存失败，请重试或复制源码" : dirty ? "尚未保存" : saved && source === saved && "已保存 Markdown 文件"}
       </span>
       <button type="button" className="button-secondary" onClick={() => void saveMarkdown()} disabled={!source || saving}>

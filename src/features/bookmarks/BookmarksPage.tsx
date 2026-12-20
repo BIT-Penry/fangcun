@@ -1,7 +1,7 @@
 import { confirmAction } from "../../shared/confirmAction";
 import { tip } from "../guide/tips";
 import { BookmarkFinder } from "./BookmarkFinder";
-import { type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Layers3, LayoutGrid, List, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, Sparkles, Tag, Trash2, Upload, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -365,6 +365,41 @@ function FolderBookmarkRow({ bookmark, folderBadge, copied, dragging, onOpen, on
   );
 }
 
+function useBookmarkDialog(open: boolean, busy: boolean, close: () => void) {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [open]);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!open || !dialog) return;
+    if (busy) dialog.focus({ preventScroll: true });
+    else (dialog.querySelector<HTMLElement>('[role="alert"]') ?? dialog.querySelector("button"))?.focus();
+  }, [open, busy]);
+  return {
+    ref, tabIndex: -1, "aria-busy": busy, "data-save-pending": busy || undefined,
+    onKeyDown(event: KeyboardEvent<HTMLElement>) {
+      if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (!busy) close();
+      }
+      if (event.key !== "Tab") return;
+      if (busy) return event.preventDefault();
+      const fields = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+      const first = fields[0], last = fields[fields.length - 1];
+      if (event.target === (event.shiftKey ? first : last) || !(event.target as HTMLElement).matches("button,input")) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    },
+  };
+}
+
 export function BookmarksPage() {
   const repository = useBookmarksStore();
   const { preference: browserPreference } = useBrowserPreference();
@@ -421,15 +456,9 @@ export function BookmarksPage() {
   const [contextMenuError, setContextMenuError] = useState("");
   const [savingFolder, setSavingFolder] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
-  const importDialog = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!importPreview) return;
-    const opener = document.activeElement;
-    importDialog.current?.querySelector("button")?.focus();
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, [importPreview]);
+  const [modalError, setModalError] = useState("");
+  const importDialog = useBookmarkDialog(!!importPreview, importing, () => setImportPreview(null));
+  const deleteDialog = useBookmarkDialog(!!folderDeleteRequest, deletingFolder, () => setFolderDeleteRequest(null));
   const pointerDrag = useRef<PointerDragSession | null>(null);
   const suppressDragClick = useRef(false);
   const loadMoreCards = useRef<HTMLButtonElement>(null);
@@ -837,6 +866,7 @@ export function BookmarksPage() {
       }
     }
     setFolderDeleteConfirmed(false);
+    setModalError("");
     setFolderDeleteRequest({
       id: folder.id,
       path: folderPaths.get(folder.id) ?? folder.name,
@@ -904,10 +934,11 @@ export function BookmarksPage() {
   };
 
   const deleteFolder = async () => {
-    if (!folderDeleteRequest) return;
+    if (!folderDeleteRequest || deletingFolder) return;
     const hasContents = folderDeleteRequest.childCount > 0 || folderDeleteRequest.bookmarkCount > 0;
     if (hasContents && !folderDeleteConfirmed) return;
     setDeletingFolder(true);
+    setModalError("");
     try {
       await repository.deleteFolder(folderDeleteRequest.id);
       const deletedIds = folderDeleteRequest.descendantIds;
@@ -921,7 +952,7 @@ export function BookmarksPage() {
       setFolderDeleteRequest(null);
       await load();
     } catch {
-      setLoadError("无法删除文件夹，请重试");
+      setModalError("无法删除文件夹，请重试");
     } finally {
       setDeletingFolder(false);
     }
@@ -951,6 +982,7 @@ export function BookmarksPage() {
       const existingCount = await repository.countExistingBookmarks(
         preview.bookmarks.map((bookmark) => bookmark.normalizedUrl),
       );
+      setModalError("");
       setImportPreview({ ...preview, existingCount });
       setImportStrategy("skip");
       setEnrichAfterImport("local");
@@ -1002,7 +1034,8 @@ export function BookmarksPage() {
   };
 
   const importBookmarks = async () => {
-    if (!importPreview) return;
+    if (!importPreview || importing) return;
+    setModalError("");
     setImporting(true);
     try {
       const result = await repository.importBookmarks(importPreview.bookmarks, importStrategy);
@@ -1019,7 +1052,7 @@ export function BookmarksPage() {
         void enrichImportedBookmarks(result.enrichmentTargets, summary, enrichAfterImport);
       }
     } catch {
-      setLoadError("导入失败，未完整写入的内容已撤销，请重试");
+      setModalError("导入失败，未完整写入的内容已撤销，请重试");
     } finally {
       setImporting(false);
     }
@@ -1415,7 +1448,7 @@ export function BookmarksPage() {
 
       {folderDeleteRequest && (
         <div className="dialog-backdrop">
-          <section role="dialog" aria-modal="true" aria-labelledby="folder-delete-title" className="bookmark-editor folder-delete-dialog">
+          <section {...deleteDialog} role="dialog" aria-modal="true" aria-labelledby="folder-delete-title" className="bookmark-editor folder-delete-dialog">
             <header className="bookmark-editor-header">
               <div><h2 id="folder-delete-title">删除文件夹？</h2></div>
               <button type="button" className="icon-button" disabled={deletingFolder}
@@ -1432,12 +1465,13 @@ export function BookmarksPage() {
                     {folderDeleteRequest.bookmarkCount > 0 && <span><strong>{folderDeleteRequest.bookmarkCount}</strong> 条书签</span>}
                   </div>
                   <label className="folder-delete-confirmation">
-                    <input type="checkbox" checked={folderDeleteConfirmed}
+                    <input type="checkbox" checked={folderDeleteConfirmed} disabled={deletingFolder}
                       onChange={(event) => setFolderDeleteConfirmed(event.target.checked)} />
                     <span>我确认删除这个文件夹及其中全部内容</span>
                   </label>
                 </>
               )}
+              {modalError && <p role="alert" tabIndex={-1} className="form-error">{modalError}</p>}
               <footer className="bookmark-editor-actions">
                 <button type="button" className="button-secondary" disabled={deletingFolder}
                   onClick={() => setFolderDeleteRequest(null)}>取消</button>
@@ -1455,21 +1489,7 @@ export function BookmarksPage() {
 
       {importPreview && (
         <div className="dialog-backdrop">
-          <section ref={importDialog} role="dialog" aria-modal="true" aria-labelledby="bookmark-import-title" className="bookmark-editor import-dialog"
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape" && !importing) {
-                event.preventDefault();
-                setImportPreview(null);
-              }
-              if (event.key !== "Tab") return;
-              const fields = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
-              const first = fields[0], last = fields[fields.length - 1];
-              if (event.target === (event.shiftKey ? first : last)) {
-                event.preventDefault();
-                (event.shiftKey ? last : first)?.focus();
-              }
-            }}>
+          <section {...importDialog} role="dialog" aria-modal="true" aria-labelledby="bookmark-import-title" className="bookmark-editor import-dialog">
             <header className="bookmark-editor-header">
               <div><h2 id="bookmark-import-title">导入检查</h2></div>
               <button type="button" className="icon-button" onClick={() => setImportPreview(null)} disabled={importing} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
@@ -1497,17 +1517,18 @@ export function BookmarksPage() {
                 <fieldset>
                   <legend>如何处理资料库中已有的网址？</legend>
                   <label className="import-strategy-option">
-                    <input type="radio" name="import-strategy" checked={importStrategy === "skip"} onChange={() => setImportStrategy("skip")} />
+                    <input type="radio" name="import-strategy" disabled={importing} checked={importStrategy === "skip"} onChange={() => setImportStrategy("skip")} />
                     <span><strong>保留现有书签</strong><small>跳过这些网址，不修改资料库中的内容</small></span>
                   </label>
                   <label className="import-strategy-option">
-                    <input type="radio" name="import-strategy" checked={importStrategy === "fill"} onChange={() => setImportStrategy("fill")} />
+                    <input type="radio" name="import-strategy" disabled={importing} checked={importStrategy === "fill"} onChange={() => setImportStrategy("fill")} />
                     <span><strong>补全缺失信息</strong><small>只补空白标题和文件夹，不覆盖已有内容</small></span>
                   </label>
                 </fieldset>
               )}
               <ImportOptions value={enrichAfterImport} onChange={setEnrichAfterImport}
                 count={importPreview.bookmarks.length} disabled={importing} />
+              {modalError && <p role="alert" tabIndex={-1} className="form-error">{modalError}</p>}
               <footer className="bookmark-editor-actions">
                 <button type="button" className="button-secondary" onClick={() => setImportPreview(null)} disabled={importing}>取消</button>
                 <button type="button" className="button-primary" onClick={() => void importBookmarks()} disabled={importActionDisabled}>{importActionLabel}</button>

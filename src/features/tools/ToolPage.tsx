@@ -1,4 +1,4 @@
-import { confirmAction } from "../../shared/confirmAction";
+import { allowDraftNavigation, hasDraft } from "../../app/useDraftGuard";
 import type { ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -11,9 +11,9 @@ export function ToolPage({ id, note, actions, children }: { id: ToolId; note?: s
   return (
     <section className="utility-page">
       <Link className="utility-return" to="/tools" onClick={async (event) => {
-        if (event.defaultPrevented || !event.currentTarget.parentElement?.querySelector('[data-unsaved="true"]')) return;
+        if (event.defaultPrevented || !hasDraft()) return;
         event.preventDefault();
-        if (await confirmAction("当前内容尚未保存，确定放弃更改并离开？")) navigate("/tools");
+        if (await allowDraftNavigation()) navigate("/tools");
       }}><ArrowLeft size={15} aria-hidden="true" />返回工具箱</Link>
       <header className="utility-heading">
         <img width={50} height={50} src={`/tool-art/${id}.svg`} alt="" />

@@ -234,7 +234,8 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
   }}>
     {error && <div className="paper-row paper-alert" role="alert">{error}<button onClick={() => setError("")}>知道了</button></div>}
     {shown && <FeatureGuide name="papers" />}
-    {editing ? <TopicEditor topics={topics} initial={editing === "new" ? undefined : editing} service={service}
+    {editing ? <TopicEditor key={editing === "new" ? "new" : "edit-" + editing.id}
+      topics={topics} initial={editing === "new" ? undefined : editing} service={service} shown={shown}
       onCancel={() => { setEditing(null); setError(""); }}
       onRemove={(id) => changeTopics(topics.filter((topic) => topic.id !== id), topics.find((topic) => topic.id === id))}
       onSave={(topic) => changeTopics(editing === "new" ? [...topics, topic] : topics.map((t) => t.id === topic.id ? topic : t),

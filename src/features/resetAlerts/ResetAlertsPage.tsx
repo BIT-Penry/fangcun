@@ -110,7 +110,8 @@ export function ResetAlertsPage() {
   const { preference } = useBrowserPreference();
   const [params, setParams] = useSearchParams();
   const platform = tools.find(tool => tool === params.get("tool"));
-  const type = params.get("type") ?? "";
+  const requested = params.get("type");
+  const type = requested === "usage_reset" || requested === "reset_card" ? requested : "";
   const filter = (tool?: string, type?: string) => {
     const next = new URLSearchParams();
     if (tool) next.set("tool", tool);
@@ -123,7 +124,17 @@ export function ResetAlertsPage() {
   const [limit, setLimit] = useState(24);
   const list = useRef<HTMLDivElement>(null);
   const filtered = events.filter(item => (!platform || item.tool === platform) && (!type || item.type === type));
+  const scheduled = filtered.filter(item => item.stage === "scheduled").length;
   const selected = filtered.find(item => keyOf(item) === selection) ?? filtered[0];
+  const nextFocus = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const index = nextFocus.current;
+    if (index === null) return;
+    nextFocus.current = null;
+    const next = list.current?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")[index];
+    next?.focus();
+    next?.click();
+  }, [limit]);
   const firstUse = !enabled && !checkedAt && !events.length;
   const open = (url: string) => {
     setLinkError(false);
@@ -151,7 +162,7 @@ export function ResetAlertsPage() {
     {linkError && <p className="reset-error" role="alert">无法打开公告来源，请检查浏览器设置</p>}
     {!events.length ? <section className="reset-intro">
       <div>{tools.map(tool => <PlatformMark key={tool} tool={tool} />)}</div>
-      <h2>{busy ? "正在获取公告…" : firstUse ? "有重置消息时提醒我" : "暂无重置公告"}</h2>
+      <h2>{busy ? "正在获取公告…" : error ? "暂时无法获取公告" : firstUse ? "有重置消息时提醒我" : "暂无重置公告"}</h2>
       <p>从 AI 哨兵获取公开公告，不读取你的个人额度。开启后，方寸运行期间每 5 分钟检查一次。首次同步仅载入记录。</p>
       <p>新公告会在方寸内弹出，切到其他应用时显示桌面浮窗。</p>
       {firstUse && <div>
@@ -167,6 +178,7 @@ export function ResetAlertsPage() {
             {tool ? platforms[tool] : "全部"}
           </button>)}
         </div>
+        <span className="reset-tally" role="status">共 {filtered.length} 条公告{scheduled > 0 && " · " + scheduled + " 条预告"}</span>
         <label><select aria-label="公告类型" value={type} onChange={e => filter(platform, e.target.value)}>
           <option value="">全部类型</option><option value="usage_reset">直接重置</option><option value="reset_card">重置卡</option>
         </select><ChevronDown size={14} /></label>
@@ -196,7 +208,7 @@ export function ResetAlertsPage() {
               {active ? <Check size={15} /> : <ChevronRight size={15} />}
             </button>;
           })}
-          {filtered.length > limit && <button className="reset-link" onClick={() => setLimit(limit + 24)}>查看更多<ChevronDown size={14} /></button>}
+          {filtered.length > limit && <button className="reset-link" onClick={() => { nextFocus.current = limit; setLimit(limit + 24); }}>查看更多<ChevronDown size={14} /></button>}
         </div>
         <EventDetail key={keyOf(selected)} item={selected} open={open} />
       </div> : <div className="reset-intro">

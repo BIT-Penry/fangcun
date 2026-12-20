@@ -1,3 +1,4 @@
+import { RemoteImage } from "../../shared/RemoteImage";
 import { confirmAction } from "../../shared/confirmAction";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -104,6 +105,12 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [mode, setMode] = useState<"preview" | "edit">(isNew ? "edit" : "preview");
   const [status, setStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">(isNew ? "idle" : "loading");
   const [message, setMessage] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const deleteError = useRef<HTMLParagraphElement>(null);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  useEffect(() => {
+    if (deleteFailed) deleteError.current?.focus();
+  }, [deleteFailed]);
   const [copied, setCopied] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const documentRef = useRef<HTMLDivElement>(null);
@@ -164,9 +171,18 @@ function SkillDetail({ skillId }: { skillId: string }) {
   };
 
   const deleteSkill = async () => {
-    if (!skillId || isNew || !await confirmAction(`删除 Skill“${draft.name || "未命名 Skill"}”？此操作无法撤销。`)) return;
-    await repository.deleteSkill(skillId);
-    returnToLibrary(true);
+    if (!skillId || isNew || deleting || !await confirmAction(`删除 Skill“${draft.name || "未命名 Skill"}”？此操作无法撤销。`)) return;
+    setDeleting(true);
+    setDeleteFailed(false);
+    setMessage("");
+    try {
+      await repository.deleteSkill(skillId);
+      returnToLibrary(true);
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const copyContent = async () => {
@@ -297,16 +313,19 @@ function SkillDetail({ skillId }: { skillId: string }) {
   );
 
   return (
-    <section className="skill-detail-page" data-unsaved={unsaved || undefined}>
+    <section className="skill-detail-page" data-unsaved={unsaved || deleting || undefined} data-save-pending={status === "saving" || deleting || undefined}>
       <header className="skill-detail-header">
-        <button type="button" className="skill-back-button" disabled={status === "saving"} onClick={async () => {
+        <button type="button" className="skill-back-button" disabled={deleting || status === "saving"} onClick={async () => {
           if (!unsaved || await confirmAction("更改尚未保存，放弃编辑并返回技能库？")) returnToLibrary();
         }}><ArrowLeft aria-hidden="true" size={17} />返回技能库</button>
         <div className="skill-detail-actions">
           {!isNew && <button type="button" className="button-secondary" onClick={() => void copyContent()}>{copied ? <Check aria-hidden="true" size={15} /> : <Clipboard aria-hidden="true" size={15} />}{copied ? "已复制" : "复制正文"}</button>}
-          {!isNew && <button type="button" className="button-secondary" disabled={status === "saving"} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
-          {mode === "preview" ? <button type="button" className="button-primary" onClick={() => setMode("edit")}>编辑 Skill</button>
-            : <><button type="button" className="button-secondary" disabled={status === "saving"} onClick={async () => {
+          {!isNew && <button type="button" className="button-secondary" disabled={deleting || status === "saving"} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
+          {mode === "preview" ? <button type="button" className="button-primary" disabled={deleting} onClick={() => {
+            setDeleteFailed(false);
+            setMode("edit");
+          }}>编辑 Skill</button>
+            : <><button type="button" className="button-secondary" disabled={deleting || status === "saving"} onClick={async () => {
               if (changed && !await confirmAction(isNew ? "确定清空还未创建的技能内容？" : "确定放弃对这项技能的更改？")) return;
               setDraft(skill ? toInput(skill) : EMPTY_INPUT); setTagText(skill?.tags.join(", ") ?? "");
               discardSuggestion(); setMode(isNew ? "edit" : "preview");
@@ -331,6 +350,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
           <div ref={documentRef} className="skill-markdown markdown-preview">
             <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[omitRepeatedTitle(draft.name)]} components={{
               pre: SkillCodeBlock,
+              img: RemoteImage,
               a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); if (href) void openExternalUrl(href); }}>{children}</a>,
             }}>{previewContent}</ReactMarkdown>
           </div>
@@ -341,7 +361,8 @@ function SkillDetail({ skillId }: { skillId: string }) {
           {resourceGroups.length > 0 && <section><h2>包含资源</h2><div className="skill-resource-summary">{resourceGroups.map(({ kind, label, icon: Icon, count }) => <div key={kind}><Icon aria-hidden="true" size={15} /><span>{label}</span><strong>{count}</strong></div>)}</div></section>}
           <section><h2>来源</h2><p>{draft.sourceName || "手动创建"}</p>{resourceGroups.some(({ kind }) => kind === "script") && <small>方寸只保存脚本，不会执行。</small>}</section>
           {draft.notes && <section><h2>使用备注</h2><p>{draft.notes}</p></section>}
-          <button type="button" className="skill-delete-button" onClick={() => void deleteSkill()}><Trash2 aria-hidden="true" size={14} />删除 Skill</button>
+          {deleteFailed && <p ref={deleteError} className="inline-error" tabIndex={-1} role="alert">删除 Skill 失败，请检查资料库后重试。</p>}
+          <button type="button" className="skill-delete-button" disabled={deleting} onClick={() => void deleteSkill()}><Trash2 aria-hidden="true" size={14} />删除 Skill</button>
         </aside>
       </div> : <div className="skill-editor-layout" inert={status === "saving"}
         onChangeCapture={() => { if (aiAction !== "idle" || preview) discardSuggestion(); }}>

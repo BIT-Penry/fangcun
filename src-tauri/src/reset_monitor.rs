@@ -85,9 +85,14 @@ impl Cache {
             }
             let new_stage = match previous {
                 Some(old) => old.stage != item.stage,
-                None => latest
-                    .get(&item.tool)
-                    .is_some_and(|time| event_time(&item) >= time.as_str()),
+                None => match latest.get(&item.tool) {
+                    Some(time) => event_time(&item) >= time.as_str(),
+                    // A partial first response may omit an entire platform. In that
+                    // case use the previous successful check to silence backfills.
+                    None => crate::news::parse_iso_timestamp(event_time(&item))
+                        .and_then(|s| u64::try_from(s).ok())
+                        .is_some_and(|s| s >= self.checked_at),
+                },
             };
             if self.checked_at != 0 && self.enabled && new_stage && !self.muted.contains(&item.tool)
             {
@@ -469,6 +474,28 @@ mod tests {
         assert_eq!(cache.events[0].id, "2");
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].id, "2");
+    }
+
+    #[test]
+    fn first_event_for_a_missing_platform_only_notifies_if_after_last_check() {
+        let mut cache = Cache {
+            enabled: true,
+            ..Cache::default()
+        };
+        assert!(cache.merge(vec![scheduled("codex", "1")], START).is_empty());
+        let history = ResetEvent {
+            announced_at: "2025-12-31T23:59:30Z".into(),
+            ..scheduled("antigravity", "2")
+        };
+        let fresh = ResetEvent {
+            announced_at: "2026-01-01T00:01:00Z".into(),
+            ..scheduled("antigravity", "3")
+        };
+        let notices = cache.merge(vec![history, fresh.clone()], START + 300);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].id, "3");
+        assert!(cache.merge(vec![fresh], START + 600).is_empty());
+        assert_eq!(cache.events.len(), 3);
     }
 
     #[test]

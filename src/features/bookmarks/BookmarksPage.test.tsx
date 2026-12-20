@@ -432,11 +432,27 @@ describe("BookmarksPage", () => {
     await screen.findByRole("heading", { name: "PyTorch 文档" });
     await user.click(screen.getByRole("button", { name: "文件夹视图" }));
     await user.click(screen.getByRole("button", { name: "查看文件夹 空目录" }));
-    await user.click(screen.getByRole("button", { name: "删除文件夹 空目录" }));
+    const opener = screen.getByRole("button", { name: "删除文件夹 空目录" });
+    await user.click(opener);
+    const firstDialog = screen.getByRole("dialog", { name: "删除文件夹？" });
+    for (let index = 0; index < 6; index++) {
+      expect(firstDialog).toContainElement(document.activeElement as HTMLElement);
+      await user.tab({ shift: index >= 3 });
+    }
+    await user.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(repository.deleteFolder).not.toHaveBeenCalled();
+    await user.click(opener);
 
     const dialog = screen.getByRole("dialog", { name: "删除文件夹？" });
     expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+    vi.mocked(repository.deleteFolder).mockRejectedValueOnce(new Error("busy"));
     await user.click(within(dialog).getByRole("button", { name: "删除文件夹" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("无法删除文件夹");
+    expect(within(dialog).getByRole("alert")).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "删除文件夹" }));
+    await waitFor(() => expect(repository.deleteFolder).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(repository.deleteFolder).toHaveBeenCalledWith("folder-empty"));
   });
 

@@ -49,6 +49,42 @@ it("does not send a Chinese title as a chat request when Chinese is selected", a
 });
 
 describe("TranslationPage", () => {
+  it("keeps newer typing when a clipboard read returns late", async () => {
+    let resolve!: (text: string) => void;
+    const read = new Promise<string>((done) => { resolve = done; });
+    vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText: () => read } });
+    try {
+      renderPage();
+      await screen.findByText("DeepSeek · test-model");
+      fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "正在输入的原文" } });
+      await act(async () => resolve("迟到的旧剪贴板文本"));
+      expect(screen.getByLabelText("原文")).toHaveValue("正在输入的原文");
+      expect(screen.queryByText("已从剪贴板粘贴文本")).toBeNull();
+      expect(startTranslation).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("accepts only the most recent paste and ignores a superseded read error", async () => {
+    let fail!: () => void;
+    const readText = vi.fn()
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = () => reject(new Error("失败")); }))
+      .mockResolvedValueOnce("新剪贴板内容");
+    vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText } });
+    try {
+      renderPage();
+      await screen.findByText("DeepSeek · test-model");
+      const paste = screen.getByRole("button", { name: "粘贴" });
+      fireEvent.click(paste);
+      fireEvent.click(paste);
+      await screen.findByDisplayValue("新剪贴板内容");
+      await act(async () => fail());
+      expect(screen.queryByText(/无法读取剪贴板/)).toBeNull();
+      expect(screen.getByLabelText("原文")).toHaveValue("新剪贴板内容");
+      expect(readText).toHaveBeenCalledTimes(2);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("offers opt-in Windows selection and engine switching without macOS permissions", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     try {

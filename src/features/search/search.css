@@ -4,3 +4,11 @@
 .global-search .search-close { display: grid; place-items: center; min-width: 40px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--text-muted); }
 .global-search .search-close kbd { padding: 2px 7px; border: 1px solid var(--border); border-radius: 5px; font: inherit; font-size: 14px; }
 .global-search .search-close:hover { color: var(--text); }
+
+@media (max-height: 680px) {
+  .dialog-backdrop.search-backdrop { padding-top: 7vh; }
+  .search-backdrop .global-search { max-height: 86vh; }
+  .global-search .search-result { padding-block: 7px; }
+  .global-search .search-group + .search-group { padding-top: 6px; }
+  .global-search .search-hints { padding-block: 8px; }
+}

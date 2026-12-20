@@ -1,5 +1,8 @@
+import { RemoteImage } from "../../shared/RemoteImage";
+import { confirmAction } from "../../shared/confirmAction";
+import { allowDraftNavigation, hasDraft } from "../../app/useDraftGuard";
 import { shortcut } from "../../shared/shortcut";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import {
   ArrowLeft,
   Check,
@@ -11,7 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { readDroppedImage, useDesktopImageDrop } from "../tools/desktopImageDrop";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
@@ -54,7 +57,10 @@ function writeRecentFormulas(items: string[]) {
   try {
     if (items.length === 0) window.localStorage.removeItem(RECENT_FORMULAS_KEY);
     else window.localStorage.setItem(RECENT_FORMULAS_KEY, JSON.stringify(items.slice(0, MAX_RECENT_FORMULAS)));
-  } catch { /* localStorage is optional */ }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function formatLatexForCopy(latex: string, format: CopyFormat): string {
@@ -151,20 +157,58 @@ function errorMessage(error: unknown): string {
 }
 
 export function FormulaPage() {
+  const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
   const requestVersion = useRef(0);
+  const edits = useRef(0);
+  const copyVersion = useRef(0);
+  const copyTimer = useRef<number | undefined>(undefined);
+  const field = useRef<HTMLTextAreaElement>(null);
   const output = useRef<HTMLElement>(null);
+  const history = useRef<HTMLElement>(null);
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [imageDataUrl, setImageDataUrl] = useState("");
   const [imageName, setImageName] = useState("");
   const [imagePreparation, setImagePreparation] = useState("已准备识别");
-  const [latex, setLatex] = useState<string | null>(null);
+  const [result, setResult] = useState<{ original: string; value: string; copied: string | null } | null>(null);
+  const latex = result?.value ?? null;
+  const dirty = result && result.value !== result.original && result.value !== result.copied;
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "recognizing" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
   const [copiedFormat, setCopiedFormat] = useState<CopyFormat | false>(false);
+  const [copyError, setCopyError] = useState("");
+  const [historyError, setHistoryError] = useState("");
   const [recentFormulas, setRecentFormulas] = useState<string[]>(() => readRecentFormulas());
+
+  const clearCopyFeedback = useCallback(() => {
+    copyVersion.current++;
+    window.clearTimeout(copyTimer.current);
+    setCopiedFormat(false);
+    setCopyError("");
+  }, []);
+
+  const replaceResult = useCallback((value: string | null) => {
+    edits.current++;
+    clearCopyFeedback();
+    setResult(value === null ? null : { original: value, value, copied: null });
+  }, [clearCopyFeedback]);
+
+  // Desktop drops and native confirmation dialogs can finish after a later edit.
+  const beforeReplace = useCallback((action: string, revision = edits.current) => {
+    if (revision !== edits.current) return Promise.resolve(false);
+    if (field.current?.dataset.unsaved !== "true") return;
+    const version = requestVersion.current;
+    return confirmAction(`校对内容尚未复制。${action}会替换当前内容，确定继续？`)
+      .then(accepted => accepted && revision === edits.current && version === requestVersion.current);
+  }, []);
+
+  const guardLink = (to: string) => async (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || !hasDraft()) return;
+    event.preventDefault();
+    if (await allowDraftNavigation()) navigate(to);
+  };
 
   useEffect(() => {
     void getAiServiceConfig()
@@ -178,6 +222,7 @@ export function FormulaPage() {
 
   const selectImage = useCallback(async (input: File | string) => {
     const version = ++requestVersion.current;
+    const revision = edits.current;
     setStatus("loading");
     setMessage("正在读取图片…");
     try {
@@ -185,21 +230,28 @@ export function FormulaPage() {
       if (version !== requestVersion.current) return;
       const prepared = await readFormulaImage(file);
       if (version !== requestVersion.current) return;
+      const decision = beforeReplace("更换图片", revision);
+      if (decision && !await decision) {
+        if (version === requestVersion.current) {
+          setStatus("idle");
+          setMessage("");
+        }
+        return;
+      }
       setImageDataUrl(prepared.dataUrl);
       setImageName(file.name || "粘贴的公式截图");
       setImagePreparation(prepared.outputBytes < prepared.originalBytes * 0.9
         ? `已优化 ${formatImageBytes(prepared.originalBytes)} → ${formatImageBytes(prepared.outputBytes)}`
         : "已准备识别");
-      setLatex(null);
+      replaceResult(null);
       setStatus("idle");
       setMessage("");
-      setCopiedFormat(false);
     } catch (error) {
       if (version !== requestVersion.current) return;
       setStatus("error");
       setMessage(errorMessage(error));
     }
-  }, []);
+  }, [beforeReplace, replaceResult]);
 
   useDesktopImageDrop(selectImage, setDragging);
 
@@ -208,6 +260,10 @@ export function FormulaPage() {
       output.current?.scrollIntoView?.({ block: "nearest" });
     }
   }, [status]);
+
+  useEffect(() => {
+    if (historyError) history.current?.scrollIntoView?.({ block: "nearest" });
+  }, [historyError]);
 
   useEffect(() => {
     const pasteImage = (event: ClipboardEvent) => {
@@ -222,6 +278,8 @@ export function FormulaPage() {
     window.addEventListener("paste", pasteImage);
     return () => {
       requestVersion.current++;
+      copyVersion.current++;
+      window.clearTimeout(copyTimer.current);
       window.removeEventListener("paste", pasteImage);
     };
   }, [selectImage]);
@@ -244,38 +302,65 @@ export function FormulaPage() {
     }
   };
 
-  const reset = () => {
+  const reset = async () => {
+    const decision = beforeReplace("重新选择图片");
+    if (decision && !await decision) return;
     requestVersion.current++;
     setImageDataUrl("");
     setImageName("");
     setImagePreparation("已准备识别");
-    setLatex(null);
+    replaceResult(null);
     setStatus("idle");
     setMessage("");
-    setCopiedFormat(false);
   };
 
   const recordRecentFormula = (value: string) => {
     const clean = value.trim();
     if (!clean) return;
-    setRecentFormulas((current) => {
-      const next = [clean, ...current.filter((item) => item !== clean)].slice(0, MAX_RECENT_FORMULAS);
-      writeRecentFormulas(next);
-      return next;
-    });
+    const next = [clean, ...recentFormulas.filter((item) => item !== clean)].slice(0, MAX_RECENT_FORMULAS);
+    setRecentFormulas(next);
+    setHistoryError(writeRecentFormulas(next) ? "" : "未能保存最近记录，请在离开前复制公式。");
+  };
+
+  const clearHistory = async () => {
+    const version = requestVersion.current;
+    if (!await confirmAction("清空本机最近识别的公式？当前编辑内容会保留。") || version !== requestVersion.current) return;
+    if (!writeRecentFormulas([])) {
+      setHistoryError("未能清空最近记录，请稍后重试。");
+      return;
+    }
+    setHistoryError("");
+    setRecentFormulas([]);
+  };
+
+  const openRecent = async (item: string) => {
+    const decision = beforeReplace("载入历史公式");
+    if (decision && !await decision) return;
+    requestVersion.current++;
+    replaceResult(item);
+    setStatus("idle");
+    setMessage("已载入最近识别的 LaTeX，可直接编辑或复制");
   };
 
   const recognize = async () => {
     if (!imageDataUrl || !config?.configured || status === "loading" || status === "recognizing") return;
+    const decision = beforeReplace("重新识别");
+    if (decision && !await decision) return;
     const version = ++requestVersion.current;
+    const revision = edits.current;
     const startedAt = performance.now();
     setStatus("recognizing");
     setMessage("正在识别公式…");
     try {
-      const result = await recognizeFormula(imageDataUrl);
+      const recognized = await recognizeFormula(imageDataUrl);
       if (version !== requestVersion.current) return;
-      setLatex(result.latex);
-      recordRecentFormula(result.latex);
+      if (revision !== edits.current) {
+        setStatus("idle");
+        setMessage("识别期间有新修改，已保留当前校对内容。");
+        return;
+      }
+      replaceResult(recognized.latex);
+      recordRecentFormula(recognized.latex);
       setStatus("success");
       const seconds = Math.max(0.1, (performance.now() - startedAt) / 1_000).toFixed(1);
       setMessage(`识别完成 · ${seconds} 秒，可继续校正或复制 LaTeX`);
@@ -287,24 +372,30 @@ export function FormulaPage() {
   };
 
   const copyLatex = async (format: CopyFormat = "raw") => {
-    if (!latex) return;
+    if (!latex?.trim()) return;
+    clearCopyFeedback();
+    const version = copyVersion.current;
     try {
       await navigator.clipboard.writeText(formatLatexForCopy(latex, format));
+      if (version !== copyVersion.current) return;
+      setResult(current => current && { ...current, copied: latex });
       setCopiedFormat(format);
-      window.setTimeout(() => setCopiedFormat((current) => (current === format ? false : current)), 1_600);
+      copyTimer.current = window.setTimeout(() => setCopiedFormat(false), 1_600);
     } catch {
-      setStatus("error");
-      setMessage("复制失败，请手动选择 LaTeX 内容");
+      if (version === copyVersion.current) setCopyError("复制失败，请手动选择 LaTeX 内容");
     }
   };
 
   const modelReady = Boolean(config?.configured);
+  const correction = result && result.value !== result.original;
+  const feedback = copyError || (correction && !dirty && status === "idle" ? "校对内容已复制，最近记录仅保留识别结果。" :
+    message || (dirty ? "校对内容尚未复制，最近记录仅保留识别结果。" : ""));
 
   return (
     <section className="formula-page">
       <header className="formula-page-header">
         <div>
-          <Link className="utility-return" to="/tools"><ArrowLeft aria-hidden="true" size={15} />返回工具箱</Link>
+          <Link className="utility-return" to="/tools" onClick={guardLink("/tools")}><ArrowLeft aria-hidden="true" size={15} />返回工具箱</Link>
           <div className="utility-heading">
             <img width={50} height={50} src="/tool-art/formula.svg" alt="" />
             <h1>公式识别</h1>
@@ -312,10 +403,10 @@ export function FormulaPage() {
         </div>
         <div className="formula-provider">
           {configLoading && <span>正在检查 AI 服务…</span>}
-          {!configLoading && modelReady && <><span>{config?.displayName} · {config?.model}</span><Link to="/settings#ai">更换模型</Link></>}
+          {!configLoading && modelReady && <><span>{config?.displayName} · {config?.model}</span><Link to="/settings#ai" onClick={guardLink("/settings#ai")}>更换模型</Link></>}
           {!configLoading && !modelReady && <>
             <span>尚未配置 AI 服务</span>
-            <Link to="/settings#ai">配置模型</Link>
+            <Link to="/settings#ai" onClick={guardLink("/settings#ai")}>配置模型</Link>
           </>}
         </div>
       </header>
@@ -378,7 +469,7 @@ export function FormulaPage() {
           <header className="formula-panel-heading formula-output-heading">
             <div className="formula-heading-icon"><Sigma aria-hidden="true" size={18} /></div>
             <h2>LaTeX</h2>
-            {latex && <button type="button" className="button-secondary" onClick={() => void copyLatex("raw")}>
+            {latex !== null && <button type="button" className="button-secondary" disabled={!latex.trim()} onClick={() => void copyLatex("raw")}>
               {copiedFormat === "raw" ? <Check aria-hidden="true" size={15} /> : <Copy aria-hidden="true" size={15} />}
               {copiedFormat === "raw" ? "已复制" : "复制 LaTeX"}
             </button>}
@@ -387,7 +478,7 @@ export function FormulaPage() {
           {latex !== null ? <div className="formula-result">
             <div className="formula-render-preview" aria-label="公式渲染预览">
               <span className="formula-preview-tag" aria-hidden="true">KaTeX 预览</span>
-              <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+              <ReactMarkdown skipHtml remarkPlugins={[remarkMath]} rehypePlugins={[[rehypeKatex, { trust: false }]]} components={{ img: RemoteImage }}>
                 {`$$\n${latex}\n$$`}
               </ReactMarkdown>
             </div>
@@ -405,24 +496,36 @@ export function FormulaPage() {
                 </button>
               </div>
             </div>
-            <textarea id="formula-latex" className="formula-code-editor" value={latex}
-              readOnly={status === "recognizing" || status === "loading"} spellCheck={false} onChange={(event) => { setLatex(event.target.value); setCopiedFormat(false); }} />
+            <textarea ref={field} id="formula-latex" className="formula-code-editor" value={latex}
+              data-unsaved={dirty || undefined} spellCheck={false}
+              onCompositionStart={() => { edits.current++; clearCopyFeedback(); }}
+              onChange={(event) => {
+                const value = event.target.value;
+                edits.current++;
+                clearCopyFeedback();
+                setResult(current => current && { ...current, value });
+                if (status !== "recognizing" && status !== "loading") {
+                  setMessage("");
+                  setStatus("idle");
+                }
+              }} />
           </div> : <div className="formula-output-empty">
             <span className="formula-empty-badge" aria-hidden="true"><Sigma size={24} /></span>
             <strong>公式预览</strong>
           </div>}
 
-          {message && <p role={status === "error" ? "alert" : "status"}
-            className={`formula-status ${status}`}>{message}</p>}
+          {feedback && <p role={copyError || status === "error" ? "alert" : "status"}
+            className={`formula-status ${copyError ? "error" : status}`}>{feedback}</p>}
         </section>
       </div>
 
       {recentFormulas.length > 0 && (
-        <aside className="formula-recent-strip" aria-label="最近识别的公式">
+        <aside ref={history} className="formula-recent-strip" aria-label="最近识别的公式">
           <header>
             <span>最近识别</span>
-            <button type="button" className="formula-recent-clear" onClick={() => { setRecentFormulas([]); writeRecentFormulas([]); }}>清空记录</button>
+            <button type="button" className="formula-recent-clear" disabled={status === "recognizing"} onClick={() => void clearHistory()}>清空记录</button>
           </header>
+          {historyError && <p role="alert" className="formula-status error">{historyError}</p>}
           <div className="formula-recent-list">
             {recentFormulas.map((item) => (
               <button
@@ -430,13 +533,7 @@ export function FormulaPage() {
                 type="button"
                 className="formula-recent-chip"
                 title={item}
-                onClick={() => {
-                  requestVersion.current++;
-                  setLatex(item);
-                  setCopiedFormat(false);
-                  setStatus("idle");
-                  setMessage("已载入最近识别的 LaTeX，可直接编辑或复制");
-                }}
+                onClick={() => void openRecent(item)}
               >
                 <code>{item}</code>
               </button>

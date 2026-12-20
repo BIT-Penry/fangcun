@@ -25,6 +25,8 @@ export function useUnsavedChanges({ dirty, saving, onSave, label }: {
     // Both the sidebar and language tabs use React Router links.
     const guard = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      // Let the shell flush the reading drawer before a background-edit dialog can navigate.
+      if (document.querySelector('[data-quick-note][data-unsaved="true"]')) return;
       const link = (event.target as Element)?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!link || link.target || link.hasAttribute("download") || link.origin !== window.location.origin || link.pathname === pathname) return;
       event.preventDefault();

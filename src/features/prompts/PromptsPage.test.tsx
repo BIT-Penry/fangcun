@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Link, MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { BrowserRouter, Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { allowDraftNavigation, DraftHistoryGuard } from "../../app/useDraftGuard";
 import { PromptsProvider } from "./PromptsContext";
 import { PromptsPage } from "./PromptsPage";
 import type { Prompt, PromptsStore } from "./types";
@@ -41,7 +42,180 @@ function renderPage(store: PromptsStore, route = "/prompts") {
   );
 }
 
+async function openFromTools(store: PromptsStore) {
+  window.history.replaceState(null, "", "/tools");
+  render(<BrowserRouter>
+    <DraftHistoryGuard />
+    <Routes>
+      <Route path="/tools" element={<Link to="/prompts">从工具箱打开提示词</Link>} />
+      <Route path="/prompts" element={<PromptsProvider repository={store}><PromptsPage /></PromptsProvider>} />
+    </Routes>
+  </BrowserRouter>);
+  fireEvent.click(screen.getByText("从工具箱打开提示词"));
+  fireEvent.click(await screen.findByRole("button", { name: "查看 论文摘要" }));
+  return screen.getByLabelText("提示词正文");
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
 describe("PromptsPage", () => {
+  it("waits for the edited prompt to be saved exactly once before history back", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    let finish!: () => void;
+    const save = new Promise<void>((resolve) => { finish = resolve; });
+    const store = createStore({ updatePrompt: vi.fn().mockReturnValue(save) });
+    const body = await openFromTools(store);
+    fireEvent.change(body, { target: { value: "刚输入的正文" } });
+    act(() => window.history.back());
+    await waitFor(() => expect(store.updatePrompt).toHaveBeenCalledWith(prompt.id,
+      expect.objectContaining({ content: "刚输入的正文" })));
+    expect(ask).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-autosave", "true");
+    expect(body).toHaveValue("刚输入的正文");
+    fireEvent(window, new Event("blur"));
+    await act(async () => { finish(); await save; });
+    expect(await screen.findByText("从工具箱打开提示词")).toBeVisible();
+    expect(store.updatePrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores history after a save failure and never writes abandoned text on blur or cleanup", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const store = createStore({ updatePrompt: vi.fn().mockRejectedValueOnce(new Error("disk")).mockResolvedValue(undefined) });
+    const body = await openFromTools(store);
+    fireEvent.change(body, { target: { value: "这次不保留" } });
+    act(() => window.history.back());
+    expect(await screen.findByText(/保存失败/)).toBeVisible();
+    await waitFor(() => expect(window.location.pathname).toBe("/prompts"));
+    expect(ask).not.toHaveBeenCalled();
+    expect(body).toHaveValue("这次不保留");
+    const discard = screen.getByRole("button", { name: "放弃修改" });
+    ask.mockImplementationOnce(() => { window.dispatchEvent(new Event("blur")); return false; });
+    await act(async () => { fireEvent.click(discard); });
+    expect(body).toHaveValue("这次不保留");
+    expect(store.updatePrompt).toHaveBeenCalledTimes(1);
+    ask.mockImplementationOnce(() => { window.dispatchEvent(new Event("blur")); return true; });
+    await act(async () => { fireEvent.click(discard); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(prompt.content)).toBeVisible();
+    act(() => window.history.back());
+    expect(await screen.findByText("从工具箱打开提示词")).toBeVisible();
+    expect(store.updatePrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays in the editor when a newer revision arrives during an in-flight save", async () => {
+    let finish!: () => void;
+    const first = new Promise<void>((resolve) => { finish = resolve; });
+    const store = createStore({ updatePrompt: vi.fn().mockReturnValueOnce(first).mockResolvedValue(undefined) });
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: "第一版" } });
+    fireEvent(window, new Event("blur"));
+    const leaving = allowDraftNavigation();
+    fireEvent.change(body, { target: { value: "新版本，保留编辑器" } });
+    await act(async () => {
+      finish();
+      expect(await leaving).toBe(false);
+    });
+    expect(store.updatePrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-unsaved", "true");
+    expect(body).toHaveValue("新版本，保留编辑器");
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).toHaveBeenCalledTimes(2);
+    expect(store.updatePrompt).toHaveBeenLastCalledWith(prompt.id, expect.objectContaining({ content: "新版本，保留编辑器" }));
+    expect(screen.getByRole("dialog")).not.toHaveAttribute("data-unsaved");
+  });
+
+  it("keeps a blank edit after cancelling history back, then discards it only on confirmation", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const store = createStore();
+    const body = await openFromTools(store);
+    fireEvent.change(body, { target: { value: "" } });
+    act(() => window.history.back());
+    await waitFor(() => {
+      expect(ask).toHaveBeenCalledWith(expect.stringContaining("正文为空"));
+      expect(window.location.pathname).toBe("/prompts");
+    });
+    expect(body).toHaveValue("");
+    act(() => window.history.back());
+    expect(await screen.findByText("从工具箱打开提示词")).toBeVisible();
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+  });
+
+  it("pauses autosave while a native delete prompt is open and resumes on cancellation", async () => {
+    let answer!: (button: string) => void;
+    const confirmation = new Promise<string>((resolve) => { answer = resolve; });
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn().mockReturnValue(confirmation) });
+    const store = createStore();
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: "取消删除后继续保存" } });
+    fireEvent.click(screen.getByRole("button", { name: "删除提示词" }));
+    fireEvent(window, new Event("blur"));
+    fireEvent(window, new Event("pagehide"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+    expect(await allowDraftNavigation()).toBe(false);
+    await act(async () => { answer("取消"); await confirmation; });
+    expect(store.deletePrompt).not.toHaveBeenCalled();
+    expect(body).toHaveValue("取消删除后继续保存");
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id, expect.objectContaining({ content: "取消删除后继续保存" }));
+  });
+
+  it("does not flush an unmounted draft or leave an autosave timer behind", async () => {
+    const store = createStore();
+    const page = renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: "已放弃" } });
+    page.unmount();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+  });
+
+  it("waits for IME composition before accepting Escape, navigation, blur or delayed saves", async () => {
+    const store = createStore();
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.compositionStart(body);
+    fireEvent.change(body, { target: { value: "pinyin" } });
+    fireEvent.keyDown(body, { key: "Escape", keyCode: 229 });
+    fireEvent(window, new Event("blur"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(await allowDraftNavigation()).toBe(false);
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+    expect(body).toHaveValue("pinyin");
+    fireEvent.compositionEnd(body);
+    fireEvent.change(body, { target: { value: "拼音" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id, expect.objectContaining({ content: "拼音" }));
+  });
+
+  it("cycles Tab between editor controls and restores focus to the opener", async () => {
+    const user = userEvent.setup();
+    renderPage(createStore());
+    const opener = await screen.findByRole("button", { name: "查看 论文摘要" });
+    await user.click(opener);
+    const close = screen.getByRole("button", { name: "关闭" });
+    const notes = screen.getByLabelText("备注");
+    expect(screen.getByLabelText("提示词标题")).toHaveFocus();
+    notes.focus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(notes).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
+  });
+
   it("opens the exact prompt selected from the homepage", async () => {
     window.sessionStorage.setItem("fangcun:prompts:search", JSON.stringify("无结果"));
     renderPage(createStore(), "/prompts?open=prompt-1");

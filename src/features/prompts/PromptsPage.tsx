@@ -1,5 +1,6 @@
 import { confirmAction } from "../../shared/confirmAction";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { registerDraftSave } from "../../app/useDraftGuard";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, Clipboard, MessageSquareText, Plus, Search, Sparkles, Star, Tag, Trash2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -57,16 +58,33 @@ export function PromptsPage() {
   const [formatMessage, setFormatMessage] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  const editor = useRef<HTMLElement>(null);
+  const opener = useRef<Element | null>(null);
+  const editorOpen = draft !== null;
   const revision = useRef(0);
   const latestDraft = useRef<PromptDraft | null>(null);
   const latestTagsText = useRef("");
   const dirtyRef = useRef(false);
-  const savingRef = useRef(false);
-  const pendingFlush = useRef(false);
+  const savingRef = useRef<Promise<boolean> | null>(null);
+  const failedRevision = useRef<number | null>(null);
   const formatRequest = useRef(0);
   const cardCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledRoutePromptId = useRef<string | null>(null);
-  const flushPromptRef = useRef<() => Promise<boolean>>(async () => false);
+
+  const pauseSaving = useCallback((value: boolean) => {
+    // A native confirmation can blur the window before React commits a render.
+    pausedRef.current = value;
+    setPaused(value);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!editorOpen && opener.current) {
+      if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
+      opener.current = null;
+    }
+  }, [editorOpen]);
 
   const clearPromptRoute = useCallback(() => {
     if (!routePromptId) return;
@@ -119,6 +137,7 @@ export function PromptsPage() {
 
   const selectPrompt = useCallback((prompt: Prompt) => {
     if (dirtyRef.current || savingRef.current) return;
+    if (!latestDraft.current) opener.current = document.activeElement;
     setCreatedId("");
     setPreview(false);
     setDraft(toDraft(prompt));
@@ -145,6 +164,7 @@ export function PromptsPage() {
 
   const startNewPrompt = useCallback(() => {
     if (latestDraft.current || savingRef.current) return;
+    opener.current = document.activeElement;
     setCreatedId("");
     setPreview(false);
     setDraft({ ...EMPTY_DRAFT });
@@ -188,69 +208,68 @@ export function PromptsPage() {
       setCopyStatus("idle");
       resetFormatState();
     }
-    if (savingRef.current) pendingFlush.current = true;
   };
 
-  const flushPrompt = useCallback(async () => {
+  const flushPrompt = useCallback(async (retry = false) => {
+    if (pausedRef.current) return false;
+    if (savingRef.current) return savingRef.current;
     const current = latestDraft.current;
     if (!current || !dirtyRef.current) return true;
-    if (!current.content.trim()) return false;
-    if (savingRef.current) {
-      pendingFlush.current = true;
-      return false;
-    }
+    if (!current.content.trim() || (!retry && failedRevision.current === revision.current)) return false;
     const snapshot = {
       ...current,
       tags: parseTags(latestTagsText.current),
     };
     const savedRevision = revision.current;
-    savingRef.current = true;
     setSaving(true);
     setSaveStatus("saving");
-    try {
-      const id = snapshot.id
-        ? await repository.updatePrompt(snapshot.id, snapshot).then(() => snapshot.id as string)
-        : await repository.createPrompt(snapshot);
-      if (!snapshot.id) setCreatedId(id);
-      setDraft((value) => value && !value.id ? { ...value, id } : value);
-      if (revision.current === savedRevision) {
-        dirtyRef.current = false;
-        setDirty(false);
+    const persist = async () => {
+      try {
+        if (snapshot.id) {
+          await repository.updatePrompt(snapshot.id, snapshot);
+        } else {
+          const id = await repository.createPrompt(snapshot);
+          setCreatedId(id);
+          setDraft((value) => value && !value.id ? { ...value, id } : value);
+        }
+        failedRevision.current = null;
+        if (revision.current === savedRevision) {
+          dirtyRef.current = false;
+          setDirty(false);
+        }
+        setSaveStatus(revision.current === savedRevision ? "saved" : "idle");
+        await load();
+        return revision.current === savedRevision && !pausedRef.current;
+      } catch {
+        failedRevision.current = revision.current;
+        setSaveStatus("error");
+        return false;
       }
-      setSaveStatus(revision.current === savedRevision ? "saved" : "idle");
-      await load();
-      return revision.current === savedRevision;
-    } catch {
-      setSaveStatus("error");
-      pendingFlush.current = false;
-      return false;
-    } finally {
-      savingRef.current = false;
+    };
+    // History, blur and explicit close all join this write. If the draft changes
+    // while it runs, keep the editor open and debounce the new revision.
+    savingRef.current = persist().finally(() => {
+      savingRef.current = null;
       setSaving(false);
-      if (pendingFlush.current) {
-        pendingFlush.current = false;
-        window.setTimeout(() => void flushPromptRef.current(), 0);
-      }
-    }
+    });
+    return savingRef.current;
   }, [load, repository]);
-  flushPromptRef.current = flushPrompt;
 
   useEffect(() => {
-    if (!draft || !dirty || saving || saveStatus === "error" || !draft.content.trim()) return;
+    if (!draft || !dirty || saving || paused || saveStatus === "error" || !draft.content.trim()) return;
     const timer = window.setTimeout(() => void flushPrompt(), 500);
     return () => window.clearTimeout(timer);
-  }, [dirty, draft, flushPrompt, saving, saveStatus, tagsText]);
+  }, [dirty, draft, flushPrompt, paused, saving, saveStatus, tagsText]);
 
   useEffect(() => {
-    const flush = () => void flushPromptRef.current();
+    const flush = () => void flushPrompt();
     window.addEventListener("blur", flush);
     window.addEventListener("pagehide", flush);
     return () => {
       window.removeEventListener("blur", flush);
       window.removeEventListener("pagehide", flush);
-      flush();
     };
-  }, []);
+  }, [flushPrompt]);
 
   const allTags = useMemo(
     () => [...new Set(prompts.flatMap((prompt) => prompt.tags))].sort((a, b) => a.localeCompare(b, "zh-CN")),
@@ -294,7 +313,6 @@ export function PromptsPage() {
     setTagsText([...new Set(nextTags)].join(", "));
     setDirty(true);
     setSaveStatus("idle");
-    if (savingRef.current) pendingFlush.current = true;
   };
 
   const addTag = (value: string) => {
@@ -370,39 +388,76 @@ export function PromptsPage() {
     setFormatMessage("已应用格式校正，正在自动保存");
   };
 
-  const deletePrompt = async () => {
-    if (!draft?.id || !await confirmAction(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`)) return;
+  const confirmEdit = useCallback(async (message: string, action?: () => Promise<void>) => {
+    if (savingRef.current || pausedRef.current) return false;
+    const requestedRevision = revision.current;
+    pauseSaving(true);
     try {
-      await repository.deletePrompt(draft.id);
-      dismissEditor();
-      await load();
-    } catch {
-      setSaveStatus("delete-error");
+      if (!await confirmAction(message) || revision.current !== requestedRevision) return false;
+      await action?.();
+      return true;
+    } finally {
+      pauseSaving(false);
     }
+  }, [pauseSaving]);
+
+  const deletePrompt = async () => {
+    const id = draft?.id;
+    if (!id) return;
+    await confirmEdit(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`, async () => {
+      try {
+        await repository.deletePrompt(id);
+        dismissEditor();
+        await load();
+      } catch {
+        setSaveStatus("delete-error");
+      }
+    });
   };
 
-  const closeEditor = useCallback(async () => {
-    if (savingRef.current) return;
+  const prepareToLeave = useCallback(async () => {
+    if (pausedRef.current) return false;
     if (dirtyRef.current && !latestDraft.current?.content.trim()) {
-      if (!await confirmAction("正文为空，无法保存。放弃本次修改并关闭？")) return;
-    } else if (dirtyRef.current && !await flushPrompt()) return;
-    dismissEditor();
-  }, [dismissEditor, flushPrompt]);
+      return confirmEdit("正文为空，无法保存。放弃本次修改并关闭？");
+    }
+    return flushPrompt();
+  }, [confirmEdit, flushPrompt]);
+
+  useLayoutEffect(() => {
+    if (editorOpen) return registerDraftSave(prepareToLeave);
+  }, [editorOpen, prepareToLeave]);
+
+  const closeEditor = useCallback(async () => {
+    if (await prepareToLeave()) dismissEditor();
+  }, [dismissEditor, prepareToLeave]);
 
   useEffect(() => {
-    if (!draft) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (!editorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const dialog = editor.current;
+      if (!dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229 || pausedRef.current) return;
+      if (event.target instanceof Node && event.target !== document.body && !dialog.contains(event.target)) return;
+      if (event.key === "Tab") {
+        const fields = dialog.querySelectorAll<HTMLElement>("button:enabled, input:enabled, textarea:enabled");
+        const first = fields[0], last = fields[fields.length - 1];
+        if (!dialog.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+        return;
+      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
       if (tagPickerOpen) {
         setTagPickerOpen(false);
         setTagQuery("");
         return;
       }
-      closeEditor();
+      void closeEditor();
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [closeEditor, draft, tagPickerOpen]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeEditor, editorOpen, tagPickerOpen]);
 
   return (
     <section className="prompts-page">
@@ -505,7 +560,9 @@ export function PromptsPage() {
 
       {draft && (
         <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
-          <section role="dialog" aria-modal="true" data-unsaved={dirty || saving || undefined} aria-labelledby="prompt-editor-title" className="bookmark-editor prompt-editor-dialog">
+          <section ref={editor} role="dialog" aria-modal="true" data-autosave="true" data-unsaved={dirty || saving || paused || undefined}
+            onCompositionStartCapture={() => pauseSaving(true)} onCompositionEndCapture={() => pauseSaving(false)}
+            aria-labelledby="prompt-editor-title" className="bookmark-editor prompt-editor-dialog">
             <header className="bookmark-editor-header">
               <div><h2 id="prompt-editor-title">{draft.id ? "编辑提示词" : "新建提示词"}</h2></div>
               <button type="button" className="icon-button" onClick={closeEditor} disabled={saving} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
@@ -517,8 +574,8 @@ export function PromptsPage() {
                   {saveStatus === "saved" && <><Check aria-hidden="true" size={13} />已保存</>}
                   {saveStatus === "delete-error" && "删除失败，请重试"}
                   {saveStatus === "error" && <>保存失败，已保留当前内容
-                    <button type="button" onClick={() => void flushPrompt()}>重试保存</button>
-                    <button type="button" onClick={async () => { if (await confirmAction("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
+                    <button type="button" onClick={() => void flushPrompt(true)}>重试保存</button>
+                    <button type="button" onClick={async () => { if (await confirmEdit("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
                   </>}
                   {saveStatus === "idle" && (draft.id ? "修改后自动保存" : "输入正文后自动保存")}
                 </span>
@@ -581,7 +638,10 @@ export function PromptsPage() {
                         aria-expanded={tagPickerOpen} aria-controls="prompt-tag-options"
                         onFocus={() => setTagPickerOpen(true)} onChange={(event) => { setTagQuery(event.target.value); setTagPickerOpen(true); }}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addTag(tagQuery); }
+                          if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229 && !pausedRef.current) {
+                            event.preventDefault();
+                            addTag(tagQuery);
+                          }
                         }} />
                     </div>
                     {tagPickerOpen && <div id="prompt-tag-options" className="tag-options" role="group" aria-label="可用标签">

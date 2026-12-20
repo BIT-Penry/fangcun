@@ -1,7 +1,6 @@
-import { confirmAction } from "../shared/confirmAction";
 import { shortcut } from "../shared/shortcut";
 import { Guide, HoverTips } from "../features/guide/Guide";
-import { useDraftGuard } from "./useDraftGuard";
+import { allowDraftNavigation, hasDraft, keepsSettingsDraft, useDraftGuard } from "./useDraftGuard";
 import { tip } from "../features/guide/tips";
 import { UpdateNotice } from "../features/settings/Updates";
 import { ResetAlerts } from "../features/resetAlerts/ResetAlerts";
@@ -78,7 +77,7 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
 
   const viewImport = () => {
     if (!skillImport?.path) return;
-    if (document.querySelector('[data-unsaved="true"], [role="dialog"], dialog[open]')) {
+    if (hasDraft() || document.querySelector('[role="dialog"], dialog[open]')) {
       setNotice("请先保存或关闭正在编辑的内容");
       return;
     }
@@ -88,7 +87,7 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
 
   const showSearch = useCallback(() => {
     if (document.querySelector('dialog[open]')) return;
-    if (document.querySelector('[data-unsaved="true"], .bookmark-editor:not(.prompt-editor-dialog)')) {
+    if (hasDraft() || document.querySelector('.bookmark-editor:not(.prompt-editor-dialog)')) {
       setNotice("请先保存或关闭正在编辑的内容");
       return;
     }
@@ -154,19 +153,22 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
   }, [location.pathname]);
 
   return (
-    <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}>
-      {narrow && overlay && <button className="nav-shade" tabIndex={-1} aria-label="关闭侧栏" onClick={() => setOverlay(false)} />}
-      <aside className="app-sidebar" onClickCapture={async (event) => {
+    <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}
+      onClickCapture={async (event) => {
         const link = (event.target as HTMLElement).closest("a");
-        if (!link || event.defaultPrevented) return;
-        if (document.querySelector('[data-unsaved="true"]')) {
+        const destination = link?.getAttribute("href");
+        if (!destination?.startsWith("/") || destination.startsWith("//") || event.defaultPrevented
+          || link?.target || link?.hasAttribute("download")) return;
+        if (hasDraft() && !keepsSettingsDraft(location.pathname, destination)) {
           event.preventDefault();
-          const destination = link.getAttribute("href");
-          if (!destination || !await confirmAction("当前内容尚未保存，确定放弃更改并离开？")) return;
+          if (destination === location.pathname + location.search + location.hash) return;
+          if (!await allowDraftNavigation()) return;
           navigate(destination);
         }
         setOverlay(false);
       }}>
+      {narrow && overlay && <button className="nav-shade" tabIndex={-1} aria-label="关闭侧栏" onClick={() => setOverlay(false)} />}
+      <aside className="app-sidebar">
         <div className="app-sidebar-heading">
           <div className="app-brand" aria-label="方寸">
             <img className="app-brand-mark" src={appIcon} alt="" />

@@ -96,6 +96,27 @@ describe("AppShell", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it("首页的普通链接和快捷操作也必须保护折叠的论文草稿", async () => {
+    const user = userEvent.setup();
+    const ask = vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm", ask);
+    renderShell();
+    await user.click(await screen.findByRole("button", { name: "论文追踪" }));
+    await user.type(await screen.findByLabelText("订阅名称"), "未保存");
+    await user.click(screen.getByRole("button", { name: "每日简报" }));
+    await user.click(screen.getByRole("link", { name: "添加书签" }));
+    expect(ask).toHaveBeenCalledTimes(1);
+    await user.keyboard("{Control>}n{/Control}");
+    await user.click(screen.getByRole("button", { name: "提示词" }));
+    expect(ask).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "论文追踪" }));
+    expect(screen.getByLabelText("订阅名称")).toHaveValue("未保存");
+    ask.mockReturnValue(true);
+    await user.click(screen.getByRole("link", { name: "添加书签" }));
+    expect(await screen.findByRole("heading", { name: "书签" })).toBeVisible();
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+
   it("renders the minimal navigation and changes pages", async () => {
     const user = userEvent.setup();
     renderShell();
@@ -276,6 +297,7 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("link", { name: "返回工具箱" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.click(screen.getByRole("link", { name: "打开颜色工具" }));
+    await screen.findByRole("button", { name: "智能配色" });
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.click(screen.getByRole("button", { name: "智能配色" }));
     await tour(["说说想要的配色", "换张图看效果", "留一份给下次用"]);

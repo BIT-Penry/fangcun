@@ -22,6 +22,7 @@ import {
   Smile,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { allowDraftNavigation, hasDraft } from "../../app/useDraftGuard";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { getAiServiceConfig } from "../../shared/aiService";
 import { addLocalDays, formatLocalDate, localDateKey, parseLocalDate } from "../../shared/date";
@@ -153,6 +154,9 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const statusRepository = useStatusStore();
   const { preference: browserPreference } = useBrowserPreference();
   const navigate = useNavigate();
+  const openPage = async (destination: string) => {
+    if (!hasDraft() || await allowDraftNavigation()) navigate(destination);
+  };
   const firstQuickActionRef = useRef<HTMLButtonElement>(null);
   const statusSectionRef = useRef<HTMLElement>(null);
   const newsInFlightRef = useRef<Promise<void> | null>(null);
@@ -177,6 +181,10 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const [statusEmoji, setStatusEmoji] = useState("");
   const [statusWords, setStatusWords] = useState("");
   const [savedStatus, setSavedStatus] = useState<{ emoji: string; words: string } | null>(null);
+  const statusWrites = useRef(Promise.resolve());
+  const statusEdited = useRef(false);
+  const [savingStatus, setSavingStatus] = useState(false);
+  const statusDirty = statusEmoji !== (savedStatus?.emoji ?? "") || statusWords.trim() !== (savedStatus?.words ?? "");
   const [pickerSide, setPickerSide] = useState<"above" | "below" | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
 
@@ -189,9 +197,11 @@ export function HomePage({ repository }: { repository: HomeStore }) {
       ]);
       setRecentItems(recent);
       setCounts(pending);
-      setStatusEmoji(nextStatus?.emoji ?? "");
-      setStatusWords(nextStatus?.words ?? "");
-      setSavedStatus(nextStatus ? { emoji: nextStatus.emoji, words: nextStatus.words } : null);
+      if (!statusEdited.current) {
+        setStatusEmoji(nextStatus?.emoji ?? "");
+        setStatusWords(nextStatus?.words ?? "");
+        setSavedStatus(nextStatus ? { emoji: nextStatus.emoji, words: nextStatus.words } : null);
+      }
     } catch {
       setError("首页内容暂时无法读取");
     } finally {
@@ -406,26 +416,33 @@ export function HomePage({ repository }: { repository: HomeStore }) {
     }
   }, [loadNews, refreshing]);
 
-  const saveStatus = useCallback(async (emoji: string, words: string) => {
+  const saveStatus = (emoji: string, words: string) => {
     const trimmed = words.trim();
     if (!emoji) {
-      setStatusMessage("先选一个表情");
+      setStatusMessage(trimmed ? "先选一个表情" : "");
       return;
     }
-    if (savedStatus && savedStatus.emoji === emoji && savedStatus.words === trimmed) {
+    if (!savingStatus && savedStatus?.emoji === emoji && savedStatus.words === trimmed) {
       setStatusMessage("");
       return;
     }
+    statusEdited.current = true;
     setStatusMessage("");
-    const previous = savedStatus;
-    setSavedStatus({ emoji, words: trimmed });
-    try {
-      await statusRepository.saveStatus(today, emoji, trimmed);
-    } catch {
-      setSavedStatus(previous);
-      setStatusMessage("状态没有保存，请重试");
-    }
-  }, [savedStatus, statusRepository, today]);
+    setSavingStatus(true);
+    // Blur and a preset click can occur together. Commit in that order.
+    const write = statusWrites.current.then(async () => {
+      try {
+        await statusRepository.saveStatus(today, emoji, trimmed);
+        setSavedStatus({ emoji, words: trimmed });
+        if (statusWrites.current === write) statusEdited.current = false;
+      } catch {
+        if (statusWrites.current === write) setStatusMessage("状态没有保存，请重试");
+      } finally {
+        if (statusWrites.current === write) setSavingStatus(false);
+      }
+    });
+    statusWrites.current = write;
+  };
 
   const savedUrlSet = useMemo(() => new Set([...existingUrls, ...sessionSavedUrls]), [existingUrls, sessionSavedUrls]);
 
@@ -474,7 +491,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
     setActionNote("");
     try {
       if (item.kind === "bookmark") await openExternalUrl(item.action, browserPreference);
-      if (item.kind === "skill") navigate("/skills/" + encodeURIComponent(item.id));
+      if (item.kind === "skill") await openPage("/skills/" + encodeURIComponent(item.id));
       if (item.kind === "prompt") {
         await navigator.clipboard.writeText(item.action);
         setActionNote("已复制提示词正文");
@@ -562,9 +579,13 @@ export function HomePage({ repository }: { repository: HomeStore }) {
                   className="home-status-words"
                   value={statusWords}
                   maxLength={STATUS_WORDS_MAX}
-                  placeholder="今天在做什么？"
+                  placeholder={statusEmoji ? "今天在做什么？" : "先选表情，再写今日状态"}
                   aria-label="今日状态描述"
-                  onChange={(event) => setStatusWords(event.target.value)}
+                  onChange={(event) => {
+                    statusEdited.current = true;
+                    setStatusWords(event.target.value);
+                    setStatusMessage("");
+                  }}
                   onBlur={() => void saveStatus(statusEmoji, statusWords)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
@@ -716,7 +737,8 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   );
 
   return (
-    <section className="home-page">
+    <section className="home-page" data-unsaved={statusDirty || savingStatus || undefined}
+      data-save-pending={savingStatus || undefined}>
       <header className="home-header">
         <div className="home-date">
         <h1 aria-label={`首页，${formatLocalDate(today)}`}>
@@ -744,9 +766,9 @@ export function HomePage({ repository }: { repository: HomeStore }) {
               <Plus size={16} />快速添加<ChevronDown size={14} />
             </button>
             {quickOpen && <div className="home-quick-actions">
-              <button ref={firstQuickActionRef} onClick={() => navigate("/bookmarks?new=1")}><Bookmark size={16} />书签</button>
-              <button onClick={() => navigate("/prompts?new=1")}><MessageSquareText size={16} />提示词</button>
-              <button onClick={() => navigate("/skills/new")}><Boxes size={16} />技能</button>
+              <button ref={firstQuickActionRef} onClick={() => void openPage("/bookmarks?new=1")}><Bookmark size={16} />书签</button>
+              <button onClick={() => void openPage("/prompts?new=1")}><MessageSquareText size={16} />提示词</button>
+              <button onClick={() => void openPage("/skills/new")}><Boxes size={16} />技能</button>
             </div>}
           </div>
         </div>

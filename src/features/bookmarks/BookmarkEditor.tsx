@@ -1,5 +1,5 @@
 import { confirmAction } from "../../shared/confirmAction";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen, Plus, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { fetchAiBookmarkMetadata, fetchBookmarkMetadata, type BookmarkMetadata } from "./metadata";
 import type { Bookmark, BookmarkFolder, BookmarkInput } from "./types";
@@ -66,6 +66,13 @@ export function BookmarkEditor({
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const dialog = useRef<HTMLElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Disabling the entire fieldset otherwise sends focus back to the window.
+    if (saving) dialog.current?.focus({ preventScroll: true });
+    else if (error) saveButton.current?.focus();
+  }, [saving, error]);
   const requestClose = async () => {
     if (!saving && (!dirty || await confirmAction("书签尚未保存，确定放弃更改？"))) onClose();
   };
@@ -73,8 +80,8 @@ export function BookmarkEditor({
   const [metadataMessage, setMetadataMessage] = useState("");
   const [sourcePreview, setSourcePreview] = useState<BookmarkMetadata | null>(null);
   const refreshStarted = useRef(false);
-  const buttonPress = useRef(false);
-  const lastFetchedUrl = useRef(bookmark?.normalizedUrl ?? "");
+  const metadataRequest = useRef(0);
+  const submitting = useRef(false);
   const titleEdited = useRef(Boolean(bookmark?.title));
   const descriptionEdited = useRef(Boolean(bookmark?.description));
 
@@ -109,22 +116,23 @@ export function BookmarkEditor({
     setFolderPickerOpen(false);
   };
 
-  const loadMetadata = async (force = false, useAi = false) => {
+  const loadMetadata = async (useAi = false) => {
+    if (submitting.current) return;
     let normalizedUrl: string;
     try {
       normalizedUrl = normalizeBookmarkUrl(input.url);
     } catch {
-      if (force) setMetadataStatus("error");
+      setMetadataStatus("error");
+      setMetadataMessage("请先填写有效的网页地址");
       return;
     }
-    if (!force && normalizedUrl === lastFetchedUrl.current) return;
-
-    lastFetchedUrl.current = normalizedUrl;
+    const request = ++metadataRequest.current;
     setSourcePreview(null);
     setMetadataStatus("loading");
     setMetadataMessage(useAi ? "正在读取网页并交给 AI 整理…" : "正在读取网页信息…");
     try {
       const metadata = await (useAi ? aiMetadataLoader(normalizedUrl) : metadataLoader(normalizedUrl));
+      if (request !== metadataRequest.current) return;
       if (refreshOnOpen) setSourcePreview(metadata);
       else setInput((current) => {
         try {
@@ -150,6 +158,7 @@ export function BookmarkEditor({
         setMetadataMessage("网页没有提供可用信息，仍可手动填写");
       }
     } catch (metadataError) {
+      if (request !== metadataRequest.current) return;
       setMetadataStatus("error");
       setMetadataMessage(metadataError instanceof Error ? metadataError.message : String(metadataError));
     }
@@ -158,21 +167,24 @@ export function BookmarkEditor({
   useEffect(() => {
     if (refreshOnOpen && !refreshStarted.current) {
       refreshStarted.current = true;
-      void loadMetadata(true);
+      void loadMetadata();
     }
   }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting.current || metadataStatus === "loading") return;
     setError("");
     try {
       normalizeBookmarkUrl(input.url);
+      submitting.current = true;
       setSaving(true);
       await onSave({
         ...input,
         tags: input.tags,
       });
     } catch (saveError) {
+      submitting.current = false;
       setError(saveError instanceof Error
         ? saveError.message
         : "保存失败，请重试");
@@ -205,14 +217,10 @@ export function BookmarkEditor({
 
   return (
     <div className="dialog-backdrop">
-      <section role="dialog" aria-modal="true" aria-labelledby="bookmark-editor-title" className="bookmark-editor"
+      <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="bookmark-editor-title" className="bookmark-editor"
+        aria-busy={saving} aria-describedby={saving ? "bookmark-submit" : undefined}
         data-unsaved={dirty || saving || undefined}
-        onPointerDownCapture={event => {
-          // Safari does not always focus buttons on click, so relatedTarget may be null.
-          buttonPress.current = Boolean((event.target as Element).closest("button"));
-        }}
-        onPointerUpCapture={() => { buttonPress.current = false; }}
-        onPointerCancel={() => { buttonPress.current = false; }}
+        data-save-pending={saving || undefined}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.defaultPrevented) return;
           if (event.key === "Escape") {
@@ -221,6 +229,10 @@ export function BookmarkEditor({
             else if (folderPickerOpen) setFolderPickerOpen(false);
             else requestClose();
           } else if (event.key === "Tab") {
+            if (saving) {
+              event.preventDefault();
+              return;
+            }
             const fields = event.currentTarget.querySelectorAll<HTMLElement>(
               "button:enabled, input:enabled, textarea:enabled, select:enabled, a[href]");
             const first = fields[0], last = fields[fields.length - 1];
@@ -239,27 +251,30 @@ export function BookmarkEditor({
           </button>
         </header>
 
-        <form onSubmit={(event) => void submit(event)} className="bookmark-form">
+        <form onSubmit={(event) => void submit(event)} className="bookmark-form" aria-busy={saving}>
+          <fieldset disabled={saving}>
           <div className="field-label">
             <div className="field-label-row">
               <label htmlFor="bookmark-url">网页地址</label>
-              {refreshOnOpen && <button type="button" className="metadata-button" disabled={saving || metadataStatus === "loading"}
-                onClick={() => void loadMetadata(true)}><RefreshCw aria-hidden="true" size={12} className={metadataStatus === "loading" ? "spinning" : ""} />重新读取</button>}
-              <button type="button" className="metadata-button" data-metadata-ai="true"
-                onClick={() => void loadMetadata(true, true)} disabled={saving || metadataStatus === "loading" || !input.url.trim()}>
-                <Sparkles aria-hidden="true" size={12} className={metadataStatus === "loading" ? "spinning" : ""} />
-                {metadataStatus === "loading" ? "读取中…" : "AI 获取网页信息"}
-              </button>
+              <div className="metadata-actions">
+                <button type="button" className="metadata-button" disabled={metadataStatus === "loading" || !input.url.trim()}
+                  onClick={() => void loadMetadata()}><RefreshCw aria-hidden="true" size={12} />
+                  {refreshOnOpen ? "重新读取" : "联网读取"}</button>
+                <button type="button" className="metadata-button" data-metadata-ai="true"
+                  aria-describedby="bookmark-ai-scope" onClick={() => void loadMetadata(true)}
+                  disabled={metadataStatus === "loading" || !input.url.trim()}>
+                  <Sparkles aria-hidden="true" size={12} />AI 获取网页信息
+                </button>
+              </div>
             </div>
             <input id="bookmark-url" readOnly={refreshOnOpen} autoFocus required type="url" value={input.url} placeholder="https://example.com"
-              onBlur={(event) => {
-                if (!buttonPress.current && !(event.relatedTarget as HTMLElement | null)?.closest("button")) void loadMetadata();
-              }}
               onChange={(event) => {
+                metadataRequest.current++;
                 setInput({ ...input, url: event.target.value, faviconUrl: "" });
                 setMetadataStatus("idle");
                 setMetadataMessage("");
               }} />
+            <small id="bookmark-ai-scope" className="metadata-hint">联网读取会访问网站。使用 AI 还会发送网址和网页内容给所选模型。</small>
             {metadataMessage && <span className={metadataStatus === "error" ? "metadata-hint warning" : "metadata-hint"}>{metadataMessage}</span>}
           </div>
           {refreshOnOpen && <section className="bookmark-source-preview" aria-label="网页信息预览">
@@ -379,11 +394,12 @@ export function BookmarkEditor({
             </div>
           </div>
 
+          </fieldset>
           {error && <p role="alert" className="form-error">{error}</p>}
 
           <footer className="bookmark-editor-actions">
             <button type="button" className="button-secondary" onClick={requestClose} disabled={saving}>取消</button>
-            <button type="submit" className="button-primary" disabled={saving || metadataStatus === "loading"}>
+            <button ref={saveButton} id="bookmark-submit" type="submit" className="button-primary" disabled={saving || metadataStatus === "loading"}>
               {saving ? "保存中…" : "保存书签"}
             </button>
           </footer>

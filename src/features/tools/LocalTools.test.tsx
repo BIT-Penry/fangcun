@@ -13,6 +13,30 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }));
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe("local tools", () => {
+  it.each([
+    ["原文", TextPage, "需要保留的原文"],
+    ["JSON 原文", JsonPage, '{"n":9007199254740993}'],
+  ] as const)("保护未复制的 %s 输入，清空和离开都允许取消", async (label, Page, text) => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<MemoryRouter><Page /></MemoryRouter>);
+    await user.click(screen.getByRole("button", { name: "载入示例" }));
+    expect(document.querySelector('[data-unsaved="true"]')).toBeNull();
+    const field = screen.getByLabelText(label);
+    fireEvent.change(field, { target: { value: text } });
+    await user.click(screen.getByRole("button", { name: "清空" }));
+    await user.click(screen.getByRole("link", { name: "返回工具箱" }));
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(field).toHaveValue(text);
+    await user.click(screen.getByRole("button", { name: "复制结果" }));
+    expect(document.querySelector('[data-unsaved="true"]')).toBeNull();
+    if (label === "JSON 原文") {
+      await user.click(screen.getByRole("button", { name: "压缩" }));
+      expect(document.querySelector('[data-unsaved="true"]')).not.toBeNull();
+    }
+    fireEvent.change(field, { target: { value: text + "!" } });
+    expect(document.querySelector('[data-unsaved="true"]')).not.toBeNull();
+  });
   it("preserves the source while unwrapping PDF lines, keeping paragraphs and counting Chinese and English", async () => {
     const user = userEvent.setup();
     render(<MemoryRouter><TextPage /></MemoryRouter>);

@@ -228,3 +228,20 @@ it("取消编辑时可选择保留未保存的技能草稿", async () => {
   expect(confirm).toHaveBeenCalledTimes(2);
   confirm.mockRestore();
 });
+
+it("查看带插图的技能时不请求外部图片，删除失败保留详情并可重试", async () => {
+  const user = userEvent.setup();
+  const store = setup("![示意图](https://example.org/asset.png)");
+  vi.mocked(store.deleteSkill).mockRejectedValue(new Error("busy"));
+  const ask = vi.spyOn(window, "confirm").mockResolvedValue(true);
+  const button = await screen.findByRole("button", { name: /加载外部图片.*example.org/ });
+  expect(screen.queryByRole("img", { name: "示意图" })).toBeNull();
+  await user.click(button);
+  expect(screen.getByRole("img", { name: "示意图" })).toHaveAttribute("src", "https://example.org/asset.png");
+  await user.click(screen.getByRole("button", { name: "删除 Skill" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("删除 Skill 失败");
+  expect(screen.getByRole("alert")).toHaveFocus();
+  expect(screen.getByRole("heading", { name: skill.name })).toBeVisible();
+  expect(screen.getByRole("button", { name: "删除 Skill" })).toBeEnabled();
+  ask.mockRestore();
+});

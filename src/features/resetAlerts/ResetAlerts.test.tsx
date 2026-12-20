@@ -163,3 +163,29 @@ it("connects both desktop controls to the dedicated window command", () => {
   fireEvent.click(screen.getByLabelText("关闭提醒"));
   expect(invoke).toHaveBeenCalledWith("reset_popup_action", { action: "close" });
 });
+
+it("首次同步失败与确实没有公告是不同状态", async () => {
+  const user = await start();
+  emit("status", { ...status, checkedAt: 0, error: "网络不可用", events: [] });
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  expect(screen.getByText("暂时无法获取公告")).toBeVisible();
+  expect(screen.queryByText("暂无重置公告")).toBeNull();
+  emit("status", { ...status, events: [] });
+  expect(screen.getByText("暂无重置公告")).toBeVisible();
+});
+
+it("翻页后首条新记录获得焦点，可继续用方向键浏览，并统计当前筛选", async () => {
+  const user = await start();
+  const events = [scheduled, ...Array.from({ length: 29 }, (_, i) => ({ ...done, id: String(i + 2), occasion: "第" + (i + 2) + "条" }))];
+  emit("status", { ...status, events });
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  expect(screen.getByText("共 30 条公告 · 1 条预告")).toBeVisible();
+  const more = screen.getByRole("button", { name: "查看更多" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: /第25条/ })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("button", { name: /第26条/ })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Gemini" }));
+  expect(screen.getByText("共 0 条公告")).toBeVisible();
+});

@@ -93,13 +93,137 @@ describe("文字识别", () => {
     expect(button("复制文字")).toBeDisabled();
     choose();
     const result = await screen.findByDisplayValue("方寸 OCR");
+    expect(result).not.toHaveAttribute("data-unsaved");
     expect(invoke).toHaveBeenCalledWith("recognize_text", bytes);
     await user.type(result, " 识别");
+    expect(result).toHaveAttribute("data-unsaved", "true");
     await user.click(button("复制文字"));
     expect(await navigator.clipboard.readText()).toBe("方寸 OCR 识别");
+    expect(result).not.toHaveAttribute("data-unsaved");
     await user.click(button("移除"));
     expect(result).not.toBeInTheDocument();
     expect(button("复制文字")).toBeDisabled();
+  });
+
+  it("protects an un-copied correction on return, removal, pasted images, file selection and drag replacement", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    vi.mocked(invoke).mockResolvedValueOnce("识别原文").mockResolvedValueOnce("新识别结果");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    const result = await screen.findByDisplayValue("识别原文");
+    const next = new File([bytes], "下一张.png", { type: "image/png" });
+    fireEvent.change(result, { target: { value: "手动校对稿" } });
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    fireEvent.click(screen.getByRole("link", { name: "返回工具箱" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    fireEvent.click(button("移除"));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("移除图片"));
+    fireEvent.paste(window, { clipboardData: { items: [{ type: next.type, getAsFile: () => next }] } });
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(3));
+    choose(next);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(4));
+    fireEvent.drop(button("更换图片"), { dataTransfer: { files: [next] } });
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(5));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("更换图片"));
+    expect(result).toHaveValue("手动校对稿");
+    expect(screen.getByText("示例.png")).toBeVisible();
+    expect(invoke).toHaveBeenCalledOnce();
+    confirm.mockReturnValueOnce(true);
+    choose(next);
+    expect(await screen.findByDisplayValue("新识别结果")).not.toHaveAttribute("data-unsaved");
+    expect(screen.getByText("下一张.png")).toBeVisible();
+    fireEvent.click(button("移除"));
+    await waitFor(() => expect(screen.queryByText("下一张.png")).toBeNull());
+    expect(confirm).toHaveBeenCalledTimes(6);
+  });
+
+  it("keeps corrections when copying fails, succeeds late, or the native confirmation targets an earlier edit", async () => {
+    const user = userEvent.setup();
+    let copied!: () => void;
+    let approve!: (allow: boolean) => void;
+    const confirm = vi.spyOn(window, "confirm").mockImplementationOnce(() =>
+      new Promise<boolean>(resolve => { approve = resolve; }) as unknown as boolean).mockReturnValue(true);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"))
+      .mockReturnValueOnce(new Promise(resolve => { copied = resolve; }));
+    vi.mocked(invoke).mockResolvedValueOnce("识别原文");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    const result = await screen.findByDisplayValue("识别原文");
+    fireEvent.change(result, { target: { value: "校对稿" } });
+    await user.click(button("复制文字"));
+    expect(screen.getByRole("alert")).toHaveTextContent("复制失败");
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    await user.click(button("复制文字"));
+    fireEvent.change(result, { target: { value: "修订稿" } });
+    await act(async () => copied());
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    await user.click(button("移除"));
+    expect(confirm).toHaveBeenCalledOnce();
+    fireEvent.change(result, { target: { value: "修订稿第二版" } });
+    await act(async () => approve(true));
+    expect(result).toHaveValue("修订稿第二版");
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    await user.click(button("移除"));
+    expect(result).not.toBeInTheDocument();
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a pending replacement after an edit, including during image decoding and the confirmation sheet", async () => {
+    let decoded!: () => void;
+    let approve!: (allow: boolean) => void;
+    const confirm = vi.spyOn(window, "confirm").mockImplementation(() =>
+      new Promise<boolean>(resolve => { approve = resolve; }) as unknown as boolean);
+    vi.mocked(invoke).mockResolvedValueOnce("识别原文");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    const result = await screen.findByDisplayValue("识别原文");
+    const decode = vi.fn().mockReturnValueOnce(new Promise<void>(resolve => { decoded = resolve; }))
+      .mockResolvedValue(undefined);
+    vi.stubGlobal("Image", class { naturalWidth = 500; naturalHeight = 400; decode = decode; });
+    choose();
+    await waitFor(() => expect(decode).toHaveBeenCalledOnce());
+    fireEvent.change(result, { target: { value: "校对稿" } });
+    await act(async () => decoded());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(result).toHaveValue("校对稿");
+    choose();
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    fireEvent.change(result, { target: { value: "继续编辑" } });
+    await act(async () => approve(true));
+    expect(result).toHaveValue("继续编辑");
+    expect(invoke).toHaveBeenCalledOnce();
+    fireEvent.change(result, { target: { value: "识别原文" } });
+    expect(result).not.toHaveAttribute("data-unsaved");
+  });
+
+  it("asks before retry, retains edits on another failure and never applies a stale retry to newer corrections", async () => {
+    const user = userEvent.setup();
+    let finish!: (text: string) => void;
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    vi.mocked(invoke).mockRejectedValueOnce("无法识别").mockRejectedValueOnce("识别再次失败")
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce("新识别结果");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    await screen.findByText("无法识别");
+    const result = screen.getByLabelText("识别结果");
+    fireEvent.change(result, { target: { value: "人工录入" } });
+    await user.click(button("重试"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("重新识别"));
+    expect(invoke).toHaveBeenCalledOnce();
+    await user.click(button("重试"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("识别再次失败");
+    expect(result).toHaveValue("人工录入");
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    await user.click(button("重试"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+    expect(result).not.toHaveAttribute("readonly");
+    fireEvent.change(result, { target: { value: "人工录入，继续校对" } });
+    await act(async () => finish("过时结果"));
+    expect(result).toHaveValue("人工录入，继续校对");
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    await user.click(button("重试"));
+    expect(await screen.findByDisplayValue("新识别结果")).not.toHaveAttribute("data-unsaved");
   });
 
   it("rejects unsupported formats, empty images and malformed input before recognition", async () => {
@@ -132,6 +256,54 @@ describe("文字识别", () => {
     expect(readFile).toHaveBeenCalledWith("/test/normal.jpg");
     page.unmount();
     await waitFor(() => expect(stop).toHaveBeenCalledOnce());
+  });
+
+  it("validates a Finder replacement before asking and restores the same draft on cancellation", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    vi.mocked(isTauri).mockReturnValueOnce(true);
+    onDragDropEvent.mockResolvedValueOnce(vi.fn());
+    vi.mocked(stat).mockResolvedValueOnce({ size: 0 } as Awaited<ReturnType<typeof stat>>)
+      .mockResolvedValueOnce({ size: bytes.length } as Awaited<ReturnType<typeof stat>>);
+    vi.mocked(readFile).mockResolvedValueOnce(bytes);
+    vi.mocked(invoke).mockResolvedValueOnce("原始识别结果");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    const result = await screen.findByDisplayValue("原始识别结果");
+    fireEvent.change(result, { target: { value: "手动修订" } });
+    expect(screen.getByText("校对内容尚未复制")).toBeVisible();
+    const drop = (name: string) => act(() => onDragDropEvent.mock.calls[0][0]({ payload: { type: "drop", paths: [name] } }));
+    drop("/test/empty.png");
+    expect(await screen.findByRole("alert")).toHaveTextContent("图片为空");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(readFile).not.toHaveBeenCalled();
+    drop("/test/next.png");
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(result).toBeInTheDocument();
+    expect(result).toHaveValue("手动修订");
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    expect(screen.getByText("示例.png")).toBeVisible();
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(onDragDropEvent).toHaveBeenCalledOnce();
+  });
+
+  it("does not retry after the user edits the draft while a retry decision is pending", async () => {
+    let approve!: (allow: boolean) => void;
+    const confirm = vi.spyOn(window, "confirm").mockImplementationOnce(() =>
+      new Promise<boolean>(resolve => { approve = resolve; }) as unknown as boolean);
+    vi.mocked(invoke).mockRejectedValueOnce("无法识别");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    choose();
+    await screen.findByText("无法识别");
+    const result = screen.getByLabelText("识别结果");
+    fireEvent.change(result, { target: { value: "第一稿" } });
+    fireEvent.click(button("重试"));
+    expect(confirm).toHaveBeenCalledOnce();
+    fireEvent.change(result, { target: { value: "第二稿" } });
+    await act(async () => approve(true));
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(result).toHaveValue("第二稿");
+    expect(result).toHaveAttribute("data-unsaved", "true");
+    expect(button("重试")).toBeEnabled();
   });
 
   it("ignores a delayed result when a new image is pasted and supports retry", async () => {

@@ -61,7 +61,223 @@ describe("arXiv subscriptions", () => {
     onUnreadChange.mockClear();
     vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: false } as AiServiceConfig);
   });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  describe("subscription draft protection", () => {
+    const editor = () => screen.getByLabelText("订阅名称").closest("form");
+    const change = (field: string, value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } });
+    const enableAi = () => vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, displayName: "模型 A" } as AiServiceConfig);
+    async function editExisting() {
+      localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+      vi.mocked(invoke).mockResolvedValueOnce(feed(entry(1)));
+      renderTracker();
+      await screen.findByText(title);
+      fireEvent.click(button("编辑订阅"));
+    }
+
+    it("tracks each field and returns to clean when the last change is undone", async () => {
+      enableAi();
+      renderTracker();
+      fireEvent.click(button("AI 生成检索词"));
+      await screen.findByLabelText("研究方向");
+      expect(editor()).not.toHaveAttribute("data-unsaved");
+      for (const field of ["订阅名称", "英文关键词", "排除词", "arXiv 学科代码", "研究方向"]) {
+        change(field, "draft");
+        expect(editor()).toHaveAttribute("data-unsaved", "true");
+        change(field, "");
+        expect(editor()).not.toHaveAttribute("data-unsaved");
+      }
+      fireEvent.click(button("30 天"));
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+      fireEvent.click(button("7 天"));
+      expect(editor()).not.toHaveAttribute("data-unsaved");
+      change("研究方向", "本地描述");
+      fireEvent.click(button("AI 生成检索词"));
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+      fireEvent.click(button("AI 生成检索词"));
+      expect(screen.getByLabelText("研究方向")).toHaveValue("本地描述");
+      expect(localStorage.length).toBe(0);
+      expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it("waits before replacing a draft with an example and respects later edits", async () => {
+      const user = userEvent.setup();
+      let answer!: (yes: boolean) => void;
+      const ask = vi.spyOn(window, "confirm")
+        .mockResolvedValueOnce(false)
+        .mockImplementationOnce(() => new Promise<boolean>((resolve) => { answer = resolve; }) as unknown as boolean)
+        .mockResolvedValueOnce(true);
+      renderTracker();
+      await user.click(button("14 天"));
+      await user.click(button("世界模型"));
+      await user.click(button("世界模型"));
+      expect(ask).not.toHaveBeenCalled();
+      change("订阅名称", "未保存");
+      change("排除词", "survey");
+      await user.click(button("具身智能"));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("未保存");
+      expect(screen.getByLabelText("排除词")).toHaveValue("survey");
+      await user.click(button("无人机导航"));
+      change("订阅名称", "后来修改");
+      await act(async () => answer(true));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("后来修改");
+      await user.click(button("无人机导航"));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("无人机导航");
+      expect(button("14 天")).toHaveAttribute("aria-pressed", "true");
+      expect(ask).toHaveBeenCalledTimes(3);
+      expect(localStorage.getItem(TOPICS_KEY)).toBeNull();
+    });
+
+    it("asks only when cancelling changed edits, and does not discard them on rejection", async () => {
+      const user = userEvent.setup();
+      const ask = vi.spyOn(window, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await editExisting();
+      await user.click(button("取消编辑"));
+      expect(ask).not.toHaveBeenCalled();
+      await user.click(button("编辑订阅"));
+      change("订阅名称", "新名称");
+      await user.click(button("取消编辑"));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("新名称");
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+      await user.click(button("取消编辑"));
+      expect(screen.queryByLabelText("订阅名称")).toBeNull();
+      expect(readTopics()[0].name).toBe(topic.name);
+      expect(ask).toHaveBeenCalledTimes(2);
+    });
+
+    it("preserves changes when removal is declined and clears the old draft after removing the last subscription", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(window, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await editExisting();
+      change("英文关键词", "narrow search");
+      await user.click(button("取消订阅"));
+      await user.click(button("确认取消订阅"));
+      expect(readTopics()).toHaveLength(1);
+      expect(screen.getByLabelText("英文关键词")).toHaveValue("narrow search");
+      await user.click(button("确认取消订阅"));
+      expect(readTopics()).toEqual([]);
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("");
+      expect(screen.getByLabelText("英文关键词")).toHaveValue("");
+      expect(editor()).not.toHaveAttribute("data-unsaved");
+    });
+
+    it("keeps the draft through validation and storage failures, clearing the marker only on save", async () => {
+      const user = userEvent.setup();
+      await editExisting();
+      change("订阅名称", "新名称");
+      change("arXiv 学科代码", "bad/field");
+      await user.click(button("保存并检索"));
+      expect(screen.getByRole("alert")).toHaveTextContent("学科代码");
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+      change("arXiv 学科代码", "cs.CV");
+      const storage = window.sessionStorage;
+      const write = vi.fn(storage.setItem.bind(storage)).mockImplementationOnce(() => { throw new Error("full"); });
+      vi.stubGlobal("localStorage", { getItem: storage.getItem.bind(storage), setItem: write });
+      await user.click(button("保存并检索"));
+      expect(write).toHaveBeenCalledWith(TOPICS_KEY, expect.any(String));
+      expect(screen.getByText(/未能保存本地订阅/)).toBeVisible();
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("新名称");
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+      expect(readTopics()[0].name).toBe(topic.name);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      vi.mocked(invoke).mockResolvedValueOnce(feed(entry(1)));
+      await user.click(button("保存并检索"));
+      await screen.findByText(title);
+      expect(readTopics()[0].name).toBe("新名称");
+      expect(document.querySelector('[data-unsaved="true"]')).toBeNull();
+    });
+
+    it("asks before generation would replace unsaved fields and does not transmit anything on cancellation", async () => {
+      const user = userEvent.setup();
+      enableAi();
+      const ask = vi.spyOn(window, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      vi.mocked(invoke).mockRejectedValueOnce("模型不可用");
+      renderTracker();
+      change("英文关键词", "manual");
+      await user.click(button("AI 生成检索词"));
+      change("研究方向", "研究方向描述");
+      await user.click(button("生成草稿"));
+      expect(invoke).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("英文关键词")).toHaveValue("manual");
+      await user.click(button("生成草稿"));
+      expect(await screen.findByRole("alert")).toHaveTextContent("模型不可用");
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("suggest_paper_topic", { request: "研究方向描述" });
+      expect(screen.getByLabelText("英文关键词")).toHaveValue("manual");
+      expect(screen.getByLabelText("研究方向")).toHaveValue("研究方向描述");
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+    });
+
+    it("ignores an old AI response after manual changes, even after a second generation starts", async () => {
+      const user = userEvent.setup();
+      enableAi();
+      const ask = vi.spyOn(window, "confirm").mockResolvedValue(true);
+      let first!: (result: typeof topic) => void;
+      let second!: (result: typeof topic) => void;
+      vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => { first = resolve; }))
+        .mockReturnValueOnce(new Promise((resolve) => { second = resolve; }));
+      renderTracker();
+      await user.click(button("AI 生成检索词"));
+      change("研究方向", "first");
+      await user.click(button("生成草稿"));
+      expect(ask).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("订阅名称")).toBeEnabled();
+      change("订阅名称", "manual");
+      change("研究方向", "second");
+      await user.click(button("生成草稿"));
+      await act(async () => first(topic));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("manual");
+      expect(button("生成中…")).toBeDisabled();
+      await act(async () => second({ ...topic, name: "新结果" }));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("新结果");
+      expect(editor()).toHaveAttribute("data-unsaved", "true");
+      expect(localStorage.length).toBe(0);
+    });
+
+    it("preserves an unused research description when declining manual save and never persists it", async () => {
+      const user = userEvent.setup();
+      enableAi();
+      vi.mocked(invoke).mockResolvedValueOnce(feed(entry(1)));
+      const ask = vi.spyOn(window, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      renderTracker();
+      await user.click(button("无人机导航"));
+      await user.click(button("AI 生成检索词"));
+      change("研究方向", "不写入文件的描述");
+      await user.click(button("保存并检索"));
+      expect(invoke).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("研究方向")).toHaveValue("不写入文件的描述");
+      expect(localStorage.getItem(TOPICS_KEY)).toBeNull();
+      await user.click(button("保存并检索"));
+      await screen.findByText(title);
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("fetch_arxiv_papers", expect.any(Object));
+      expect(JSON.stringify(localStorage)).not.toContain("不写入文件的描述");
+      expect(readTopics()[0].name).toBe("无人机导航");
+    });
+
+    it("does not apply late results after hiding AI or replace manual content with invalid generated criteria", async () => {
+      const user = userEvent.setup();
+      enableAi();
+      let finish!: (result: typeof topic) => void;
+      vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+        .mockResolvedValueOnce({ ...topic, categories: "invalid/field" });
+      vi.spyOn(window, "confirm").mockResolvedValue(true);
+      renderTracker();
+      await user.click(button("AI 生成检索词"));
+      change("研究方向", "first");
+      await user.click(button("生成草稿"));
+      await user.click(button("AI 生成检索词"));
+      expect(button("保存并检索")).toBeEnabled();
+      await act(async () => finish(topic));
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("");
+      change("订阅名称", "manual");
+      await user.click(button("AI 生成检索词"));
+      await user.click(button("生成草稿"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/生成失败/);
+      expect(screen.getByLabelText("订阅名称")).toHaveValue("manual");
+      expect(screen.getByLabelText("研究方向")).toHaveValue("first");
+    });
+  });
 
   it("shows the first-use tour on an empty subscription form without requesting papers", async () => {
     const user = userEvent.setup();

@@ -19,6 +19,7 @@ import { BookNameDialog } from "./BookNameDialog";
 import { BookDeleteDialog } from "./BookDeleteDialog";
 import { WordDialog } from "./WordDialog";
 import { useUnsavedChanges } from "./useUnsavedChanges";
+import { useQuickNote } from "./useQuickNote";
 import { DictionaryNotice } from "./DictionaryNotice";
 import { BookCover, BookShelf } from "./BookShelf";
 import "./dictionary.css";
@@ -135,6 +136,11 @@ export function DictionaryPage({
   const revision = useRef(0);
   const [cache, setCache] = useState(readResultCache);
   const loadingEntries = useRef<Promise<WordEntry[]> | null>(null);
+  const noteSaved = useCallback((key: string, notes: string, complete: boolean) => {
+    setEntries((words) => words.map((word) => word.term_key === key ? { ...word, notes } : word));
+    if (complete) setNotice("备注已保存");
+  }, []);
+  const note = useQuickNote(repo, noteSaved);
 
   useEffect(() => {
     let alive = true;
@@ -222,6 +228,8 @@ export function DictionaryPage({
   };
 
   const lookup = async (overrideTerm?: string, forceApi = false) => {
+    const beforeSave = revision.current;
+    if (note.draft && (!await note.save() || beforeSave !== revision.current)) return;
     const targetTerm = (overrideTerm ?? term).trim();
     if (forceApi && engine === "ai" && config?.configured === false) {
       setError("在线重查需要配置 AI 服务，或切换到有道极速词典。");
@@ -326,6 +334,7 @@ export function DictionaryPage({
 
   const activeWordKey = wordKey(queriedTerm || term);
   const savedEntry = activeWordKey ? entries.find((entry) => entry.term_key === activeWordKey) ?? null : null;
+  const noteEntry = note.draft?.entry ?? (result && resultSource ? savedEntry : null);
   const savedBookName = savedEntry
     ? books.find((book) => book.id === (savedEntry.book_id ?? "default"))?.name ?? "默认单词本"
     : "";
@@ -647,7 +656,7 @@ export function DictionaryPage({
                     <select
                       aria-label="收藏到哪个单词本"
                       title={savedBookName || targetBook?.name}
-                      disabled={saving || !repo}
+                      disabled={saving || !repo || !!note.draft}
                       value={savedEntry ? (savedEntry.book_id ?? "default") : bookId}
                       onChange={(e) => {
                         const nextId = e.target.value;
@@ -701,36 +710,43 @@ export function DictionaryPage({
               )}
             </header>}
 
-            {result ? (
+            {result || noteEntry ? (
               <div className="dictionary-result-body" data-source={resultSource ?? undefined}>
-                <TranslationResult text={displayedResult.body} busy={busy} dictionary />
-                {savedEntry && resultSource && <>
-                  {resultSource === "saved" && savedEntry.context && <p className="dictionary-original">{savedEntry.context}</p>}
+                {result && <TranslationResult text={displayedResult.body} busy={busy} dictionary />}
+                {resultSource === "saved" && savedEntry?.context && <p className="dictionary-original">{savedEntry.context}</p>}
+                {noteEntry && <div data-quick-note="" data-unsaved={!!note.draft || undefined} data-autosave={note.saving || undefined}>
                   <div className="dictionary-saved-strip">
-                    <label htmlFor="dictionary-note">我的笔记</label>
-                    <textarea id="dictionary-note" key={`${savedEntry.term_key}\n${savedEntry.notes}`}
-                      className="dictionary-quick-note" rows={savedEntry.notes.includes("\n") ? 3 : 1}
+                    <label htmlFor="dictionary-note">{!result && noteEntry.term + " · "}我的笔记</label>
+                    <textarea id="dictionary-note" key={noteEntry.term_key}
+                      className="dictionary-quick-note" rows={noteEntry.notes.includes("\n") ? 3 : 1}
                       aria-label="快速备注" placeholder="补充一句记忆备注，回车或移开焦点自动保存"
-                      defaultValue={savedEntry.notes} disabled={saving}
-                      onBlur={(event) => {
-                        const notes = event.currentTarget.value;
-                        if (notes !== savedEntry.notes) void mutate(async (store) => {
-                          await store.updateNotes(savedEntry.term_key, notes);
-                          setNotice("备注已保存");
-                        });
-                      }}
+                      value={note.draft?.value ?? noteEntry.notes} disabled={saving}
+                      onChange={(event) => { setNotice(""); note.change(noteEntry, event.currentTarget.value); }}
+                      onBlur={() => { if (!note.failed) void note.save(); }}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          if (note.failed) void note.save();
+                          event.currentTarget.blur();
+                        }
                       }} />
+                    {note.saving && <small role="status">保存中…</small>}
                   </div>
+                  {note.failed && <div className="dictionary-word-actions">
+                    <span className="translation-error" role="alert">备注未保存，内容仍在。请重试。</span>
+                    <button type="button" className="dictionary-saved-remove" onClick={() => void note.discard()}>放弃修改</button>
+                    <button type="button" className="button-secondary" onClick={() => void note.save()}>重试保存</button>
+                  </div>}
+                </div>}
+                {savedEntry && resultSource && <>
                   <footer className="dictionary-word-actions">
                     {alternative && <div className="dictionary-compare-hint">
                       <span>{RESULT_LABELS[alternative.source]}与我的释义不同</span>
-                      <button type="button" disabled={saving} className="dictionary-saved-action"
+                      <button type="button" disabled={saving || !!note.draft} className="dictionary-saved-action"
                         onClick={() => { setError(""); setComparison(alternative); }}>对比释义</button>
                     </div>}
-                    <button type="button" className="dictionary-saved-remove" disabled={saving} onClick={() => removeWord(savedEntry)}>移出单词本…</button>
-                    <button type="button" className="button-secondary" disabled={saving} onClick={() => editWord(savedEntry)}>编辑词条</button>
+                    <button type="button" className="dictionary-saved-remove" disabled={saving || !!note.draft} onClick={() => removeWord(savedEntry)}>移出单词本…</button>
+                    <button type="button" className="button-secondary" disabled={saving || !!note.draft} onClick={() => editWord(savedEntry)}>编辑词条</button>
                   </footer>
                 </>}
               </div>

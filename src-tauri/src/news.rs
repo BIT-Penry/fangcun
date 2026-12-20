@@ -767,7 +767,7 @@ fn parse_timestamp(raw: &str) -> Option<i64> {
     parse_iso_timestamp(value).or_else(|| parse_rfc2822_timestamp(value))
 }
 
-fn parse_iso_timestamp(value: &str) -> Option<i64> {
+pub(crate) fn parse_iso_timestamp(value: &str) -> Option<i64> {
     let bytes = value.as_bytes();
     if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;

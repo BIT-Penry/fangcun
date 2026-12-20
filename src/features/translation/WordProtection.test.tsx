@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initializeDatabase } from "../../shared/db/database";
+import { allowDraftNavigation, hasDraft } from "../../app/useDraftGuard";
 import { DictionaryPage } from "./DictionaryPage";
 import { cacheDictionaryResult, dictionaryCacheKey } from "./dictionaryShared";
 import { startTranslation } from "./translationService";
@@ -138,6 +139,45 @@ describe("saved word protection", () => {
       ["修订后笔记", expect.any(String), saved.term_key]);
     expect(screen.getByText(saved.definition)).toBeVisible();
     expect(startTranslation).not.toHaveBeenCalled();
+  });
+
+  it("keeps a failed note in place when navigation follows blur and retries without changing the entry", async () => {
+    await lookup();
+    let fail!: () => void;
+    execute.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = () => reject(new Error("模拟存储故障")); }));
+    change("快速备注", "长笔记要留下");
+    expect(hasDraft()).toBe(true);
+    const field = screen.getByLabelText("快速备注");
+    fireEvent.blur(field);
+    expect(document.querySelector('[data-unsaved="true"][data-autosave="true"]')).not.toBeNull();
+    const leaving = allowDraftNavigation();
+    await act(async () => { fail(); expect(await leaving).toBe(false); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("备注未保存");
+    expect(screen.getByLabelText("快速备注")).toHaveValue("长笔记要留下");
+    expect(hasDraft()).toBe(true);
+    expect(execute).toHaveBeenCalledOnce();
+    click("重试保存");
+    await screen.findByText("备注已保存");
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText("快速备注")).toHaveValue("长笔记要留下");
+    expect(hasDraft()).toBe(false);
+  });
+
+  it("serializes note writes without replacing newer edits or starting a second write on the same blur", async () => {
+    await lookup();
+    let resolve!: (outcome: { rowsAffected: number }) => void;
+    execute.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    change("快速备注", "中间版本");
+    const field = screen.getByLabelText("快速备注");
+    fireEvent.blur(field);
+    expect(field).toBeEnabled();
+    change("快速备注", "最终版本");
+    fireEvent.blur(field);
+    expect(execute).toHaveBeenCalledOnce();
+    await act(async () => resolve({ rowsAffected: 1 }));
+    expect(execute.mock.calls.map(([, values]) => values[0])).toEqual(["中间版本", "最终版本"]);
+    expect(screen.getByLabelText("快速备注")).toHaveValue("最终版本");
+    expect(hasDraft()).toBe(false);
   });
 
   it.each(["查词", "阅读侧栏", "单词本"])("requires confirmation in %s before deleting the whole record", async (page) => {

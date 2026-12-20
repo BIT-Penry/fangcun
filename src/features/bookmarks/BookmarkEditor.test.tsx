@@ -25,7 +25,7 @@ describe("BookmarkEditor metadata", () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ folderName: "研究 / 论文" })));
   });
 
-  it("fetches metadata after the URL loses focus and fills empty fields", async () => {
+  it("keeps tabbing local and fills empty fields only after explicit selection", async () => {
     const user = userEvent.setup();
     const metadataLoader = vi.fn().mockResolvedValue({
       title: "Example Docs",
@@ -38,6 +38,8 @@ describe("BookmarkEditor metadata", () => {
 
     await user.type(screen.getByLabelText("网页地址"), "https://example.com/docs");
     await user.tab();
+    expect(metadataLoader).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "联网读取" }));
 
     await waitFor(() => expect(metadataLoader).toHaveBeenCalledWith("https://example.com/docs"));
     expect(await screen.findByDisplayValue("Example Docs")).toBeInTheDocument();
@@ -59,6 +61,8 @@ describe("BookmarkEditor metadata", () => {
     await user.type(screen.getByLabelText(/标题/), "My title");
     await user.type(screen.getByLabelText("网页地址"), "https://example.com");
     await user.click(screen.getByLabelText("简介"));
+    expect(metadataLoader).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "联网读取" }));
 
     await screen.findByDisplayValue("Fetched description");
     expect(screen.getByDisplayValue("My title")).toBeInTheDocument();
@@ -219,4 +223,35 @@ it.each(["取消", "保存书签"])("网址仍有焦点时点击%s不会触发�
   expect(metadataLoader).not.toHaveBeenCalled();
   expect(name === "取消" ? baseProps.onClose : baseProps.onSave).toHaveBeenCalledTimes(1);
   confirm.mockRestore();
+});
+
+it("保存过程中冻结全部编辑控件，失败后保留原稿并可修改重试", async () => {
+  const user = userEvent.setup();
+  let reject!: (reason: Error) => void;
+  const save = vi.fn().mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce(undefined);
+  render(<BookmarkEditor {...baseProps} onSave={save} />);
+  const title = screen.getByLabelText("标题");
+  await user.type(title, "初稿");
+  await user.type(screen.getByLabelText("网页地址"), "https://example.org/");
+  await user.click(screen.getByRole("button", { name: "保存书签" }));
+  for (const label of ["标题", "简介", "网页地址", "搜索或新建书签标签"]) {
+    expect(screen.getByLabelText(label)).toBeDisabled();
+  }
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveFocus();
+  await user.tab();
+  expect(dialog).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(dialog).toHaveFocus();
+  await user.type(title, "不应被接收");
+  fireEvent.submit(title.closest("form")!);
+  expect(save).toHaveBeenCalledOnce();
+  expect(title).toHaveValue("初稿");
+  reject(new Error("暂时无法保存"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法保存");
+  expect(screen.getByRole("button", { name: "保存书签" })).toHaveFocus();
+  await user.type(title, "修订");
+  await user.click(screen.getByRole("button", { name: "保存书签" }));
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ title: "初稿修订" }));
 });

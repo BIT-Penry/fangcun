@@ -34,12 +34,15 @@ fn main() {
     check_channel();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/image_tools.m");
+        println!("cargo:rerun-if-changed=src/quit_guard.m");
         cc::Build::new()
             .file("src/image_tools.m")
+            .file("src/quit_guard.m")
             .flag("-fobjc-arc")
             .compile("fangcun_image_tools");
         for framework in [
             "Foundation",
+            "AppKit",
             "ImageIO",
             "CoreGraphics",
             "CoreImage",

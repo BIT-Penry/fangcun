@@ -402,6 +402,8 @@ button.bookmark-row-folder:hover { color: var(--accent); }
 .bookmark-editor-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 22px 24px 18px; }
 .bookmark-editor-header h2 { margin: 0; font-size: 21px; letter-spacing: -0.025em; }
 .bookmark-form { display: grid; gap: 17px; padding: 22px 24px 24px; }
+.bookmark-form > fieldset { display: grid; gap: inherit; min-width: 0; margin: 0; border: 0; padding: 0; }
+.metadata-actions { display: flex; align-items: center; gap: 16px; }
 .bookmark-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field-label { display: grid; align-content: start; gap: 7px; color: color-mix(in srgb, var(--text) 78%, transparent); font-size: 14px; font-weight: 600; }
 .field-label > span { margin-left: 4px; color: color-mix(in srgb, var(--text) 40%, transparent); font-weight: 400; }
@@ -1300,3 +1302,19 @@ button.bookmark-row-folder:hover { color: var(--accent); }
   .import-dialog .import-checks { gap: 7px; }
   .import-dialog { scroll-padding-bottom: 74px; }
 }
+
+button.remote-image {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.remote-image:hover, button.remote-image:focus-visible { color: var(--accent); }

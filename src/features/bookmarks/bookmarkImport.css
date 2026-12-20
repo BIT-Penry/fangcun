@@ -28,3 +28,11 @@
   .import-dialog .import-overview { padding-bottom: 9px; }
   .import-dialog .import-check-row > div { display: flex; gap: 12px; }
 }
+
+.import-dialog { scroll-padding-top: 76px; }
+.import-dialog .bookmark-editor-header {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--surface);
+  z-index: 1;
+}

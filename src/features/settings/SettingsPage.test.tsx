@@ -108,6 +108,9 @@ describe("SettingsPage", () => {
     await user.type(model, "draft-model");
     await user.click(screen.getByRole("link", { name: "通用" }));
     expect(screen.getByRole("button", { name: "重看引导" })).toBeDisabled();
+    await user.click(screen.getByRole("link", { name: "数据与恢复" }));
+    await user.click(screen.getByRole("button", { name: "从备份恢复" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("请先回到「智能服务」");
     await user.click(screen.getByRole("link", { name: "智能服务" }));
     expect(screen.getByLabelText("模型")).toHaveValue("draft-model");
   });
@@ -214,6 +217,33 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("radio", { name: "Kimi" })).toBeChecked();
     expect(screen.getByLabelText("API Key")).toHaveValue("");
     expect(saveAiServiceConfig).not.toHaveBeenCalled();
+  });
+
+  it("切换前可以保留未保存的自定义服务，确认放弃后不沿用密钥或网址", async () => {
+    const user = userEvent.setup();
+    renderAiSettings();
+    await screen.findByText("尚未配置 AI 服务");
+    await user.click(screen.getByRole("radio", { name: "自定义" }));
+    await user.type(screen.getByLabelText("服务名称"), "临时配置");
+    await user.type(screen.getByLabelText("Base URL"), "http://localhost:1234/v1");
+    await user.type(screen.getByLabelText("模型"), "local-model");
+    await user.type(screen.getByLabelText("API Key"), "test-only");
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      const switchTo = screen.getByRole("radio", { name: "DeepSeek" });
+      await user.click(switchTo);
+      expect(screen.getByRole("radio", { name: "自定义" })).toBeChecked();
+      expect(screen.getByLabelText("服务名称")).toHaveValue("临时配置");
+      expect(screen.getByLabelText("模型")).toHaveValue("local-model");
+      expect(screen.getByLabelText("API Key")).toHaveValue("test-only");
+      expect(screen.getByLabelText("Base URL").closest('[data-unsaved="true"]')).not.toBeNull();
+      await user.click(switchTo);
+      expect(switchTo).toBeChecked();
+      expect(screen.getByLabelText("API Key")).toHaveValue("");
+      await user.click(screen.getByRole("radio", { name: "自定义" }));
+      expect(screen.getByLabelText("Base URL")).toHaveValue("");
+      expect(ask).toHaveBeenCalledTimes(2);
+    } finally { ask.mockRestore(); }
   });
 
   it("preserves an existing custom gateway when switching back from a preset", async () => {
