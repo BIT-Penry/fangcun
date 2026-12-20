@@ -59,8 +59,8 @@ export function deleteAiServiceConfig(profileId: string): Promise<AiSettings> {
   return invoke("delete_ai_service_config", { profileId });
 }
 
-export function formatPromptContent(content: string): Promise<FormattedPromptContent> {
-  return invoke<FormattedPromptContent>("format_prompt_content", { content });
+export function formatPromptContent(content: string, recipient: { name: string; endpoint: string }): Promise<FormattedPromptContent> {
+  return invoke<FormattedPromptContent>("format_prompt_content", { content, recipient });
 }
 
 export function formatSkillContent(content: string): Promise<FormattedPromptContent> {

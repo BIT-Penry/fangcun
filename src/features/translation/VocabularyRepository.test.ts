@@ -38,7 +38,7 @@ describe("VocabularyRepository", () => {
     await repo.remove(key);
     expect(execute).toHaveBeenCalledWith("DELETE FROM vocabulary WHERE term_key=$1", [key]);
     await repo.save({ term_key: key, term: "word", definition: "释义", context: "原句", notes: "笔记", mastered: 1, updated_at: "old" });
-    expect(execute).toHaveBeenLastCalledWith(expect.stringContaining("WHERE term_key=$6"), ["释义", "原句", "笔记", 1, expect.any(String), key, "default"]);
+    expect(execute).toHaveBeenLastCalledWith(expect.stringContaining("WHERE term_key=$6 AND updated_at=$8"), ["释义", "原句", "笔记", 1, expect.any(String), key, "default", "old"]);
   });
   it("creates named books, rejects invalid names and saves the selected destination", async () => {
     const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 });
@@ -68,14 +68,14 @@ describe("VocabularyRepository", () => {
 
   it("updates only the compared definition and refuses to recreate a changed or missing entry", async () => {
     const execute = vi.fn().mockResolvedValueOnce({ rowsAffected: 1 }).mockResolvedValueOnce({ rowsAffected: 0 });
-    const repo = new VocabularyRepository({ execute, select: vi.fn() });
     const entry = { term_key: "path", term: "Path", definition: "路径", context: "This path.", notes: "重点", book_id: "study", mastered: 1, updated_at: "old" };
+    const repo = new VocabularyRepository({ execute, select: vi.fn().mockResolvedValue([{ ...entry, definition: "其他修改" }]) });
     await repo.updateDefinition(entry, "路线");
     expect(execute).toHaveBeenCalledExactlyOnceWith(
       "UPDATE vocabulary SET definition=$1, updated_at=$2 WHERE term_key=$3 AND definition=$4",
       ["路线", expect.any(String), "path", "路径"],
     );
-    await expect(repo.updateDefinition(entry, "通路")).rejects.toThrow("词条已更改或移出");
+    await expect(repo.updateDefinition(entry, "通路")).rejects.toThrow("词条已更改，请核对最新内容后再操作。");
     await expect(repo.updateDefinition(entry, " ")).rejects.toThrow("释义不能为空");
     expect(execute).toHaveBeenCalledTimes(2);
   });

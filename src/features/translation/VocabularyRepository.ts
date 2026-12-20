@@ -13,6 +13,16 @@ export interface WordEntry {
 export interface VocabularyBook { id: string; name: string }
 export const wordKey = (term: string) => term.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 
+const editable = ["definition", "context", "notes", "mastered", "book_id"] as const;
+export const changedFields = (original: WordEntry, draft: WordEntry) =>
+  editable.filter((field) => original[field] !== draft[field]);
+
+export class WordConflict extends Error {
+  constructor(readonly key: string, readonly current: WordEntry | null) {
+    super(current ? "词条已更改，请核对最新内容后再操作。" : "词条已移出单词本。");
+  }
+}
+
 export class VocabularyRepository {
   constructor(private readonly db: DatabasePort) {}
   books(): Promise<VocabularyBook[]> {
@@ -68,7 +78,7 @@ export class VocabularyRepository {
     );
   }
   async moveBook(termKey: string, bookId: string): Promise<void> {
-    await this.db.execute(
+    await this.writeWord(termKey,
       "UPDATE vocabulary SET book_id=$1, updated_at=$2 WHERE term_key=$3",
       [bookId, new Date().toISOString(), termKey],
     );
@@ -76,25 +86,50 @@ export class VocabularyRepository {
   async updateDefinition(entry: WordEntry, definition: string): Promise<void> {
     if (!definition.trim()) throw new Error("释义不能为空");
     // Only replace the version the user just compared. Never recreate a removed word.
-    const result = await this.db.execute(
+    await this.writeWord(entry.term_key,
       "UPDATE vocabulary SET definition=$1, updated_at=$2 WHERE term_key=$3 AND definition=$4",
       [definition, new Date().toISOString(), entry.term_key, entry.definition],
     );
-    if (!result.rowsAffected) throw new Error("词条已更改或移出，请重新查词后再对比");
   }
   async updateNotes(termKey: string, notes: string): Promise<void> {
-    const result = await this.db.execute(
+    await this.writeWord(termKey,
       "UPDATE vocabulary SET notes=$1, updated_at=$2 WHERE term_key=$3",
       [notes, new Date().toISOString(), termKey],
     );
-    if (!result.rowsAffected) throw new Error("词条已移出，笔记未保存");
   }
-  async save(entry: WordEntry): Promise<void> {
+  private async writeWord(key: string, sql: string, values: unknown[]) {
+    const result = await this.db.execute(sql, values);
+    if (result.rowsAffected === 1) return;
+    // Read the winning version for the conflict UI only. The write itself is atomic.
+    const [current] = await this.db.select<WordEntry>("SELECT * FROM vocabulary WHERE term_key=$1", [key]);
+    throw new WordConflict(key, current ?? null);
+  }
+  async save(entry: WordEntry, original?: WordEntry): Promise<void> {
     if (!entry.definition.trim()) throw new Error("释义不能为空");
-    await this.db.execute("UPDATE vocabulary SET definition=$1, context=$2, notes=$3, mastered=$4, updated_at=$5, book_id=$7 WHERE term_key=$6",
-      [entry.definition, entry.context, entry.notes, entry.mastered ? 1 : 0, new Date().toISOString(), entry.term_key, entry.book_id ?? "default"]);
+    if (!original) {
+      await this.writeWord(entry.term_key, "UPDATE vocabulary SET definition=$1, context=$2, notes=$3, mastered=$4, updated_at=$5, book_id=$7 WHERE term_key=$6 AND updated_at=$8",
+        [entry.definition, entry.context, entry.notes, entry.mastered ? 1 : 0, new Date().toISOString(), entry.term_key, entry.book_id ?? "default", entry.updated_at]);
+      return;
+    }
+    if (original.term_key !== entry.term_key) throw new Error("无法将修改保存到其他词条");
+    const fields = changedFields(original, entry);
+    if (!fields.length) return;
+    // Only fixed column names from editable enter the SQL. Unchanged fields
+    // can be edited in another view without blocking or being overwritten.
+    const set = fields.map((field, i) => `${field}=$${i + 1}`);
+    const match = fields.map((field, i) => `${field}=$${fields.length + 3 + i}`);
+    await this.writeWord(entry.term_key,
+      `UPDATE vocabulary SET ${set.join(", ")}, updated_at=$${fields.length + 1} WHERE term_key=$${fields.length + 2} AND ${match.join(" AND ")}`,
+      [...fields.map((field) => entry[field] ?? "default"), new Date().toISOString(), entry.term_key,
+        ...fields.map((field) => original[field] ?? "default")],
+    );
   }
-  async remove(key: string): Promise<void> {
-    await this.db.execute("DELETE FROM vocabulary WHERE term_key=$1", [key]);
+  async remove(key: string, original?: WordEntry): Promise<void> {
+    if (!original) return this.writeWord(key, "DELETE FROM vocabulary WHERE term_key=$1", [key]);
+    if (key !== original.term_key) throw new Error("词条不匹配，未能移出");
+    await this.writeWord(key,
+      "DELETE FROM vocabulary WHERE term_key=$1 AND updated_at=$2 AND definition=$3 AND context=$4 AND notes=$5 AND mastered=$6 AND book_id=$7",
+      [key, original.updated_at, original.definition, original.context, original.notes, original.mastered, original.book_id ?? "default"],
+    );
   }
 }

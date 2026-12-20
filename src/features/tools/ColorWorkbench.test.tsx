@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateColorPalettes, getAiServiceConfig } from "../../shared/aiService";
+import { hasDraft } from "../../app/useDraftGuard";
 import { ColorPage } from "./LocalTools";
 import { completePalette, exportColors, imagePalette, PALETTE_KEY, PRESETS } from "./palette";
 
@@ -136,6 +137,76 @@ describe("配色工作台", () => {
     expect(localStorage.getItem(PALETTE_KEY)).toBe(original);
     await act(async () => { click("删除色板 实验一"); });
     expect(localStorage.getItem(PALETTE_KEY)).toBe("[]");
+    expect(hasDraft()).toBe(false);
+  });
+
+  it("keeps a named draft across a failed write, tab changes, cancelled replacement and retry", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    setup();
+    click("智能配色");
+    change("本文方法", "#153951");
+    expect(hasDraft()).toBe(false);
+    change("色板名称", "今晚试用");
+    expect(hasDraft()).toBe(true);
+    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
+    click("保存色板");
+    expect(screen.getByRole("alert")).toHaveTextContent("无法写入");
+    expect(localStorage.getItem(PALETTE_KEY)).toBeNull();
+    click("取色与转换");
+    expect(hasDraft()).toBe(true);
+    await act(async () => { fireEvent.click(screen.getByRole("link", { name: "返回工具箱" })); });
+    expect(confirm).toHaveBeenCalledOnce();
+    click("智能配色");
+    await act(async () => { click("青绿"); });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText("色板名称")).toHaveValue("今晚试用");
+    expect(screen.getByLabelText("本文方法")).toHaveValue("#153951");
+    expect(screen.getByRole("button", { name: "朱砂" })).toHaveAttribute("aria-pressed", "true");
+    change("色板名称", "");
+    expect(hasDraft()).toBe(true);
+    change("色板名称", "今晚试用");
+    click("保存色板");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(hasDraft()).toBe(false);
+    expect(JSON.parse(localStorage.getItem(PALETTE_KEY)!)[0]).toMatchObject({ name: "今晚试用" });
+    change("基线 A", "#224488");
+    expect(hasDraft()).toBe(true);
+    confirm.mockReturnValueOnce(true);
+    await act(async () => { click("重置"); });
+    expect(screen.getByLabelText("色板名称")).toHaveValue("");
+    expect(hasDraft()).toBe(false);
+  });
+
+  it("ignores a stale replacement decision when the named draft changes", async () => {
+    let confirm!: (value: boolean) => void;
+    vi.spyOn(window, "confirm").mockImplementationOnce(() =>
+      new Promise<boolean>(resolve => { confirm = resolve; }) as unknown as boolean);
+    setup();
+    click("智能配色");
+    change("色板名称", "第一稿");
+    click("青绿");
+    change("色板名称", "第二稿");
+    await act(async () => confirm(true));
+    expect(screen.getByLabelText("色板名称")).toHaveValue("第二稿");
+    expect(screen.getByLabelText("本文方法")).toHaveValue("#b34527");
+    expect(hasDraft()).toBe(true);
+  });
+
+  it("can retry a conflicting save without discarding the draft or another window's new palette", () => {
+    setup();
+    click("智能配色");
+    change("色板名称", "我的草稿");
+    const other = { name: "另一窗口", colors: ["#114477", "#551122"] };
+    localStorage.setItem(PALETTE_KEY, JSON.stringify([other]));
+    click("保存色板");
+    expect(screen.getByRole("alert")).toHaveTextContent("其他窗口");
+    expect(hasDraft()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(PALETTE_KEY)!)).toEqual([other]);
+    click("保存色板");
+    expect(JSON.parse(localStorage.getItem(PALETTE_KEY)!)).toEqual([
+      { name: "我的草稿", colors: PRESETS[0].colors.slice(0, 4) }, other,
+    ]);
+    expect(hasDraft()).toBe(false);
   });
 
   it("leaves unreadable stored data intact", () => {

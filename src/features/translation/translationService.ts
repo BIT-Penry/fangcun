@@ -1,7 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export const getTranslationBackground = () => invoke<string>("get_translation_background");
-export const saveTranslationBackground = (background: string) => invoke<void>("save_translation_background", { background });
+export const saveTranslationBackground = (background: string, expected?: string) =>
+  invoke<void>("save_translation_background", { background, expected });
 
 export type TranslationTarget = "zh" | "en";
 export type TranslationEngine = "ai" | "fast";

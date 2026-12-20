@@ -39,18 +39,47 @@ export async function allowDraftNavigation() {
   }
 }
 
-export function useDraftGuard(warn: (message: string) => void) {
+type Close = () => Promise<void>;
+let popupClose: ((close: Close) => Promise<void>) | undefined;
+
+export function closeConfirmedPopup(close: Close) {
+  return popupClose ? popupClose(close) : close();
+}
+
+export function useDraftGuard(warn: (message: string) => void, source: "main" | "translation" = "main") {
   useLayoutEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
+    const event = source === "translation" ? "fangcun:translation-draft-active" : "fangcun:draft-active";
     let last: boolean | "saving" | undefined;
     let queued = Promise.resolve();
+    let closing = false;
     const sync = () => {
+      if (closing) return;
       const dirty = document.querySelector('[data-unsaved="true"][data-autosave="true"], [data-save-pending="true"]') ? "saving" : hasDraft();
       if (dirty === last) return;
       last = dirty;
-      queued = queued.then(() => emitTo({ kind: "App" }, "fangcun:draft-active", dirty)).catch(() => {
+      queued = queued.then(() => emitTo({ kind: "App" }, event, dirty)).catch(() => {
+        last = undefined;
         warn("无法启用关闭保护，请先保存内容再退出方寸");
       });
+    };
+    // Only the in-page popup confirmation can release its own native guard.
+    // The OS close button and app-wide quit still use the native confirmation.
+    if (source === "translation") popupClose = async (close) => {
+      if (closing) return;
+      closing = true;
+      try {
+        await queued;
+        if (document.querySelector('[data-save-pending="true"]')) throw new Error("请等保存完成后再关闭浮窗");
+        await emitTo({ kind: "App" }, event, false);
+        await close();
+      } catch (error) {
+        closing = false;
+        last = undefined;
+        sync();
+        await queued;
+        throw error;
+      }
     };
     const observer = new MutationObserver(records => {
       // Editing normally changes only text. Rescan when the marker changes or its element is removed.
@@ -60,8 +89,11 @@ export function useDraftGuard(warn: (message: string) => void) {
     });
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-unsaved", "data-autosave", "data-save-pending"] });
     sync();
-    return () => observer.disconnect();
-  }, [warn]);
+    return () => {
+      observer.disconnect();
+      if (source === "translation") popupClose = undefined;
+    };
+  }, [warn, source]);
 }
 
 // Mount inside BrowserRouter before its history subscription. Chromium can deliver

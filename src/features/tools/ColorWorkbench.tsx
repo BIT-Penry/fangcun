@@ -1,7 +1,7 @@
 import { confirmAction } from "../../shared/confirmAction";
 import { FeatureGuide } from "../guide/Guide";
 import { tip } from "../guide/tips";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, Copy, Plus, Shuffle, Sparkles, Trash2 } from "lucide-react";
 import { generateColorPalettes, getAiServiceConfig, type AiServiceConfig, type ColorScheme } from "../../shared/aiService";
@@ -118,6 +118,10 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
     try { return readPalettes(); } catch { return null; }
   });
   const [warning, setWarning] = useState("");
+  const [saveFailed, setSaveFailed] = useState(false);
+  const warningRef = useRef<HTMLParagraphElement>(null);
+  const draftVersion = useRef(0);
+  useLayoutEffect(() => { draftVersion.current++; }, [name, colors, tab]);
   const [imageCount, setImageCount] = useState(4);
   const source = usePicture(tab === "图片取色");
   const extracted = useMemo(() => {
@@ -127,45 +131,64 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
   const pale = colors.some(c => contrastOnWhite(c) < 3);
   const repeated = new Set(colors).size !== colors.length;
 
-  const open = (scheme: ColorScheme) => {
+  const alreadySaved = saved?.some(p => p.name === name.trim() && p.colors.join() === colors.join());
+  // Keep protecting a failed save while the user clears the name to choose another.
+  const dirty = !alreadySaved && (saveFailed || Boolean(name.trim()));
+  const open = async (scheme: ColorScheme, nextFamily = family) => {
+    const current = draftVersion.current;
+    if (dirty && (scheme.name !== name || scheme.colors.join() !== colors.join())) {
+      if (!await confirmAction("当前色板尚未保存，确定放弃更改并换用这组配色？") || draftVersion.current !== current) return;
+    }
+    setFamily(nextFamily);
     setColors(scheme.colors);
     setName(scheme.name);
     setRound(0);
     setWarning("");
+    setSaveFailed(false);
     setTab("智能配色");
   };
 
+  const warn = (message: string) => {
+    setWarning(message);
+    requestAnimationFrame(() => warningRef.current?.scrollIntoView?.({ block: "nearest" }));
+  };
   const updateSaved = (next: ColorScheme[]) => {
     try {
-      if (JSON.stringify(readPalettes()) !== JSON.stringify(saved)) {
-        setWarning("色板已在其他窗口更改，请重新打开颜色工具");
-        return;
+      const latest = readPalettes();
+      if (JSON.stringify(latest) !== JSON.stringify(saved)) {
+        setSaved(latest);
+        warn("其他窗口更改了色板，已刷新列表，请核对后重试");
+        return false;
       }
       localStorage.setItem(PALETTE_KEY, JSON.stringify(next));
       setSaved(next);
       setWarning("");
-    } catch { setWarning("无法写入本机色板，请检查可用空间"); }
+      return true;
+    } catch {
+      warn("无法写入本机色板，请检查可用空间后重试");
+      return false;
+    }
   };
   const save = () => {
-    if (!saved || !name.trim()) return;
+    if (!saved || !name.trim() || alreadySaved) return;
     if (saved.some(p => p.name === name.trim())) {
-      setWarning("已存在同名色板，请换个名称");
+      setSaveFailed(true);
+      warn("已存在同名色板，请换个名称");
       return;
     }
-    updateSaved([{ name: name.trim(), colors }, ...saved]);
+    setSaveFailed(!updateSaved([{ name: name.trim(), colors }, ...saved]));
   };
-  const alreadySaved = saved?.some(p => p.name === name.trim() && p.colors.join() === colors.join());
-  const selectFamily = (i: number) => {
-    setFamily(i);
-    open({ name: "", colors: PRESETS[i].colors.slice(0, colors.length) });
-  };
+  const selectFamily = (i: number) => open({ name: "", colors: PRESETS[i].colors.slice(0, colors.length) }, i);
+  const feedback = (!saved || warning) && <p ref={warningRef} role="alert" className="palette-warning">
+    {warning || "无法读取本机色板，已暂停写入"}
+  </p>;
 
   const navigation = <div className="view-toggle palette-navigation" role="group" aria-label="配色工作台">
       {tabs.map(item => <button key={item} className={tab === item ? "active" : ""} aria-pressed={tab === item} onClick={() => {
         setTab(item); setWarning("");
       }}>{item}</button>)}
     </div>;
-  return <ToolPage id="color" actions={navigation}><div className="palette-workbench">
+  return <ToolPage id="color" actions={navigation}><div className="palette-workbench" data-unsaved={dirty || undefined}>
     {tab === "取色与转换" && <>
       {children}
       <div className="palette-actions"><button className="button-primary" disabled={!picked}
@@ -225,6 +248,7 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
       <form className="palette-row palette-save" onSubmit={e => { e.preventDefault(); save(); }}>
         <input data-tour="palette-name" aria-label="色板名称" placeholder="给这组配色起个名字" value={name} maxLength={32}
           onChange={e => { setName(e.target.value); setWarning(""); }} />
+        {tab === "智能配色" && feedback}
         <button className="button-primary" disabled={!saved || !name.trim() || alreadySaved}>
           {alreadySaved ? <><Check size={15} />已保存</> : <><Plus size={15} />保存色板</>}
         </button>
@@ -257,14 +281,18 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
         <div className="palette-row">
           <CopyColor text={exportColors(item.colors, "HEX")} label="复制 HEX" />
           <button className="picture-link" aria-label={"删除色板 " + item.name} onClick={async () => {
-            if (await confirmAction("确定删除色板「" + item.name + "」？")) updateSaved(saved.filter((_, j) => j !== i));
+            const current = draftVersion.current;
+            if (!await confirmAction("确定删除色板「" + item.name + "」？") || current !== draftVersion.current) return;
+            if (updateSaved(saved.filter((_, j) => j !== i)) && alreadySaved && item.name === name.trim()) {
+              setName("");
+              setSaveFailed(false);
+            }
           }}><Trash2 size={15} />删除</button>
         </div>
       </section>)}
     </div> : <div className="palette-panel palette-empty"><h2>还没有保存的色板</h2>
       <button className="button-secondary" onClick={() => setTab("智能配色")}>去配色</button>
     </div>)}
-    {(tab === "智能配色" || tab === "我的色板") && (!saved || warning) &&
-      <p role="alert">{warning || "无法读取本机色板，已暂停写入"}</p>}
+    {tab === "我的色板" && feedback}
   </div></ToolPage>;
 }

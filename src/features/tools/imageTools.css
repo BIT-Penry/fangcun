@@ -16,7 +16,7 @@
   border-top: 1px solid var(--border); padding-top: 14px;
 }
 .picture-desk footer > p { width: 100%; }
-.picture-desk footer > small { margin-right: auto; }
+.picture-desk footer > small:first-child { margin-right: auto; }
 .picture-link { padding: 3px 4px; gap: 4px; border-radius: 6px; font-size: 14px; color: var(--text-muted); cursor: pointer; }
 .picture-link:not(:disabled):hover { background: var(--surface-muted); color: var(--accent); }
 .picture-link:disabled { opacity: .5; cursor: default; }

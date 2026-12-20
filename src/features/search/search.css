@@ -1,3 +1,4 @@
+.dialog-backdrop[hidden] { display: none; }
 .global-search .search-error { padding: 7px 10px; font-size: 14px; }
 .global-search .search-hints { flex-wrap: wrap; }
 .global-search .search-hints span:not([role]) { display: inline-flex; align-items: center; gap: 7px; margin-right: 0; }

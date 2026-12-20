@@ -1,4 +1,5 @@
 .prompts-page .prompt-catalog { margin-top: 0; }
+.prompt-content-toolbar #prompt-format-scope { margin-inline-start: auto; font-size: 13px; font-weight: 400; }
 .prompts-page .prompt-group { min-width: 0; }
 .prompts-page .prompt-group > header span,
 .prompts-page .prompt-catalog-empty,

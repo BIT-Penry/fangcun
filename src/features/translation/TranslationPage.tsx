@@ -1,5 +1,5 @@
 import { macAppStore } from "../../shared/distribution";
-import { allowDraftNavigation } from "../../app/useDraftGuard";
+import { allowDraftNavigation, closeConfirmedPopup, useDraftGuard } from "../../app/useDraftGuard";
 import { isWindows } from "../../shared/platform";
 import { shortcut as shortcutLabel } from "../../shared/shortcut";
 import { FeatureGuide } from "../guide/Guide";
@@ -16,13 +16,14 @@ import { TranslationImageViewer } from "./TranslationImageViewer";
 import { DictionaryPage, TranslationNav } from "./DictionaryPage";
 import { EngineSelector } from "./EngineSelector";
 import { useUnsavedChanges } from "./useUnsavedChanges";
+import { useTranslationBackground } from "./useTranslationBackground";
 import "./translation.css";
 import { isChineseOnly, renderedTranslationText } from "./translationText";
 import { readTranslationImage } from "./translationImage";
 import {
   getShortcutStatus, getTranslationSelection, openTranslationPopup, requestAccessibility,
   setShortcutEnabled, startTranslation, type ShortcutStatus, type TranslationEngine, type TranslationTarget,
-  getTranslationBackground, saveTranslationBackground,
+  type TranslationSelection,
   getSelectionBarPreferences, setSelectionBarPreferences, type SelectionBarPreferences, type SelectionTriggerMode,
 } from "./translationService";
 
@@ -32,9 +33,24 @@ function revealOptions({ currentTarget }: SyntheticEvent<HTMLDetailsElement>) {
   if (currentTarget.open) currentTarget.scrollIntoView?.({ block: "nearest" });
 }
 
+type IncomingSelection = { selection: TranslationSelection; prefs: SelectionBarPreferences };
+
+function PopupDraftGuard({ warn }: { warn: (message: string) => void }) {
+  useDraftGuard(warn, "translation");
+  return null;
+}
+
 export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const { hash } = useLocation();
   const [text, setText] = useState("");
+  const [sourceDirty, setSourceDirty] = useState(false);
+  const [incoming, setIncoming] = useState<IncomingSelection | null>(null);
+  const [closing, setClosing] = useState(false);
+  const sourceOrigin = useRef<"empty" | "manual" | "selection">("empty");
+  const markInput = (filled: boolean) => {
+    sourceOrigin.current = filled ? "manual" : "empty";
+    setSourceDirty(filled);
+  };
   const [target, setTarget] = useState<TranslationTarget>("zh");
   const [output, setOutput] = useState("");
   const [showSource, setShowSource] = useState(false);
@@ -84,14 +100,21 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     window.addEventListener("focus", refresh);
     return () => { alive = false; window.removeEventListener("focus", refresh); };
   }, [popup]);
-  const [background, setBackground] = useState("");
-  const [savedBackground, setSavedBackground] = useState<string | null>(null);
-  const [savingBackground, setSavingBackground] = useState(false);
-  const [backgroundMessage, setBackgroundMessage] = useState("");
+  const background = useTranslationBackground();
+  const { dirty, saving: savingBackground, saved: savedBackground } = background;
+  const backgroundPanel = useRef<HTMLDetailsElement>(null);
+  const incomingPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (background.conflict && backgroundPanel.current?.open) {
+      backgroundPanel.current.querySelector(".translation-conflict")?.scrollIntoView?.({ block: "end" });
+    }
+  }, [background.conflict, savedBackground]);
+  useEffect(() => {
+    if (incoming) incomingPanel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [incoming]);
   const active = useRef<ReturnType<typeof startTranslation> | null>(null);
   const generation = useRef(0);
   const latestSelection = useRef(0);
-  const backgroundDirty = useRef(false);
   useEffect(() => {
     if (!busy) return;
     const started = Date.now();
@@ -100,36 +123,9 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     return () => window.clearInterval(timer);
   }, [busy]);
 
-  useEffect(() => {
-    let alive = true;
-    const refresh = () => {
-      void getTranslationBackground().then((value) => {
-        if (!alive || backgroundDirty.current) return;
-        setBackground(value); setSavedBackground(value);
-      }).catch((e) => { if (alive) setBackgroundMessage(messageOf(e)); });
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => { alive = false; window.removeEventListener("focus", refresh); };
-  }, []);
-
-  const saveBackground = async () => {
-    if ([...background].length > 2000) {
-      setBackgroundMessage("翻译背景最多 2000 字，请精简后保存");
-      return false;
-    }
-    setSavingBackground(true); setBackgroundMessage("");
-    try {
-      await saveTranslationBackground(background);
-      setSavedBackground(background); backgroundDirty.current = false;
-      setBackgroundMessage("已保存，下次翻译生效。");
-      return true;
-    } catch (e) { setBackgroundMessage(messageOf(e)); return false; }
-    finally { setSavingBackground(false); }
-  };
-  const dirty = backgroundDirty.current && background !== savedBackground;
   const { requestLeave, leaveDialog } = useUnsavedChanges({
-    dirty, saving: savingBackground, onSave: saveBackground, label: "翻译背景",
+    dirty, sourceDirty, saving: savingBackground, onSave: background.save, label: "翻译背景",
+    failureHint: background.conflict ? "其他窗口已经修改背景。请继续编辑，核对两个版本后再保存。" : undefined,
   });
 
   const stop = useCallback(() => {
@@ -175,6 +171,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       const result = await request.result;
       if (current !== generation.current) return;
       setOutput(result);
+      if (result.trim()) setSourceDirty(false);
       setMessage("翻译完成");
     } catch (e) {
       if (current !== generation.current) return;
@@ -224,25 +221,42 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     return () => { alive = false; window.clearInterval(timer); };
   }, [popup, shortcut?.accessibilityGranted, shortcut?.supported]);
 
+  const applySelection = useCallback(({ selection, prefs }: IncomingSelection) => {
+    setIncoming(null);
+    setBarPrefs(prefs);
+    stop();
+    sourceGeneration.current++;
+    sourceOrigin.current = "selection";
+    setSourceDirty(false);
+    setImage("");
+    setImageLoading(false);
+    setImageViewer(false);
+    setText(selection.text);
+    setTarget("zh");
+    setShowSource(false);
+    void translate(selection.text, "zh", prefs.engine ?? "ai", undefined, selection.dictionary);
+  }, [stop, translate]);
+
   useEffect(() => {
     if (!popup) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
     const receive = async () => {
+      const started = sourceGeneration.current;
       try {
         const [selection, prefs] = await Promise.all([getTranslationSelection(), getSelectionBarPreferences()]);
         if (!alive || !selection.id || selection.id <= latestSelection.current) return;
         latestSelection.current = selection.id;
-        setBarPrefs(prefs);
-        stop();
-        sourceGeneration.current += 1; setImage(""); setImageLoading(false);
-        setText(selection.text);
-        setTarget("zh");
-        setOutput("");
-        setError("");
-        setMessage(selection.message);
-        // Only the opted-in shortcut or an explicit floating-bar action supplies this selection.
-        if (selection.text) void translate(selection.text, "zh", prefs.engine ?? "ai", undefined, selection.dictionary);
+        // Opening an existing popup without a selection only brings it to the front.
+        if (!selection.text.trim()) {
+          if (sourceOrigin.current === "empty" && started === sourceGeneration.current) setMessage(selection.message);
+          return;
+        }
+        if (sourceOrigin.current === "manual" || (sourceOrigin.current === "empty" && started !== sourceGeneration.current)) {
+          setIncoming({ selection, prefs });
+          return;
+        }
+        applySelection({ selection, prefs });
       } catch (e) { if (alive) setError(messageOf(e)); }
     };
     void listen("translation-selection", receive).then((dispose) => {
@@ -251,16 +265,25 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       void receive();
     }).catch((e) => { if (alive) setError(messageOf(e)); });
     return () => { alive = false; unlisten?.(); };
-  }, [popup, stop, translate]);
+  }, [popup, applySelection]);
 
-  const closePopup = useCallback(() => requestLeave(() => {
+  const closePopup = useCallback(() => requestLeave(() => setClosing(true)), [requestLeave]);
+  useEffect(() => {
+    if (!closing || savingBackground) return;
     stop();
-    void getCurrentWindow().close().catch((e) => setError(messageOf(e)));
-  }), [requestLeave, stop]);
+    void closeConfirmedPopup(() => getCurrentWindow().close()).catch((e) => {
+      setClosing(false);
+      setError(messageOf(e));
+    });
+  }, [closing, savingBackground, stop]);
   useEffect(() => {
     if (!popup) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.querySelector("dialog[open]")) closePopup();
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.repeat) { event.preventDefault(); return; }
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      closePopup();
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
@@ -299,6 +322,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   };
 
   const clear = () => {
+    markInput(false); setIncoming(null);
     setSelection(null); void changeLookup(null); setShowSource(false); setImageViewer(false);
     stop(); sourceGeneration.current += 1;
     setText(""); setImage(""); setImageLoading(false); setOutput(""); setError(""); setMessage(""); setCopied(false);
@@ -312,7 +336,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     try {
       const data = await readTranslationImage(file);
       if (current !== sourceGeneration.current) return;
-      setImage(data); setText(""); setMessage("");
+      markInput(true); setImage(data); setText(""); setMessage("");
     } catch (e) { if (current === sourceGeneration.current) setError(messageOf(e)); }
     finally { if (current === sourceGeneration.current) setImageLoading(false); }
   };
@@ -331,7 +355,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       setShowSource(false);
       setImage("");
       setImageLoading(false);
-      setText(value);
+      markInput(true); setText(value);
       setOutput("");
       setError("");
       setCopied(false);
@@ -350,7 +374,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     sourceGeneration.current += 1;
     setImage("");
     setImageLoading(false);
-    setText(output);
+    markInput(true); setText(output);
     setTarget((current) => (current === "zh" ? "en" : "zh"));
     setOutput("");
     setError("");
@@ -390,17 +414,19 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     && Boolean(text.trim() || image) && [...text].length <= 8000;
   const run = () => { if (canTranslate) void translate(text, target, engine, image || undefined); };
   const aiRecipient = config?.configured ? config.displayName : "AI 服务商";
-  const backgroundSuffix = savedBackground?.trim() === "" ? "" : "和翻译背景";
+  const backgroundSuffix = savedBackground?.trim() ? "和翻译背景" : "";
   const selectionRecipient = engine === "fast" ? "选中文字会发给有道" : `选中文字${backgroundSuffix}会发给 ${aiRecipient}`;
   const instantHint = barPrefs.enabled || barPrefs.triggerMode === "instant";
   const outputPlaceholder = needsConfig && text.trim() && !popup
     ? "请先配置 AI 服务，或切换到有道极速。" : "译文";
   return (
-    <section className={`translation-page${popup ? " translation-popup" : ""}`} data-unsaved={dirty || undefined} onPaste={(event) => {
+    <section className={`translation-page${popup ? " translation-popup" : ""}`} data-unsaved={dirty || sourceDirty || undefined}
+      data-save-pending={savingBackground || undefined} inert={closing} onPaste={(event) => {
       if (document.querySelector("dialog[open]") || (event.target as HTMLElement).closest(".translation-lookup-drawer, .translation-background")) return;
       const file = Array.from(event.clipboardData.items).find((item) => item.type.startsWith("image/"))?.getAsFile();
       if (file) { event.preventDefault(); void selectImage(file); }
     }}>
+      {popup && <PopupDraftGuard warn={setError} />}
       {!popup && <FeatureGuide name="translation" skip={hash === "#selection"} />}
       {popup ? (
         <header className="translation-header">
@@ -441,6 +467,12 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             <button type="button" className="dictionary-clear" disabled={changingBar} onClick={() => switchEngine("fast")}>使用有道极速翻译</button>
           </div>
       )}
+      {incoming && <div ref={incomingPanel} className="translation-incoming" role="status">
+        <p>新选区　<bdi>{incoming.selection.text}</bdi></p>
+        <span>{incoming.prefs.engine === "fast" ? "有道极速" : aiRecipient}</span>
+        <button type="button" className="dictionary-clear" onClick={() => setIncoming(null)}>保留原文</button>
+        <button type="button" className="button-secondary" onClick={() => applySelection(incoming)}>替换并翻译</button>
+      </div>}
       {imageLoading && <p className="translation-paste-hint">正在读取截图…</p>}
 
       {!image && target === "zh" && isChineseOnly(text) && <div className="translation-language-hint"><span>原文是中文，是否要翻译成英文？</span><button className="dictionary-clear" onClick={() => { stop(); setTarget("en"); setOutput(""); setMessage(""); }}>切换为 English</button></div>}
@@ -470,7 +502,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
             </header>
             {image ? <div className="translation-image-preview"><button className="translation-image-open" aria-label="放大核对截图" onClick={() => setImageViewer(true)}><img src={image} alt="待翻译截图" /></button><div className="translation-copy-actions"><button className="button-secondary" onClick={() => setImageViewer(true)}>放大核对</button><button className="dictionary-clear" onClick={clear}>移除截图，改用文本</button></div></div> : <textarea id="translation-source" value={text} placeholder="输入或粘贴原文" spellCheck={false}
               onSelect={(event) => { const input = event.currentTarget; const value = input.value.slice(input.selectionStart, input.selectionEnd).trim(); if (!popup && value && value.length <= 120) setSelection({ term: value, context: input.value.slice(Math.max(0, input.selectionStart - 800), input.selectionEnd + 800).slice(0, 2000) }); }}
-              onChange={(event) => { stop(); setSelection(null); setShowSource(false); sourceGeneration.current += 1; setImageLoading(false); setText(event.target.value); setOutput(""); setMessage(""); setError(""); setCopied(false); }}
+              onChange={(event) => { stop(); setSelection(null); setShowSource(false); sourceGeneration.current += 1; setImageLoading(false); markInput(!!event.target.value); setText(event.target.value); setOutput(""); setMessage(""); setError(""); setCopied(false); }}
               onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); run(); } }} />}
             <footer className="translation-source-footer">
               <div className="translation-source-meta">
@@ -654,26 +686,37 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
           {shortcut && !shortcut.supported && <p className="translation-permission">当前系统暂不支持划词。</p>}
         </details>}
 
-        <details className="translation-background" onToggle={revealOptions}>
+        <details ref={backgroundPanel} className="translation-background" onToggle={revealOptions}>
           <summary className="translation-option-row">
             <BookOpenText aria-hidden="true" size={18} />
             <strong>翻译背景</strong>
-            <span>{dirty ? "未保存" : savedBackground?.trim() ? "已设置" : "未设置"}</span>
+            <span>{background.conflict ? "存在冲突" : dirty ? "未保存" : savedBackground?.trim() ? "已设置" : "未设置"}</span>
             <ChevronDown aria-hidden="true" size={16} />
           </summary>
           <label htmlFor="translation-background">专业领域与术语偏好</label>
-          <textarea id="translation-background" value={background} disabled={savingBackground}
+          <textarea id="translation-background" value={background.value} disabled={savingBackground || savedBackground === null}
             placeholder="例如，阅读机器人论文时，保留 VLA 等缩写。"
-            onChange={(event) => {
-              setBackground(event.target.value);
-              backgroundDirty.current = event.target.value !== savedBackground;
-              setBackgroundMessage("");
-            }} />
-          <div className="translation-background-actions"><span>{[...background].length} / 2000 字</span>
-            {backgroundMessage && <span role="status">{backgroundMessage}</span>}
-            <button className="button-secondary" disabled={savingBackground || background === savedBackground || [...background].length > 2000}
-              onClick={() => void saveBackground()}>{savingBackground ? "保存中…" : "保存背景"}</button></div>
-          <p>背景保存在本机，翻译页和浮窗共用。仅在 AI 翻译、截图翻译和 AI 查词时发送。</p>
+            onChange={(event) => background.change(event.target.value)} />
+          {background.conflict && <div className="translation-conflict">
+            <strong role="alert">翻译背景已在其他窗口更改</strong>
+            <p>上方是你的草稿，下方是已保存版本。</p>
+            <blockquote>{savedBackground || "（未设置）"}</blockquote>
+            <div className="translation-background-actions">
+              <button type="button" className="button-secondary" disabled={savingBackground || background.readFailed}
+                onClick={() => background.change(savedBackground ?? "")}>采用已保存版本</button>
+              <button type="button" className="button-secondary" disabled={savingBackground || background.readFailed}
+                onClick={() => void background.save(true)}>用我的版本覆盖</button>
+            </div>
+          </div>}
+          <div className="translation-background-actions">
+            <span>{[...background.value].length} / 2000 字</span>
+            {background.message && <span role={background.readFailed ? "alert" : "status"}>{background.message}</span>}
+            {background.readFailed
+              ? <button className="button-secondary" onClick={() => void background.refresh()}>重新读取</button>
+              : !background.conflict && <button className="button-secondary" disabled={savingBackground || !dirty}
+                  onClick={() => void background.save()}>{savingBackground ? "保存中…" : "保存背景"}</button>}
+          </div>
+          <p>背景保存在本机，翻译页与浮窗共用。只有已保存的背景会随 AI 翻译、截图翻译和 AI 查词发送。</p>
         </details>
       </div>
       {leaveDialog}

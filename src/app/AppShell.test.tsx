@@ -251,7 +251,10 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("link", { name: "提示词" }));
     await user.click(screen.getByText("跳过"));
     await user.keyboard("{Meta>}n{/Meta}{Meta>}k{/Meta}");
-    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+    expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(2);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toHaveClass("global-search");
+    expect(screen.getByLabelText("提示词正文")).not.toBeVisible();
     await user.keyboard("{Escape}");
     const editor = screen.getByRole("dialog");
     const field = within(editor).getByLabelText("提示词正文");

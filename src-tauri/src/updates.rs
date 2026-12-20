@@ -196,6 +196,7 @@ pub async fn install_release(
     if !std::env::current_exe().is_ok_and(|path| is_app_binary(&path)) {
         return Err("请在已安装的方寸应用中更新".into());
     }
+    crate::draft_guard::ensure_ready_for_update()?;
     update
         .install(download.verified_bytes().ok_or("请先下载并校验更新")?)
         .map_err(|_| "安装失败，请检查磁盘空间和应用目录权限，或手动安装")?;

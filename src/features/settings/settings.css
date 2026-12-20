@@ -21,6 +21,7 @@
   white-space: nowrap;
 }
 .preferences-nav a:hover { color: var(--text); }
+#ai-draft { color: var(--accent); font-size: 12px; }
 .preferences-nav a[aria-current] { border-color: currentColor; color: var(--accent); font-weight: 650; }
 .preferences-body { max-width: 880px; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
 .preferences-body:not(#ai, #about) {
@@ -105,7 +106,8 @@
 .preferences-text-choice > strong { color: var(--accent); }
 .preferences-text-choice > span { color: var(--text-muted); font-size: 14px; }
 .preferences-text-choice > input { flex: 0 1 190px; }
-.provider-scope { margin-top: 12px; }
+.preferences-body .provider-key-info { max-width: none; margin: 8px 0 0; font-size: 13px; line-height: 1.6; }
+.provider-scope { margin-top: 6px; }
 .provider-scope summary { width: fit-content; gap: 8px; min-height: 32px; font-size: 14px; font-weight: 500; color: var(--text-muted); }
 .provider-scope[open] { padding-bottom: 0; }
 .provider-settings + .provider-connection, .preferences-body .provider-save { padding-block: 17px; }
@@ -118,6 +120,7 @@
 }
 @media (max-height: 655px) {
   .settings-page:has(.provider-settings) .preferences-nav { margin-top: 7px; }
+  .provider-grid label { min-height: 51px; padding-block: 6px; }
   .preferences-body > .provider-settings { padding-block: 9px; }
   .provider-connection .provider-scope { margin-top: 4px; }
   .provider-settings + .provider-connection { padding-block: 8px; }
@@ -178,8 +181,7 @@
 .about-links a { justify-content: center; gap: 8px; min-height: 34px; font-size: 15px; }
 .about-links a + a { border-left: 1px solid var(--border); }
 .about-links a:hover, .about-links a:hover svg, .about-option:hover svg { color: var(--accent); }
-#feedback-privacy { margin: -8px 0 0; justify-self: end; visibility: hidden; }
-.about-links:has(a[aria-describedby]:is(:focus, :hover)) ~ #feedback-privacy { visibility: visible; }
+#feedback-privacy { margin: -8px 0 0; max-width: none; font-size: 13px; line-height: 1.6; }
 @media (max-width: 800px) {
   .preferences-nav svg { display: none; }
   .preference-row, .preferences-actions { flex-wrap: wrap; }

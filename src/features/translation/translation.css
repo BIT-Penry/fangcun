@@ -73,3 +73,16 @@
   .translation-popup .translation-workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .translation-popup .translation-panel + .translation-panel { border-top: 0; border-left: 1px solid var(--border); }
 }
+
+.translation-incoming, .translation-page .translation-background-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.translation-incoming { font-size: 14px; padding: 10px 0; color: var(--text-muted); }
+.translation-incoming p { display: flex; width: 100%; margin: 0; white-space: nowrap; color: var(--text); }
+.translation-incoming bdi, .translation-incoming span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.translation-incoming span { flex: 1; min-width: 0; }
+.translation-conflict { padding: 12px; border-left: 2px solid var(--accent); background: var(--surface-muted); font-size: 14px; scroll-margin-block-end: 12px; }
+.translation-conflict strong { color: var(--accent); }
+.translation-conflict p { margin: 6px 0; color: var(--text-muted); }
+.translation-conflict blockquote { max-height: 8em; margin: 8px 0; padding: 6px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .translation-conflict .translation-background-actions .button-secondary { padding-inline: 7px; }
+}

@@ -176,6 +176,11 @@ try {
     $qr.GetCurrentPattern([ValuePattern]::Pattern).SetValue('方寸 Windows 预览')
     $null = Wait-FangcunControl '生成的二维码'
     Save-FangcunWindow '05-qr'
+    $beforeQrCopy = [PreviewWindow]::GetClipboardSequenceNumber()
+    Invoke-FangcunControl '复制图片'
+    $null = Wait-FangcunControl '已复制'
+    if ([PreviewWindow]::GetClipboardSequenceNumber() -eq $beforeQrCopy -or
+        ![Windows.Forms.Clipboard]::ContainsImage()) { throw 'QR image did not reach the clipboard' }
 
     Invoke-FangcunControl '工具箱'
     Invoke-FangcunControl '打开翻译'

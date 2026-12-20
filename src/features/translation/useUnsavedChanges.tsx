@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-export function useUnsavedChanges({ dirty, saving, onSave, label }: {
+export function useUnsavedChanges({ dirty, saving, onSave, label, sourceDirty = false, failureHint }: {
   dirty: boolean;
+  sourceDirty?: boolean;
+  failureHint?: string;
   saving: boolean;
   onSave: () => Promise<boolean>;
   label: string;
@@ -12,16 +14,17 @@ export function useUnsavedChanges({ dirty, saving, onSave, label }: {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [failed, setFailed] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const guarded = dirty || sourceDirty;
 
   const requestLeave = useCallback((leave: () => void) => {
-    if (!dirty) return leave();
     if (saving) return;
+    if (!guarded) return leave();
     setFailed(false);
     setPending(() => leave);
-  }, [dirty, saving]);
+  }, [guarded, saving]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!guarded) return;
     // Both the sidebar and language tabs use React Router links.
     const guard = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -34,7 +37,7 @@ export function useUnsavedChanges({ dirty, saving, onSave, label }: {
     };
     document.addEventListener("click", guard, true);
     return () => document.removeEventListener("click", guard, true);
-  }, [dirty, navigate, pathname, requestLeave]);
+  }, [guarded, navigate, pathname, requestLeave]);
 
   useEffect(() => {
     if (!pending) return;
@@ -55,13 +58,15 @@ export function useUnsavedChanges({ dirty, saving, onSave, label }: {
   const leaveDialog = pending && (
     <dialog ref={dialog} className="book-name-dialog leave-dialog" aria-label="未保存的更改"
       onCancel={(event) => { event.preventDefault(); if (!saving) setPending(null); }}>
-      <h2>要保存{label}吗？</h2>
-      <p>放弃更改后，本次编辑的内容将丢失。</p>
-      {failed && <p role="alert">保存失败，内容仍在。请继续编辑或重试。</p>}
+      <h2>{dirty ? `要保存${label}吗？` : "要放弃当前原文吗？"}</h2>
+      <p>{sourceDirty
+        ? dirty ? "离开后会清空原文。保存背景不会保留原文。" : "原文尚未完成翻译，离开后将清空。"
+        : "放弃更改后，本次编辑的内容将丢失。"}</p>
+      {failed && <p role="alert">{failureHint ?? "保存失败，内容仍在。请继续编辑或重试。"}</p>}
       <footer>
-        <button type="button" className="dictionary-clear" disabled={saving} onClick={() => setPending(null)}>继续编辑</button>
+        <button type="button" className={dirty ? "dictionary-clear" : "button-primary"} disabled={saving} onClick={() => setPending(null)}>继续编辑</button>
         <button type="button" className="button-secondary" disabled={saving} onClick={() => void finish(false)}>放弃更改</button>
-        <button type="button" className="button-primary" disabled={saving} onClick={() => void finish(true)}>{saving ? "保存中…" : "保存后离开"}</button>
+        {dirty && <button type="button" className="button-primary" disabled={saving} onClick={() => void finish(true)}>{saving ? "保存中…" : "保存后离开"}</button>}
       </footer>
     </dialog>
   );

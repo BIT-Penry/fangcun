@@ -111,6 +111,7 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("link", { name: "数据与恢复" }));
     await user.click(screen.getByRole("button", { name: "从备份恢复" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("请先回到「智能服务」");
+    expect(screen.getByRole("link", { name: "智能服务" })).toHaveAccessibleDescription("未保存");
     await user.click(screen.getByRole("link", { name: "智能服务" }));
     expect(screen.getByLabelText("模型")).toHaveValue("draft-model");
   });
@@ -139,6 +140,8 @@ describe("SettingsPage", () => {
     renderSettings(vi.fn(), createBackupService({ getAppInfo }), undefined, "/settings#about");
     expect(await screen.findByText("无法读取版本信息")).toBeInTheDocument();
     expect(screen.queryByText(/0\.1\.0/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "反馈问题" })).toHaveAccessibleDescription(/GitHub.*公开/);
+    expect(screen.getByText(/举报不当 AI 内容/)).toBeVisible();
     expect(screen.getByRole("link", { name: "反馈问题" })).toHaveAttribute("href", "https://github.com/BIT-Penry/fangcun/issues/new/choose");
     expect(screen.getByRole("link", { name: "版本说明与下载" })).toHaveAttribute("href", "https://github.com/BIT-Penry/fangcun/releases");
     await user.click(screen.getByRole("link", { name: "数据与恢复" }));
@@ -297,7 +300,9 @@ describe("SettingsPage", () => {
     await user.type(screen.getByLabelText("Base URL"), "https://gateway.example/v1");
     await user.type(screen.getByLabelText("模型"), "gateway-model");
     await user.type(screen.getByLabelText("API Key"), "test-key");
-    await user.click(screen.getByRole("button", { name: "仅保存" }));
+    expect(screen.getByRole("button", { name: "验证并保存" })).toHaveAccessibleDescription(/发送密钥.*不切换/);
+    expect(screen.getByRole("button", { name: "获取模型" })).toHaveAccessibleDescription(/发送密钥/);
+    await user.click(screen.getByRole("button", { name: "验证并保存" }));
     const { profileId, activate } = vi.mocked(saveAiServiceConfig).mock.calls[0][0];
     expect(activate).toBe(false);
     expect(profileId).not.toBe("legacy");

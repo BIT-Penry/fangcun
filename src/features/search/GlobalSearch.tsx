@@ -139,8 +139,11 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     document.getElementById("search-hit-" + active)?.scrollIntoView?.({ block: "nearest" });
   }, [active, selected?.path]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement;
+    // Suspend the blank quick-add editor without unmounting it or losing the caret.
+    const underlying = document.querySelector<HTMLElement>(".prompt-editor-dialog")?.closest<HTMLElement>(".dialog-backdrop");
+    if (underlying) underlying.hidden = true;
     const timer = window.setTimeout(() => input.current?.focus(), 0);
     const handleKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -165,6 +168,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", handleKey, true);
+      if (underlying) underlying.hidden = false;
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, [onClose]);

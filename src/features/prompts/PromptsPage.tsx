@@ -8,7 +8,7 @@ import { FeatureGuide } from "../guide/Guide";
 import { useSearchParams } from "react-router-dom";
 import { usePromptsStore } from "./PromptsContext";
 import type { Prompt, PromptInput } from "./types";
-import { formatPromptContent } from "../../shared/aiService";
+import { formatPromptContent, getAiServiceConfig } from "../../shared/aiService";
 import { useSessionState } from "../../shared/useSessionState";
 import "./prompts.css";
 
@@ -357,9 +357,21 @@ export function PromptsPage() {
     const requestId = ++formatRequest.current;
     setFormatStatus("loading");
     setFormatPreview(null);
-    setFormatMessage("正在整理段落、列表与 Markdown 结构…");
+    setFormatMessage("正在确认智能服务…");
     try {
-      const result = await formatPromptContent(source);
+      const service = await getAiServiceConfig();
+      if (formatRequest.current !== requestId) return;
+      if (!service.configured) throw new Error("请先在设置中配置 AI 服务");
+      const host = new URL(service.baseUrl).host;
+      const approved = await confirmAction(`将完整正文发送给 ${service.displayName}（${host}）校正格式？\n请先移除敏感内容。服务商可能按用量收费。`);
+      if (formatRequest.current !== requestId) return;
+      if (!approved) {
+        resetFormatState();
+        return;
+      }
+      if (latestDraft.current?.content !== source) throw new Error("正文已修改，请重新确认后再发送");
+      setFormatMessage("正在整理段落、列表与 Markdown 结构…");
+      const result = await formatPromptContent(source, { name: service.displayName, endpoint: service.baseUrl });
       if (formatRequest.current !== requestId) return;
       if (latestDraft.current?.content !== source) {
         setFormatStatus("error");
@@ -596,7 +608,8 @@ export function PromptsPage() {
                   <button type="button" className={preview ? "" : "active"} aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
                   <button type="button" className={preview ? "active" : ""} aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
                 </div>
-                <button type="button" className="prompt-format-button" disabled={!draft.content.trim() || formatStatus === "loading"}
+                <span id="prompt-format-scope">确认后将发送完整正文</span>
+                <button type="button" className="prompt-format-button" aria-describedby="prompt-format-scope" disabled={!draft.content.trim() || formatStatus === "loading"}
                   onClick={() => void formatPrompt()}>
                   <Sparkles aria-hidden="true" size={13} className={formatStatus === "loading" ? "spinning" : ""} />
                   {formatStatus === "loading" ? "正在校正…" : "AI 校正格式"}

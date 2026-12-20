@@ -361,17 +361,20 @@ export function SettingsPage() {
   );
 
   const aiBusy = loadingLogo || aiStatus === "loading" || aiStatus === "saving" || aiModelsLoading;
+  const aiDraft = connectionChanged || Boolean(aiKey) || aiStatus === "saving";
   const retryInfo = infoFailed && <button type="button" className="button-secondary" onClick={readAppInfo}>重新读取</button>;
 
   return (
     <section className="settings-page"
-      data-unsaved={connectionChanged || !!aiKey || aiStatus === "saving" || undefined}
+      data-unsaved={aiDraft || undefined}
       data-save-pending={aiStatus === "saving" || backupStatus === "working" || undefined}>
       <header className="bookmarks-header"><h1>设置</h1></header>
       <nav className="preferences-nav" aria-label="设置分类">
         {SECTIONS.map(({ id, label, icon: Icon }) => (
-          <Link key={id} {...(id === "ai" ? tip("ai") : {})} to={`/settings#${id}`} aria-current={id === section.id ? "page" : undefined}>
+          <Link key={id} {...(id === "ai" ? tip("ai") : {})} to={`/settings#${id}`} aria-current={id === section.id ? "page" : undefined}
+            aria-describedby={id === "ai" && aiDraft ? "ai-draft" : undefined}>
             <Icon size={16} aria-hidden="true" />{label}
+            {id === "ai" && aiDraft && <span id="ai-draft" aria-hidden="true">{aiStatus === "saving" ? "保存中" : "未保存"}</span>}
           </Link>
         ))}
       </nav>
@@ -522,11 +525,10 @@ export function SettingsPage() {
                 </> : null}
                 <label>API Key
                   <input data-tour="ai-key" type="password" autoComplete="new-password" value={aiKey}
-                    aria-describedby={aiKey ? "key-switch-hint" : undefined}
+                    aria-describedby={aiKey ? "key-scope key-switch-hint" : "key-scope"}
                     placeholder={canReuseAiKey ? "留空沿用已保存的密钥" : "输入密钥"}
                     onChange={(event) => setAiKey(event.target.value)} />
                 </label>
-                {aiKey && <small id="key-switch-hint">切换服务商时会清空本次输入的密钥。</small>}
                 <div>
                   <label htmlFor="ai-model">模型</label>
                   <div className="preferences-model">
@@ -536,7 +538,7 @@ export function SettingsPage() {
                         </select>
                       : <input id="ai-model" value={aiModel} maxLength={100} placeholder={aiModelsLoading ? "正在读取模型…" : "输入模型 ID"}
                           onChange={(event) => setAiModel(event.target.value)} />}
-                    <button type="button" className="button-secondary" disabled={!canLoadAiModels}
+                    <button type="button" className="button-secondary" disabled={!canLoadAiModels} aria-describedby="key-scope"
                       onClick={() => void loadAiModels()}><ListRestart aria-hidden="true" size={14} />{aiModelsLoading ? "读取中…" : "获取模型"}</button>
                   </div>
                 </div>
@@ -571,6 +573,12 @@ export function SettingsPage() {
                   </datalist>
                 )}
               </fieldset>
+              <p className="provider-key-info">
+                <span id="key-scope">获取模型或验证连接时，会向所填服务发送密钥。</span>
+                {savedAiConfig && (!selected || selected.id !== savedAiConfig.profileId) &&
+                  <span id="save-scope">验证并保存不切换当前服务。</span>}
+                {aiKey && <span id="key-switch-hint">切换服务商时会清空本次输入的密钥。</span>}
+              </p>
               <details className="preference-help provider-scope">
                 <summary>模型与数据使用说明<ChevronDown size={16} aria-hidden="true" /></summary>
                 <p>截图翻译和公式识别需要主模型支持图片。文本翻译可选同一服务商的其他模型。</p>
@@ -589,9 +597,9 @@ export function SettingsPage() {
                 disabled={aiBusy} onClick={() => void removeAiService()}><Trash2 aria-hidden="true" size={16} /></button>}
               {savedAiConfig && (!selected || selected.id !== savedAiConfig.profileId) &&
                 <button type="button" className="button-secondary" disabled={!aiFormComplete || aiBusy}
-                  title="验证并保存，不切换当前服务" onClick={() => void saveAiService(false)}>仅保存</button>}
+                  aria-describedby="key-scope save-scope" onClick={() => void saveAiService(false)}>验证并保存</button>}
               {savedAiConfig && <button type="button" className="button-primary" disabled={!aiFormComplete || aiBusy}
-                onClick={() => void saveAiService()}>{aiStatus === "saving" ? "处理中…" : "验证并启用"}</button>}
+                aria-describedby="key-scope" onClick={() => void saveAiService()}>{aiStatus === "saving" ? "处理中…" : "验证并启用"}</button>}
             </div>
           </div>
         </>}
@@ -649,7 +657,12 @@ export function SettingsPage() {
               </a>
             ))}
           </nav>
-          <p id="feedback-privacy">反馈前请隐去个人信息、敏感网址和 API Key。</p>
+          <p id="feedback-privacy">GitHub 反馈公开可见。请勿附上个人信息、原文、截图、敏感网址或 API Key。</p>
+          <details className="about-privacy">
+            <summary>举报不当 AI 内容<ChevronDown size={16} aria-hidden="true" /></summary>
+            <p>请点上方「反馈问题」，在 GitHub 新建问题。标题注明「AI 内容举报」，写明使用的功能、服务商和问题类别，用自己的话概述影响即可。</p>
+            <p>方寸不会附带输入或生成结果。请勿粘贴不当内容或他人的信息。提交前可随时关闭网页。</p>
+          </details>
           <details className="about-privacy">
             <summary>隐私与联网说明<ChevronDown size={16} aria-hidden="true" /></summary>
             <p>书签、提示词和技能保存在本机。删除应用前请先到「数据与恢复」导出备份，备份不含 API Key。</p>

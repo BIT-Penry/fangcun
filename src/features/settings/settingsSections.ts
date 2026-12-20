@@ -13,5 +13,5 @@ export const SECTIONS = [
   { id: "data", label: "数据与恢复", icon: Database,
     description: "创建备份、恢复资料与查看本机数据目录", aliases: "数据库 安全副本 ZIP 数据路径" },
   { id: "about", label: "关于", icon: Info,
-    description: "方寸版本、项目源码与问题反馈", aliases: macAppStore ? "Fangcun 隐私 更新 Mac App Store" : "Fangcun 隐私 更新 下载 GitHub Issues" },
+    description: "方寸版本、项目源码与问题反馈", aliases: "Fangcun 隐私 更新 AI 内容举报 举报不当 AI 内容 " + (macAppStore ? "Mac App Store" : "下载 GitHub Issues") },
 ];

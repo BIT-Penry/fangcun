@@ -135,8 +135,8 @@ describe("saved word protection", () => {
     change("快速备注", "修订后笔记");
     fireEvent.blur(screen.getByLabelText("快速备注"));
     await screen.findByText("备注已保存");
-    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("SET notes="),
-      ["修订后笔记", expect.any(String), saved.term_key]);
+    expect(execute).toHaveBeenCalledExactlyOnceWith("UPDATE vocabulary SET notes=$1, updated_at=$2 WHERE term_key=$3 AND notes=$4",
+      ["修订后笔记", expect.any(String), saved.term_key, saved.notes]);
     expect(screen.getByText(saved.definition)).toBeVisible();
     expect(startTranslation).not.toHaveBeenCalled();
   });
@@ -176,8 +176,141 @@ describe("saved word protection", () => {
     expect(execute).toHaveBeenCalledOnce();
     await act(async () => resolve({ rowsAffected: 1 }));
     expect(execute.mock.calls.map(([, values]) => values[0])).toEqual(["中间版本", "最终版本"]);
+    expect(execute.mock.calls.map(([, values]) => values[3])).toEqual([saved.notes, "中间版本"]);
     expect(screen.getByLabelText("快速备注")).toHaveValue("最终版本");
     expect(hasDraft()).toBe(false);
+  });
+
+  it("merges disjoint edits even if the list refreshes during an open edit", async () => {
+    await lookup();
+    click("编辑词条");
+    change("编辑释义", "校对后的释义");
+    const changed = { ...saved, notes: "另一窗口的笔记", mastered: 0 };
+    select.mockResolvedValueOnce([changed]);
+    await act(async () => { window.dispatchEvent(new Event("fangcun:vocabulary-changed")); });
+    expect(screen.getByLabelText("编辑备注")).toHaveValue(saved.notes);
+    select.mockResolvedValueOnce([{ ...changed, definition: "校对后的释义" }]);
+    click("保存修改");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(execute).toHaveBeenCalledExactlyOnceWith("UPDATE vocabulary SET definition=$1, updated_at=$2 WHERE term_key=$3 AND definition=$4",
+      ["校对后的释义", expect.any(String), saved.term_key, saved.definition]);
+    expect(screen.getByLabelText("快速备注")).toHaveValue(changed.notes);
+    expect(hasDraft()).toBe(false);
+  });
+
+  it("keeps all edited fields on conflict and compares against the reviewed version on retry", async () => {
+    await lookup();
+    click("编辑词条");
+    change("编辑原句", "A new sentence.");
+    change("编辑备注", "我的新笔记");
+    execute.mockResolvedValueOnce({ rowsAffected: 0 });
+    const latest = { ...saved, notes: "其他窗口", definition: "并行更新的释义" };
+    select.mockResolvedValueOnce([latest]);
+    click("保存修改");
+    expect(await screen.findByRole("alert")).toHaveTextContent("同一项已有新内容");
+    expect(dialog().getByText(/最新备注/)).toHaveTextContent(latest.notes);
+    expect(hasDraft()).toBe(true);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      "UPDATE vocabulary SET context=$1, notes=$2, updated_at=$3 WHERE term_key=$4 AND context=$5 AND notes=$6",
+      ["A new sentence.", "我的新笔记", expect.any(String), saved.term_key, saved.context, saved.notes]);
+    click("保留草稿继续编辑");
+    expect(screen.getByLabelText("编辑原句")).toHaveValue("A new sentence.");
+    expect(screen.getByLabelText("编辑备注")).toHaveValue("我的新笔记");
+    expect(screen.getByLabelText("编辑释义")).toHaveValue(latest.definition);
+    expect(execute).toHaveBeenCalledOnce();
+    change("编辑备注", "合并后");
+    select.mockResolvedValueOnce([{ ...latest, notes: "合并后", context: "A new sentence." }]);
+    click("保存修改");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(execute.mock.calls[1][1]).toEqual(["A new sentence.", "合并后", expect.any(String), saved.term_key, saved.context, latest.notes]);
+    expect(screen.getByText(latest.definition)).toBeVisible();
+    expect(hasDraft()).toBe(false);
+  });
+
+  it.each(["查词", "单词本"])("keeps a removed word editable and recoverable in %s", async (view) => {
+    if (view === "单词本") { await notebook(); editFirst(); }
+    else { await lookup(); click("编辑词条"); }
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    change("编辑备注", "不要丢失");
+    execute.mockResolvedValueOnce({ rowsAffected: 0 });
+    select.mockResolvedValueOnce([]);
+    click("保存修改");
+    expect(await screen.findByRole("alert")).toHaveTextContent("词条已移出");
+    expect(screen.getByLabelText("编辑备注")).toHaveValue("不要丢失");
+    click("复制草稿");
+    expect(await screen.findByText("已复制")).toBeVisible();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("不要丢失"));
+    expect(hasDraft()).toBe(true);
+    click("取消编辑");
+    click("继续编辑");
+    expect(screen.getByLabelText("编辑备注")).toHaveValue("不要丢失");
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it("keeps quick-note conflicts out of background retries until the user reviews the new note", async () => {
+    await lookup();
+    const input = screen.getByLabelText("快速备注");
+    change("快速备注", "尚未提交");
+    execute.mockResolvedValueOnce({ rowsAffected: 0 });
+    select.mockResolvedValueOnce([{ ...saved, notes: "另一个窗口" }]);
+    fireEvent.blur(input);
+    expect(await screen.findByRole("alert")).toHaveTextContent("已有新备注");
+    expect(screen.getByText(/最新备注/)).toHaveTextContent("另一个窗口");
+    expect(await allowDraftNavigation()).toBe(false);
+    click("重查");
+    expect(startTranslation).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledOnce();
+    expect(input).toHaveValue("尚未提交");
+    click("保留草稿继续编辑");
+    expect(input).toHaveFocus();
+    change("快速备注", "合并笔记");
+    fireEvent.blur(input);
+    await screen.findByText("备注已保存");
+    expect(execute).toHaveBeenLastCalledWith("UPDATE vocabulary SET notes=$1, updated_at=$2 WHERE term_key=$3 AND notes=$4",
+      ["合并笔记", expect.any(String), saved.term_key, "另一个窗口"]);
+    expect(hasDraft()).toBe(false);
+  });
+
+  it("keeps the quick note and offers a copy when its word has been removed", async () => {
+    await lookup(true);
+    change("快速备注", "保留我的笔记");
+    execute.mockResolvedValueOnce({ rowsAffected: 0 });
+    select.mockResolvedValueOnce([]);
+    fireEvent.blur(screen.getByLabelText("快速备注"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("词条已移出");
+    expect(screen.getByLabelText("快速备注")).toHaveValue("保留我的笔记");
+    expect(button("复制草稿")).toBeEnabled();
+    expect(hasDraft()).toBe(true);
+    expect(screen.queryByText("备注已保存")).toBeNull();
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it("writes only learning status and preserves a parallel note", async () => {
+    await notebook();
+    select.mockResolvedValueOnce([{ ...saved, mastered: 0, notes: "已保存的新备注" }]);
+    const row = screen.getByRole("heading", { name: saved.term }).closest("article")!;
+    fireEvent.click(within(row).getByRole("button", { name: "已掌握 · 改为待复习" }));
+    await screen.findByRole("button", { name: "标记已掌握" });
+    expect(execute).toHaveBeenCalledExactlyOnceWith("UPDATE vocabulary SET mastered=$1, updated_at=$2 WHERE term_key=$3 AND mastered=$4",
+      [0, expect.any(String), saved.term_key, 1]);
+    expect(screen.getByText("备注：已保存的新备注")).toBeInTheDocument();
+  });
+
+  it("shows the current definition instead of overwriting it after an online recheck", async () => {
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("在线结果"), cancel: vi.fn() });
+    await lookup();
+    click("重查");
+    await screen.findByText("在线结果");
+    click("对比释义");
+    execute.mockResolvedValueOnce({ rowsAffected: 0 });
+    select.mockResolvedValueOnce([{ ...saved, definition: "其他窗口改过的释义" }]);
+    click("确认更新释义");
+    expect(await screen.findByRole("alert")).toHaveTextContent("请重新对比");
+    expect(dialog().getByText("其他窗口改过的释义")).toBeVisible();
+    click("保留我的释义");
+    expect(screen.getByText("其他窗口改过的释义")).toBeVisible();
+    expect(execute).toHaveBeenCalledOnce();
   });
 
   it.each(["查词", "阅读侧栏", "单词本"])("requires confirmation in %s before deleting the whole record", async (page) => {
@@ -196,7 +329,9 @@ describe("saved word protection", () => {
     select.mockResolvedValueOnce([{ ...another }]);
     click("确认移出");
     expect(await screen.findByText("已将「trajectory」移出单词本")).toBeVisible();
-    expect(execute).toHaveBeenCalledExactlyOnceWith("DELETE FROM vocabulary WHERE term_key=$1", [saved.term_key]);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(
+      "DELETE FROM vocabulary WHERE term_key=$1 AND updated_at=$2 AND definition=$3 AND context=$4 AND notes=$5 AND mastered=$6 AND book_id=$7",
+      [saved.term_key, saved.updated_at, saved.definition, saved.context, saved.notes, saved.mastered, saved.book_id]);
     expect(screen.queryByText(saved.definition)).toBeNull();
     expect(startTranslation).not.toHaveBeenCalled();
   });
@@ -211,8 +346,8 @@ describe("saved word protection", () => {
     click("编辑");
     click("保存后离开");
     await waitFor(() => expect(screen.getByLabelText("编辑释义")).toHaveValue(another.definition));
-    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("UPDATE vocabulary"),
-      expect.arrayContaining(["尚未提交的修改", saved.term_key, saved.notes, saved.context]));
+    expect(execute).toHaveBeenCalledExactlyOnceWith("UPDATE vocabulary SET definition=$1, updated_at=$2 WHERE term_key=$3 AND definition=$4",
+      ["尚未提交的修改", expect.any(String), saved.term_key, saved.definition]);
     expect(document.querySelector("[data-unsaved=true]")).toBeNull();
   });
 

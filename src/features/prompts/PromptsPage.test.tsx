@@ -10,6 +10,7 @@ import { formatPromptContent } from "../../shared/aiService";
 
 vi.mock("../../shared/aiService", () => ({
   formatPromptContent: vi.fn(),
+  getAiServiceConfig: vi.fn(async () => ({ configured: true, displayName: "测试服务", baseUrl: "https://example.org/v1" })),
 }));
 
 const prompt: Prompt = {
@@ -399,7 +400,22 @@ describe("PromptsPage", () => {
     expect(screen.queryByRole("dialog", { name: "编辑提示词" })).not.toBeInTheDocument();
   });
 
+  it("先说明校正接收方与完整正文，取消不发送也不改稿", async () => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    vi.mocked(formatPromptContent).mockClear();
+    renderPage(createStore());
+    await user.click(await screen.findByRole("button", { name: "查看 论文摘要" }));
+    const action = screen.getByRole("button", { name: "AI 校正格式" });
+    expect(action).toHaveAccessibleDescription(/完整正文/);
+    await user.click(action);
+    await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringMatching(/完整正文.*测试服务.*example.org/)));
+    expect(formatPromptContent).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("提示词正文")).toHaveValue(prompt.content);
+  });
+
   it("previews AI format corrections before applying them", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
     const store = createStore();
     vi.mocked(formatPromptContent).mockResolvedValueOnce({
@@ -411,7 +427,7 @@ describe("PromptsPage", () => {
     const dialog = screen.getByRole("dialog", { name: "编辑提示词" });
     await user.click(within(dialog).getByRole("button", { name: "AI 校正格式" }));
 
-    expect(formatPromptContent).toHaveBeenCalledWith("Summarize the following paper.");
+    expect(formatPromptContent).toHaveBeenCalledWith("Summarize the following paper.", { name: "测试服务", endpoint: "https://example.org/v1" });
     expect(await within(dialog).findByRole("region", { name: "格式校正预览" })).toHaveTextContent("# 任务");
     expect(within(dialog).getByLabelText("提示词正文")).toHaveValue("Summarize the following paper.");
 
@@ -423,6 +439,7 @@ describe("PromptsPage", () => {
   });
 
   it("keeps the original prompt when AI format correction fails", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
     vi.mocked(formatPromptContent).mockRejectedValueOnce(new Error("请先在设置中配置 AI 服务"));
     renderPage(createStore());

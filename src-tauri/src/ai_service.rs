@@ -342,7 +342,10 @@ impl BookmarkRecipient {
 }
 
 #[tauri::command]
-pub async fn format_prompt_content(content: String) -> Result<FormattedPromptContent, String> {
+pub async fn format_prompt_content(
+    content: String,
+    recipient: Option<BookmarkRecipient>,
+) -> Result<FormattedPromptContent, String> {
     let content = content.trim();
     if content.is_empty() {
         return Err("提示词正文为空，无法校正格式".to_string());
@@ -352,6 +355,9 @@ pub async fn format_prompt_content(content: String) -> Result<FormattedPromptCon
     }
 
     let service = read_saved_service()?.ok_or_else(|| "请先在设置中配置 AI 服务".to_string())?;
+    if let Some(recipient) = recipient {
+        recipient.check(&service).map_err(|_| "智能服务已更改，未发送提示词。请重新确认接收方。")?;
+    }
     let max_tokens = ((content.chars().count() / 2) + 800).clamp(800, 6_000) as u16;
     let response = request_completion(
         &service,

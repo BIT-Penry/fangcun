@@ -157,7 +157,9 @@ function pngBlob(url: string) {
   return new Blob([bytes], { type: "image/png" });
 }
 
-function ExportButton({ data, name, format = "png" }: { data: Blob | string | undefined; name: string; format?: Format }) {
+function ExportButton({ data, name, format = "png", onSaved }: {
+  data: Blob | string | undefined; name: string; format?: Format; onSaved?: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -176,6 +178,7 @@ function ExportButton({ data, name, format = "png" }: { data: Blob | string | un
       const file = typeof data === "string" ? pngBlob(data) : data;
       await writeFile(target, new Uint8Array(await file.arrayBuffer()), { createNew: true });
       setSaved(true);
+      onSaved?.();
     } catch {
       setError("无法保存，请使用新文件名并检查目录权限。");
     } finally {
@@ -298,6 +301,7 @@ function Reader({ qr = false }: { qr?: boolean }) {
 // The NSIS build has no MSIX package identity. Keep the handoff explicit:
 // Windows extracts the text, and Fangcun only receives what the user pastes.
 function WindowsTextReview() {
+  const field = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
   const [copied, setCopied] = useState("");
   const [original, setOriginal] = useState("");
@@ -318,24 +322,34 @@ function WindowsTextReview() {
 
   return <ToolPage id="ocr" note="Windows 版未内置 OCR，可在这里校对和整理提取的文字。">
     <div className="picture-desk windows-text-review">
-      <section className="picture-reader">
+      <section className="picture-reader" onPaste={event => {
+        if (event.defaultPrevented) return;
+        const pasted = event.clipboardData.getData("text/plain");
+        // Leave cursor and selection handling to the native textarea.
+        if (pasted && event.target === field.current) return;
+        event.preventDefault();
+        if (!pasted) {
+          setNotice("请先在截图工具中复制文字，再粘贴到这里。");
+          return;
+        }
+        // After using help or the toolbar, paste adds a new passage without replacing the draft.
+        setText(text + (text && !text.endsWith("\n") ? "\n" : "") + pasted.replace(/\r\n?/g, "\n"));
+        setOriginal("");
+        setNotice("");
+        field.current?.focus();
+      }}>
         <div className="windows-text-guide">
           <h2>用 Windows 11 截图工具取字</h2>
-          <p>按 <kbd>Win + Shift + T</kbd> 框选并复制文字，回到方寸按 <kbd>Ctrl + V</kbd> 粘贴。</p>
+          <p>新版可按 <kbd>Win + Shift + T</kbd> 框选并复制所需文字，回到方寸按 <kbd>Ctrl + V</kbd> 粘贴。</p>
           <details>
             <summary>快捷键无效或无法识别？</summary>
-            <p>按 <kbd>Win + Shift + S</kbd> 截图，在截图工具中选择「文本操作」→「复制所有文本」。</p>
-            <p>找不到「文本操作」时，请更新截图工具。缺少识别语言时，在 Windows 设置的「时间和语言」中添加相应语言和 OCR 组件。也可粘贴其他工具提取的文字。</p>
+            <p>按 <kbd>Win + Shift + S</kbd>，在工具栏选择「文本提取器」。也可截图后点「文本操作」→「复制所有文本」。</p>
+            <p>Windows 10 可用其他工具取字。识别语言不全时，请检查系统语言和 OCR 组件。</p>
           </details>
         </div>
-        <textarea autoFocus aria-label="校对文字" spellCheck={false} value={text}
+        <textarea ref={field} autoFocus aria-label="校对文字" spellCheck={false} value={text}
           data-unsaved={Boolean(text && text !== copied) || undefined}
           placeholder="在这里粘贴文字，核对错字和换行"
-          onPaste={event => {
-            if (event.clipboardData.getData("text/plain")) return;
-            event.preventDefault();
-            setNotice("请先在截图工具中复制文字，再粘贴到这里。");
-          }}
           onChange={event => { setText(event.target.value); setOriginal(""); setNotice(""); }} />
         <footer>
           {notice ? <small role="status">{notice}</small> :
@@ -355,15 +369,18 @@ export function OcrPage() {
   return <ToolPage id="ocr" note="中英文 · 本机识别 · macOS 11 及以上"><Reader /></ToolPage>;
 }
 
-function Generator({ text, change }: { text: string; change: (value: string) => void }) {
-  const [url, setUrl] = useState("");
+function Generator({ text, change, dirty, onExport }: {
+  text: string; change: (value: string) => void; dirty: boolean; onExport: () => void;
+}) {
+  const [code, setCode] = useState<{ text: string; url: string }>();
+  const url = code?.text === text ? code.url : "";
   const [error, setError] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const [pasteError, setPasteError] = useState(false);
   const length = new TextEncoder().encode(text).length;
   const tooLong = length > MAX_QR_BYTES;
   useEffect(() => {
-    setUrl("");
+    setCode(undefined);
     setError("");
     if (!text.trim() || tooLong) return;
     let active = true;
@@ -372,7 +389,7 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
         ? import("./windowsQr").then(({ generateQr }) => generateQr(text))
         : invoke<string>("generate_qr_code", { text });
       void request
-        .then(value => { if (active) setUrl(value); })
+        .then(value => { if (active) setCode({ text, url: value }); })
         .catch(reason => { if (active) setError(typeof reason === "string" ? reason : "无法生成二维码，请检查输入内容。"); });
     }, 200);
     return () => { active = false; clearTimeout(timeout); };
@@ -383,7 +400,11 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
       <section className="picture-reader">
         <header>
           <h2>文字或链接</h2>
-          {text ? <button className="picture-link" onClick={() => change("")}><X size={14} />清空</button> :
+          {text ? <button className="picture-link" onClick={async () => {
+            const current = field.current?.value;
+            if (dirty && !await confirmAction("二维码尚未复制或保存，确定清空内容？")) return;
+            if (field.current?.value === current) change("");
+          }}><X size={14} />清空</button> :
             <button className="picture-link" onClick={async () => {
               try {
                 const value = await navigator.clipboard.readText();
@@ -393,7 +414,10 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
         </header>
         {pasteError && <p role="alert">无法访问剪贴板，请按 {shortcut("V")} 粘贴。</p>}
         <textarea ref={field} aria-label="二维码内容" value={text} onChange={event => { setPasteError(false); change(event.target.value); }} spellCheck={false} placeholder="输入或粘贴内容，自动生成二维码" />
-        <footer>{length > 0 && <small>{length} / {MAX_QR_BYTES} 字节</small>}{tooLong && <p role="alert">内容过长，请缩短后重试。</p>}</footer>
+        <footer>
+          {length > 0 && <small>{length} / {MAX_QR_BYTES} 字节</small>}
+          {tooLong ? <p role="alert">内容过长，请缩短后重试。</p> : dirty && <small>尚未复制或保存</small>}
+        </footer>
       </section>
       <section className="picture-code">
         <header><h2>二维码预览</h2></header>
@@ -403,7 +427,10 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
             {error ? <p role="alert">{error}</p> : text.trim() && !tooLong && <small>生成中…</small>}
           </>}
         </div>
-        <footer><CopyButton png={url} /><ExportButton key={url ? "ready" : "empty"} name="方寸二维码" data={url} /></footer>
+        <footer>
+          <CopyButton png={url} onCopied={onExport} />
+          <ExportButton key={url ? "ready" : "empty"} name="方寸二维码" data={url} onSaved={onExport} />
+        </footer>
       </section>
     </div>
   );
@@ -411,15 +438,19 @@ function Generator({ text, change }: { text: string; change: (value: string) => 
 
 export function QrPage() {
   const [read, setRead] = useState(false);
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState({ text: "", exported: false });
+  const dirty = Boolean(draft.text.trim() && !draft.exported);
+  // A delayed export only covers the draft that produced its image.
+  const exported = () => setDraft(current => current === draft ? { ...draft, exported: true } : current);
   return (
     <ToolPage id="qr" note={read ? (isWindows() ? "本机识别" : "本机识别 · macOS 11 及以上") : "本机生成 · PNG"} actions={
-      <div className="view-toggle picture-modes" role="group" aria-label="二维码工具">
+      <div className="view-toggle picture-modes" role="group" aria-label="二维码工具" data-unsaved={dirty || undefined}>
         <button className={!read ? "active" : ""} aria-pressed={!read} onClick={() => setRead(false)}>生成二维码</button>
         <button className={read ? "active" : ""} aria-pressed={read} onClick={() => setRead(true)}>识别二维码</button>
       </div>
     }>
-      {read ? <Reader qr /> : <Generator text={text} change={setText} />}
+      {read ? <Reader qr /> : <Generator text={draft.text} dirty={dirty}
+        change={text => setDraft({ text, exported: false })} onExport={exported} />}
     </ToolPage>
   );
 }

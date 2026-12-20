@@ -1,17 +1,19 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { registerDraftSave } from "../../app/useDraftGuard";
 import { confirmAction } from "../../shared/confirmAction";
-import type { VocabularyRepository, WordEntry } from "./VocabularyRepository";
+import { WordConflict, type VocabularyRepository, type WordEntry } from "./VocabularyRepository";
 
 type Note = { entry: WordEntry; value: string };
 
 export function useQuickNote(
   repo: VocabularyRepository | null,
   onSaved: (key: string, notes: string, complete: boolean) => void,
+  onConflict: (conflict: WordConflict) => void,
 ) {
   const [draft, setDraft] = useState<Note | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [conflict, setConflict] = useState<WordConflict | null>(null);
   const latest = useRef<Note | null>(null);
   const pending = useRef<Promise<boolean> | null>(null);
   const queued = useRef(false);
@@ -20,10 +22,21 @@ export function useQuickNote(
     latest.current = note;
     setDraft(note);
     setFailed(false);
+    setConflict(null);
   };
   const change = (entry: WordEntry, value: string) => {
     const original = latest.current?.entry ?? entry;
+    if (conflict) {
+      latest.current = { entry: original, value };
+      setDraft(latest.current);
+      return;
+    }
     replace(!pending.current && value === original.notes ? null : { entry: original, value });
+  };
+  const resume = () => {
+    const entry = conflict?.current;
+    const note = latest.current;
+    if (entry && note) replace(note.value === entry.notes ? null : { entry, value: note.value });
   };
 
   const save = useCallback((): Promise<boolean> => {
@@ -32,7 +45,7 @@ export function useQuickNote(
       return pending.current;
     }
     if (!latest.current) return Promise.resolve(true);
-    if (!repo) return Promise.resolve(false);
+    if (!repo || conflict) return Promise.resolve(false);
     setSaving(true);
     setFailed(false);
     // Blur and navigation can request the same save. Serialize writes and only
@@ -42,8 +55,12 @@ export function useQuickNote(
         const { entry, value } = latest.current;
         queued.current = false;
         try {
-          await repo.updateNotes(entry.term_key, value);
-        } catch {
+          await repo.save({ ...entry, notes: value }, entry);
+        } catch (e) {
+          if (e instanceof WordConflict) {
+            setConflict(e);
+            onConflict(e);
+          }
           setFailed(true);
           return false;
         }
@@ -63,7 +80,7 @@ export function useQuickNote(
       setSaving(false);
     });
     return pending.current;
-  }, [repo, onSaved]);
+  }, [repo, conflict, onConflict, onSaved]);
 
   useLayoutEffect(() => {
     if (!draft) return;
@@ -80,5 +97,5 @@ export function useQuickNote(
       && current === latest.current && !pending.current) replace(null);
   };
 
-  return { draft, saving, failed, change, save, discard };
+  return { draft, saving, failed, conflict, resume, change, save, discard };
 }

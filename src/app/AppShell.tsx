@@ -87,11 +87,16 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
 
   const showSearch = useCallback(() => {
     if (document.querySelector('dialog[open]')) return;
+    if (document.getElementById("ai-draft")) {
+      setNotice("「智能服务」有未保存的配置，请先返回该页处理");
+      return;
+    }
     if (hasDraft() || document.querySelector('.bookmark-editor:not(.prompt-editor-dialog)')) {
       setNotice("请先保存或关闭正在编辑的内容");
       return;
     }
     setOverlay(false);
+    setNotice("");
     setSearchOpen(true);
   }, []);
   const { preference: browserPreference } = useBrowserPreference();

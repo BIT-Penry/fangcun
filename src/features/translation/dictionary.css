@@ -138,7 +138,10 @@
 .vocabulary-entry blockquote { margin: 12px 0; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--surface-muted); padding: 10px 14px; color: color-mix(in srgb, var(--text) 82%, transparent); font-size: 13px; line-height: 1.65; }
 .vocabulary-note { margin: 10px 0 0; border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); padding: 8px 12px; color: var(--text); font-size: 12.5px; line-height: 1.6; }
 .vocabulary-edit-form { display: grid; gap: 4px; }
-.vocabulary-edit-actions { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+.vocabulary-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; scroll-margin-block-end: 14px; }
+.dictionary-conflict { min-width: 0; width: 100%; margin-top: 8px; }
+.dictionary-conflict p { margin: 6px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dictionary-conflict p:not([role="alert"]) { max-height: 6em; overflow: auto; }
 .vocabulary-edit-actions small { color: var(--text-muted); }
 .vocabulary-edit-form label { margin: 4px 0; }
 .vocabulary-edit-form :is(textarea, select) { margin-top: 5px; display: block; }
@@ -222,6 +225,11 @@
 .word-comparison h3 { color: var(--accent); font-size: 13px; font-weight: 650; margin: 0 0 9px; }
 .word-comparison p { color: var(--text); font-size: 14px; white-space: pre-wrap; }
 .word-dialog .translation-error { margin-top: 12px; color: var(--danger); }
+@media (max-height: 680px) {
+  .word-dialog .vocabulary-edit-form textarea { min-height: 52px; padding-block: 5px; }
+  .word-dialog .vocabulary-edit-form label { margin-block: 1px; }
+  .word-dialog .vocabulary-edit-actions { margin-top: 6px; }
+}
 
 .translation-language-hint, .translation-selection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 8px 0; font-size: 14px; color: var(--text-muted); }
 .translation-selection-actions > span { max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

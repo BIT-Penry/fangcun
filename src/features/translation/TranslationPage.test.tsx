@@ -138,7 +138,7 @@ describe("TranslationPage", () => {
     expect(field).toHaveValue("新背景");
     fireEvent.click(screen.getByRole("button", { name: "保存后离开" }));
     expect(await screen.findByText("查词页")).toBeVisible();
-    expect(saveTranslationBackground).toHaveBeenLastCalledWith("新背景");
+    expect(saveTranslationBackground).toHaveBeenLastCalledWith("新背景", "无人机、机器人与 VLA 论文阅读");
   });
 
   it("previews screenshots without sending, then translates with the configured model", async () => {
@@ -206,7 +206,7 @@ describe("TranslationPage", () => {
     expect(saveTranslationBackground).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "保存背景", hidden: true }));
     await screen.findByText("已保存，下次翻译生效。");
-    expect(saveTranslationBackground).toHaveBeenCalledWith("机械臂控制");
+    expect(saveTranslationBackground).toHaveBeenCalledWith("机械臂控制", "无人机、机器人与 VLA 论文阅读");
     expect(startTranslation).not.toHaveBeenCalled();
   });
 
@@ -294,6 +294,147 @@ describe("TranslationPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: "开启划词快捷键" }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "关闭划词快捷键" })).toHaveAttribute("aria-checked", "true"));
     expect(setShortcutEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it("keeps manual popup input through empty, late and duplicate selections until replacement is explicit", async () => {
+    let receive!: () => Promise<void>;
+    vi.mocked(listen).mockImplementation(async (_event, handler) => {
+      receive = async () => { await handler({ event: "translation-selection", id: 1, payload: undefined }); };
+      return () => undefined;
+    });
+    let resolve!: (selection: Awaited<ReturnType<typeof getTranslationSelection>>) => void;
+    vi.mocked(getTranslationSelection).mockReturnValueOnce(new Promise((finish) => { resolve = finish; }));
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("合成译文"), cancel: vi.fn() });
+    renderPage(true);
+    await waitFor(() => expect(getTranslationSelection).toHaveBeenCalledOnce());
+    const input = screen.getByLabelText("原文");
+    fireEvent.change(input, { target: { value: "正在输入的原文" } });
+    await act(async () => resolve({ id: 1, text: "earlier", message: "" }));
+    fireEvent.click(await screen.findByRole("button", { name: "保留原文" }));
+    vi.mocked(getTranslationSelection).mockResolvedValueOnce({ id: 2, text: "", message: "手动唤醒" });
+    await act(receive);
+    expect(input).toHaveValue("正在输入的原文");
+    expect(screen.queryByText("手动唤醒")).toBeNull();
+    vi.mocked(getTranslationSelection).mockResolvedValue({ id: 4, text: "new text", message: "" });
+    await act(receive);
+    vi.mocked(getTranslationSelection).mockResolvedValueOnce({ id: 3, text: "out of order", message: "" });
+    await act(receive);
+    expect(startTranslation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "替换并翻译" }));
+    await screen.findByText("翻译完成");
+    await act(receive);
+    expect(input).toHaveValue("new text");
+    expect(startTranslation).toHaveBeenCalledOnce();
+    expect(document.querySelector("[data-unsaved=true]")).toBeNull();
+  });
+
+  it("keeps popup confirmation open after the first Escape and blocks closing during a save", async () => {
+    let finish!: () => void;
+    vi.mocked(saveTranslationBackground).mockReturnValueOnce(new Promise((done) => { finish = done; }));
+    renderPage(true);
+    const field = await screen.findByDisplayValue("无人机、机器人与 VLA 论文阅读");
+    fireEvent.click(screen.getByText("翻译背景"));
+    fireEvent.change(field, { target: { value: "手动设置" } });
+    expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape", repeat: true })).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存背景" }));
+    expect(document.querySelector("[data-save-pending=true]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关闭翻译" }));
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => finish());
+    expect(document.querySelector("[data-save-pending=true]")).toBeNull();
+    expect(field).toHaveValue("手动设置");
+  });
+
+  it("keeps an unsubmitted source in memory until a deliberate discard, clear or successful translation", async () => {
+    render(<MemoryRouter initialEntries={["/tools/translation"]}>
+      <Link to="/">回到首页</Link>
+      <Routes>
+        <Route path="/tools/translation" element={<TranslationPage />} />
+        <Route path="/" element={<p>首页内容</p>} />
+      </Routes>
+    </MemoryRouter>);
+    const input = screen.getByLabelText("原文");
+    const home = screen.getByRole("link", { name: "回到首页" });
+    fireEvent.change(input, { target: { value: "draft" } });
+    fireEvent.click(home);
+    expect(screen.getByRole("dialog")).toHaveTextContent("离开后将清空");
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect(input).toHaveValue("draft");
+    vi.mocked(startTranslation).mockReturnValueOnce({ result: Promise.reject("暂时断网"), cancel: vi.fn() });
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await screen.findByText("暂时断网");
+    expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
+    vi.mocked(startTranslation).mockReturnValueOnce({ result: Promise.resolve("草稿"), cancel: vi.fn() });
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await screen.findByText("翻译完成");
+    expect(document.querySelector("[data-unsaved=true]")).toBeNull();
+    fireEvent.change(input, { target: { value: "new" } });
+    fireEvent.click(home);
+    fireEvent.click(screen.getByRole("button", { name: "放弃更改" }));
+    expect(await screen.findByText("首页内容")).toBeVisible();
+    expect(saveTranslationBackground).not.toHaveBeenCalled();
+  });
+
+  it("preserves both background versions and checks the exact visible value even on overwrite", async () => {
+    renderPage();
+    const field = await screen.findByDisplayValue("无人机、机器人与 VLA 论文阅读");
+    fireEvent.click(screen.getByText("翻译背景"));
+    fireEvent.change(field, { target: { value: "窗口 A 的草稿" } });
+    vi.mocked(getTranslationBackground).mockResolvedValue("窗口 B 的修改");
+    fireEvent.focus(window);
+    expect(await screen.findByText("窗口 B 的修改")).toBeVisible();
+    expect(field).toHaveValue("窗口 A 的草稿");
+    expect(saveTranslationBackground).not.toHaveBeenCalled();
+    vi.mocked(getTranslationBackground).mockResolvedValue("窗口 B 的第二次修改");
+    vi.mocked(saveTranslationBackground).mockRejectedValueOnce("翻译背景已在其他窗口更改");
+    fireEvent.click(screen.getByRole("button", { name: "用我的版本覆盖" }));
+    expect(await screen.findByText("窗口 B 的第二次修改")).toBeVisible();
+    expect(saveTranslationBackground).toHaveBeenCalledWith("窗口 A 的草稿", "窗口 B 的修改");
+    expect(field).toHaveValue("窗口 A 的草稿");
+    fireEvent.click(screen.getByRole("button", { name: "采用已保存版本" }));
+    expect(field).toHaveValue("窗口 B 的第二次修改");
+    expect(document.querySelector("[data-unsaved=true]")).toBeNull();
+    expect(saveTranslationBackground).toHaveBeenCalledOnce();
+  });
+
+  it("does not replace the saved background with a delayed focus response", async () => {
+    vi.mocked(getTranslationBackground).mockResolvedValue("");
+    renderPage();
+    fireEvent.click(screen.getByText("翻译背景"));
+    const field = screen.getByLabelText("专业领域与术语偏好");
+    await waitFor(() => expect(field).toBeEnabled());
+    expect(field).toHaveValue("");
+    let finish!: (value: string) => void;
+    vi.mocked(getTranslationBackground).mockReturnValueOnce(new Promise((done) => { finish = done; }));
+    fireEvent.focus(window);
+    fireEvent.change(field, { target: { value: "自己设置的术语" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存背景" }));
+    await screen.findByText("已保存，下次翻译生效。");
+    await act(async () => finish(""));
+    expect(field).toHaveValue("自己设置的术语");
+    expect(saveTranslationBackground).toHaveBeenCalledWith("自己设置的术语", "");
+  });
+
+  it("requires a readable original before saving a background and preserves drafts on a failed refresh", async () => {
+    vi.mocked(getTranslationBackground).mockRejectedValueOnce("无法读取翻译背景");
+    renderPage();
+    fireEvent.click(screen.getByText("翻译背景"));
+    const field = screen.getByLabelText("专业领域与术语偏好");
+    expect(await screen.findByText("无法读取翻译背景")).toBeVisible();
+    expect(field).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    await waitFor(() => expect(field).toBeEnabled());
+    fireEvent.change(field, { target: { value: "临时草稿" } });
+    vi.mocked(getTranslationBackground).mockRejectedValueOnce("配置文件读取失败");
+    fireEvent.focus(window);
+    expect(await screen.findByText("配置文件读取失败")).toBeVisible();
+    expect(field).toHaveValue("临时草稿");
+    expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
+    expect(saveTranslationBackground).not.toHaveBeenCalled();
   });
 
   it("shows a paste fallback without making an API call when selection is unavailable", async () => {

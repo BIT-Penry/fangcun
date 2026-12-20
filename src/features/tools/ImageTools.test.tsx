@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { readFile, stat, writeFile } from "@tauri-apps/plugin-fs";
+import { hasDraft } from "../../app/useDraftGuard";
 import { ImagePage, OcrPage, QrPage } from "./ImageTools";
 
 const onDragDropEvent = vi.hoisted(() => vi.fn());
@@ -83,6 +84,38 @@ describe("文字识别", () => {
     await user.click(screen.getByRole("link", { name: "返回工具箱" }));
     expect(confirm).toHaveBeenCalledOnce();
     expect(field).toHaveValue("修订稿");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("accepts explicit paste from Windows help and buttons, retaining edits and normal selection behavior", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const user = userEvent.setup();
+    const read = vi.spyOn(navigator.clipboard, "readText");
+    const fetch = vi.spyOn(window, "fetch");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("校对文字");
+    await user.click(screen.getByText("快捷键无效或无法识别？"));
+    await user.paste("第一行");
+    expect(field).toHaveValue("第一行");
+    expect(field).toHaveFocus();
+    await user.click(button("复制文字"));
+    await user.paste("第二行\r\n第三行");
+    expect(field).toHaveValue("第一行\n第二行\n第三行");
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute("data-unsaved", "true");
+    await user.paste("。");
+    expect(field).toHaveValue("第一行\n第二行\n第三行。");
+    (field as HTMLTextAreaElement).setSelectionRange(0, 3);
+    await user.paste("标题");
+    expect(field).toHaveValue("标题\n第二行\n第三行。");
+    await user.click(screen.getByText("快捷键无效或无法识别？"));
+    fireEvent.paste(document.activeElement!, { clipboardData: { getData: () => "", files: [source()] } });
+    expect(screen.getByRole("status")).toHaveTextContent("请先在截图工具中复制文字");
+    expect(field).toHaveValue("标题\n第二行\n第三行。");
+    fireEvent.paste(document.body, { clipboardData: { getData: () => "其他区域" } });
+    expect(field).toHaveValue("标题\n第二行\n第三行。");
+    expect(read).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -323,6 +356,59 @@ describe("文字识别", () => {
 });
 
 describe("二维码", () => {
+  it("keeps generator text protected during recognition, on cancelled navigation and until export succeeds", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    expect(hasDraft()).toBe(false);
+    fireEvent.change(screen.getByLabelText("二维码内容"), { target: { value: "输入文字" } });
+    await user.click(button("识别二维码"));
+    expect(hasDraft()).toBe(true);
+    await user.click(screen.getByRole("link", { name: "返回工具箱" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    vi.mocked(invoke).mockResolvedValueOnce(png);
+    await user.click(button("生成二维码"));
+    expect(screen.getByLabelText("二维码内容")).toHaveValue("输入文字");
+    await screen.findByAltText("生成的二维码");
+    vi.mocked(save).mockResolvedValueOnce(null).mockResolvedValueOnce("/test/code.png").mockResolvedValueOnce("/test/code.png");
+    vi.mocked(writeFile).mockRejectedValueOnce(new Error("full")).mockResolvedValueOnce(undefined);
+    await user.click(button("另存为 PNG"));
+    expect(hasDraft()).toBe(true);
+    await user.click(button("另存为 PNG"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法保存");
+    expect(hasDraft()).toBe(true);
+    await user.click(button("另存为 PNG"));
+    await screen.findByText("已保存，可再次另存");
+    expect(hasDraft()).toBe(false);
+    await user.type(screen.getByLabelText("二维码内容"), "!");
+    expect(hasDraft()).toBe(true);
+    await user.click(button("清空"));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("清空"));
+    expect(screen.getByLabelText("二维码内容")).toHaveValue("输入文字!");
+    expect(hasDraft()).toBe(true);
+    confirm.mockReturnValueOnce(true);
+    await user.click(button("清空"));
+    expect(hasDraft()).toBe(false);
+  });
+
+  it("does not mark new QR input exported when an earlier write completes late", async () => {
+    let finish!: () => void;
+    vi.mocked(invoke).mockResolvedValueOnce(png);
+    vi.mocked(save).mockResolvedValueOnce("/test/code.png");
+    vi.mocked(writeFile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("二维码内容");
+    fireEvent.change(field, { target: { value: "第一稿" } });
+    await screen.findByAltText("生成的二维码");
+    fireEvent.click(button("另存为 PNG"));
+    await waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+    fireEvent.change(field, { target: { value: "第二稿" } });
+    await act(async () => finish());
+    expect(hasDraft()).toBe(true);
+    expect(field).toHaveValue("第二稿");
+    expect(screen.queryByText("已保存，可再次另存")).toBeNull();
+  });
+
   it("checks the UTF-8 byte limit, generates locally and saves only to a new path", async () => {
     const user = userEvent.setup();
     vi.mocked(invoke).mockResolvedValueOnce(png);
@@ -347,12 +433,14 @@ describe("二维码", () => {
 
   it("pastes QR content on request without replacing a newer draft", async () => {
     const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     render(<MemoryRouter><QrPage /></MemoryRouter>);
     const field = screen.getByLabelText("二维码内容");
     await navigator.clipboard.writeText("方寸");
     await user.click(button("粘贴"));
     await waitFor(() => expect(field).toHaveValue("方寸"));
     await user.click(button("清空"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("清空"));
     let resolve!: (value: string) => void;
     const pending = new Promise<string>(done => { resolve = done; });
     vi.spyOn(navigator.clipboard, "readText").mockReturnValueOnce(pending);
@@ -360,6 +448,26 @@ describe("二维码", () => {
     fireEvent.change(field, { target: { value: "新内容" } });
     await act(async () => { resolve("旧内容"); });
     expect(field).toHaveValue("新内容");
+  });
+
+  it("clears pasted CRLF text on confirmation but never clears newer QR edits", async () => {
+    const user = userEvent.setup();
+    let accept!: (ok: boolean) => void;
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockImplementationOnce(() =>
+      new Promise<boolean>(resolve => { accept = resolve; }) as unknown as boolean);
+    vi.spyOn(navigator.clipboard, "readText").mockResolvedValueOnce("上行\r\n下行");
+    render(<MemoryRouter><QrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("二维码内容");
+    await user.click(button("粘贴"));
+    expect(field).toHaveValue("上行\n下行");
+    await user.click(button("清空"));
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "原始输入" } });
+    fireEvent.click(button("清空"));
+    fireEvent.change(field, { target: { value: "修改后" } });
+    await act(async () => accept(true));
+    expect(field).toHaveValue("修改后");
+    expect(hasDraft()).toBe(true);
   });
 
   it("copies the generated PNG and leaves saving available if clipboard access is denied", async () => {
@@ -374,7 +482,9 @@ describe("二维码", () => {
     render(<MemoryRouter><QrPage /></MemoryRouter>);
     await user.type(screen.getByLabelText("二维码内容"), "abc");
     await screen.findByAltText("生成的二维码");
+    expect(hasDraft()).toBe(true);
     await user.click(button("复制图片"));
+    expect(hasDraft()).toBe(false);
     const blob = await write.mock.calls[0][0][0].getType("image/png");
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
     await user.click(button("已复制"));

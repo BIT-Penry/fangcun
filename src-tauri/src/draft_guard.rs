@@ -5,7 +5,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
 #[derive(Default)]
 struct Guard {
-    editing: AtomicU8,
+    main: AtomicU8,
+    popup: AtomicU8,
     prompting: AtomicBool,
 }
 
@@ -13,9 +14,10 @@ const CLEAN: u8 = 0;
 const EDITING: u8 = 1;
 const SAVING: u8 = 2;
 
-// AppKit and Tauri both consult the one main editor in this process.
+// Closing a window affects only its own editor. Quitting affects both.
 static STATE: Guard = Guard {
-    editing: AtomicU8::new(CLEAN),
+    main: AtomicU8::new(CLEAN),
+    popup: AtomicU8::new(CLEAN),
     prompting: AtomicBool::new(false),
 };
 
@@ -27,7 +29,7 @@ extern "C" {
 
 #[cfg(target_os = "macos")]
 extern "C" fn may_quit() -> bool {
-    let decision = STATE.request();
+    let decision = STATE.request(None);
     match decision {
         Decision::Allow => true,
         Decision::Wait => false,
@@ -36,24 +38,39 @@ extern "C" fn may_quit() -> bool {
             // loop so a write started meanwhile cannot be interrupted.
             let discard = unsafe { fangcun_confirm_quit(decision == Decision::Saving) };
             STATE.prompting.store(false, Ordering::SeqCst);
-            discard && STATE.editing.load(Ordering::SeqCst) != SAVING
+            discard && STATE.status(None) != SAVING
         }
     }
 }
 
 impl Guard {
-    fn sync(&self, payload: &str) {
+    fn sync(&self, label: &str, payload: &str) {
         let value = match payload {
             "true" => EDITING,
             "false" => CLEAN,
             "\"saving\"" => SAVING,
             _ => return,
         };
-        self.editing.store(value, Ordering::SeqCst);
+        match label {
+            "main" => self.main.store(value, Ordering::SeqCst),
+            "translation" => self.popup.store(value, Ordering::SeqCst),
+            _ => {}
+        }
     }
 
-    fn request(&self) -> Decision {
-        let state = self.editing.load(Ordering::SeqCst);
+    fn status(&self, window: Option<&str>) -> u8 {
+        match window {
+            Some("main") => self.main.load(Ordering::SeqCst),
+            Some("translation") => self.popup.load(Ordering::SeqCst),
+            Some(_) => CLEAN,
+            None => self
+                .status(Some("main"))
+                .max(self.status(Some("translation"))),
+        }
+    }
+
+    fn request(&self, window: Option<&str>) -> Decision {
+        let state = self.status(window);
         if state == CLEAN {
             Decision::Allow
         } else if self.prompting.swap(true, Ordering::SeqCst) {
@@ -74,6 +91,14 @@ enum Decision {
     Saving,
 }
 
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
+pub fn ensure_ready_for_update() -> Result<(), String> {
+    if STATE.status(None) != CLEAN {
+        return Err("还有内容未保存。请检查主窗口和翻译浮窗后再安装更新。".into());
+    }
+    Ok(())
+}
+
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     let state = &STATE;
     tauri::plugin::Builder::new("draft-guard")
@@ -83,40 +108,58 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                 return Err("无法注册方寸退出保护".into());
             }
             app.listen("fangcun:draft-active", move |event| {
-                state.sync(event.payload());
+                state.sync("main", event.payload());
+            });
+            app.listen("fangcun:translation-draft-active", move |event| {
+                state.sync("translation", event.payload());
             });
             Ok(())
         })
         .on_event(move |app, event| {
-            let (decision, quit) = match event {
+            let (decision, target) = match event {
                 RunEvent::WindowEvent {
                     label,
                     event: WindowEvent::CloseRequested { api, .. },
                     ..
-                } if label == "main" => {
-                    let decision = state.request();
+                } if label == "main" || label == "translation" => {
+                    let decision = state.request(Some(label));
                     if decision != Decision::Allow {
                         api.prevent_close();
                     }
-                    (decision, false)
+                    (decision, Some(label.clone()))
+                }
+                RunEvent::WindowEvent {
+                    label,
+                    event: WindowEvent::Destroyed,
+                    ..
+                } => {
+                    state.sync(label, "false");
+                    return;
                 }
                 RunEvent::ExitRequested {
                     code: None, api, ..
                 } => {
-                    let decision = state.request();
+                    let decision = state.request(None);
                     if decision != Decision::Allow {
                         api.prevent_exit();
                     }
-                    (decision, true)
+                    (decision, None)
                 }
                 _ => return,
             };
             if !matches!(decision, Decision::Ask | Decision::Saving) {
                 return;
             }
-            let Some(window) = app.get_webview_window("main") else {
+            let quit = target.is_none();
+            let parent = target.as_deref().unwrap_or_else(|| {
+                if state.status(Some("translation")) > state.status(Some("main")) {
+                    "translation"
+                } else {
+                    "main"
+                }
+            });
+            let Some(window) = app.get_webview_window(parent) else {
                 state.prompting.store(false, Ordering::SeqCst);
-                state.editing.store(CLEAN, Ordering::SeqCst);
                 return;
             };
             if decision == Decision::Saving {
@@ -145,7 +188,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                 ))
                 .show_with_result(move |answer| {
                     state.prompting.store(false, Ordering::SeqCst);
-                    if state.editing.load(Ordering::SeqCst) == SAVING {
+                    if state.status(target.as_deref()) == SAVING {
                         return;
                     }
                     if !matches!(answer, MessageDialogResult::No)
@@ -155,8 +198,11 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                     }
                     if quit {
                         handle.exit(0);
-                    } else if window.destroy().is_ok() {
-                        state.editing.store(CLEAN, Ordering::SeqCst);
+                    } else if window.destroy().is_err() {
+                        handle
+                            .dialog()
+                            .message("窗口关闭失败，内容仍在。请保存后重试。")
+                            .show(|_| {});
                     }
                 });
         })
@@ -170,17 +216,35 @@ mod tests {
     #[test]
     fn never_opens_a_second_dialog_or_proceeds_on_cancel() {
         let guard = Guard::default();
-        assert_eq!(guard.request(), Decision::Allow);
-        guard.sync("true");
-        assert_eq!(guard.request(), Decision::Ask);
-        assert_eq!(guard.request(), Decision::Wait);
+        assert_eq!(guard.request(None), Decision::Allow);
+        guard.sync("main", "true");
+        assert_eq!(guard.request(None), Decision::Ask);
+        assert_eq!(guard.request(None), Decision::Wait);
         guard.prompting.store(false, Ordering::SeqCst);
-        assert_eq!(guard.request(), Decision::Ask);
+        assert_eq!(guard.request(None), Decision::Ask);
         guard.prompting.store(false, Ordering::SeqCst);
-        guard.sync("\"saving\"");
-        assert_eq!(guard.request(), Decision::Saving);
-        assert_eq!(guard.request(), Decision::Wait);
-        guard.sync("false");
-        assert_eq!(guard.request(), Decision::Allow);
+        guard.sync("main", "\"saving\"");
+        assert_eq!(guard.request(None), Decision::Saving);
+        assert_eq!(guard.request(None), Decision::Wait);
+        guard.sync("main", "false");
+        assert_eq!(guard.request(None), Decision::Allow);
+    }
+
+    #[test]
+    fn closing_one_window_does_not_clear_the_other_or_interrupt_a_save() {
+        let guard = Guard::default();
+        guard.sync("translation", "true");
+        guard.sync("main", "false");
+        assert_eq!(guard.request(Some("main")), Decision::Allow);
+        assert_eq!(guard.request(None), Decision::Ask);
+        guard.prompting.store(false, Ordering::SeqCst);
+        guard.sync("main", "true");
+        guard.sync("translation", "\"saving\"");
+        assert_eq!(guard.status(Some("main")), EDITING);
+        assert_eq!(guard.request(None), Decision::Saving);
+        guard.prompting.store(false, Ordering::SeqCst);
+        guard.sync("translation", "false");
+        assert_eq!(guard.request(Some("translation")), Decision::Allow);
+        assert_eq!(guard.request(None), Decision::Ask);
     }
 }

@@ -63,7 +63,8 @@
 .palette-paper .palette-strip { margin-top: 15px; }
 .palette-chart footer { border-top: 1px solid var(--border); padding-top: 13px; }
 .palette-save { margin: 14px 0 0; }
-.palette-save input { flex: 1; }
+.palette-save input { flex: 1 1 140px; }
+.palette-warning { font-size: 14px; scroll-margin-block: 14px; }
 .palette-ai textarea { width: 100%; resize: vertical; }
 .palette-ai .palette-muted { flex: 1 1 230px; }
 .palette-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -90,6 +91,7 @@
 }
 @media (max-height: 660px) {
   .utility-heading:has(.palette-navigation) { margin: 8px 0 10px; }
+  .palette-paper svg { max-height: 168px; }
   .palette-workbench :is(.palette-chart, .palette-editor) { gap: 9px; padding: 11px; }
   .palette-chart footer { padding-top: 9px; }
   .palette-paper .palette-strip { height: 20px; margin-top: 8px; }

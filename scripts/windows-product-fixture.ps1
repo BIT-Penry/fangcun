@@ -51,6 +51,23 @@ public static class FangcunTaskDialog {
     static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int length);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr button, IntPtr unused);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, UIntPtr size,
+                                          StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+    public static string NativeCancelLabel(IntPtr dialog) {
+        // rfd's custom cancel ID. WM_GETTEXT can read a child of the verified preview
+        // process, whereas GetWindowText only retrieves the dialog caption.
+        IntPtr button = GetDlgItem(dialog, 1001);
+        if (button == IntPtr.Zero || !IsWindowEnabled(button) || !IsWindowVisible(button)) return "";
+        var text = new StringBuilder(80);
+        UIntPtr result;
+        if (SendMessageTimeout(button, 13, new UIntPtr((uint)text.Capacity), text, 2, 250, out result) == IntPtr.Zero)
+            return "";
+        return text.ToString();
+    }
     public static bool HasOwner(IntPtr hwnd, IntPtr parent) {
         return GetWindow(hwnd, 4 /* GW_OWNER */) == parent;
     }
@@ -92,16 +109,16 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
         $window = [AutomationElement]::FromHandle($handle)
         if (!$window -or $window.Current.ProcessId -ne $app.Id) { $last = 'UIA process mismatch'; continue }
         $labels = [Text.StringBuilder]::new()
-        $buttons = @()
+        $controls = @()
         $matchesCancel = @()
         $items = @($window) + @($window.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition))
         foreach ($item in $items) {
             $info = $item.Current
+            $controls += "$($info.ProcessId):$($info.ControlType.Id):$($info.AutomationId)=$($info.Name):$($info.IsEnabled)"
             if ($info.ProcessId -ne $app.Id) { continue }
             $null = $labels.Append($info.Name)
             $null = $labels.Append($info.HelpText)
-            if ($info.ControlType -eq [ControlType]::Button) {
-                $buttons += "$($info.AutomationId)=$($info.Name)"
+            if ($info.ControlType.Id -eq [System.Windows.Automation.ControlType]::Button.Id) {
                 $label = $info.Name -replace '[\s\p{Cf}&]', '' -replace '\([A-Za-z]\)$', ''
                 if ($info.IsEnabled -and $label -in '取消', 'Cancel' -and
                     $info.AutomationId -notin '1000', '1004', '1008') {
@@ -116,8 +133,11 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
         }
         $foundBody = ($labels.ToString() -replace '[\s\p{Cf}]', '').Contains($body)
         $foreground = [PreviewWindow]::GetForegroundWindow() -eq $handle
-        $last = "native=[$title] UIA=[$($window.Current.Name)] class=$($window.Current.ClassName) foreground=$foreground body=$foundBody controls=$($items.Count) buttons=[$($buttons -join ', ')]"
-        if ($title -cne $caption -or !$foundBody -or $matchesCancel.Count -ne 1 -or !$foreground) {
+        $nativeLabel = [FangcunTaskDialog]::NativeCancelLabel($handle) -replace '[\s\p{Cf}&]', '' -replace '\([A-Za-z]\)$', ''
+        $nativeCancel = $nativeLabel -in '取消', 'Cancel'
+        $last = "native=[$title] UIA=[$($window.Current.Name)] class=$($window.Current.ClassName) foreground=$foreground body=$foundBody cancel=[$nativeLabel] controls=[$($controls -join ', ')]"
+        if ($title -cne $caption -or !$foundBody -or !$foreground -or $window.Current.ClassName -ne '#32770' -or
+            $matchesCancel.Count -gt 1 -or ($matchesCancel.Count -eq 0 -and !$nativeCancel)) {
             if (!$diagnosticSaved -and $attempt -ge 4) {
                 Write-Host "Waiting for $captureName $last"
                 Save-FangcunWindow "$captureName-unmatched"
@@ -125,7 +145,6 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
             }
             continue
         }
-        $cancel = $matchesCancel[0]
         Save-FangcunWindow $captureName
         if (!(Test-FangcunPromptOwner $handle $parent) -or [PreviewWindow]::GetForegroundWindow() -ne $handle -or
             ([FangcunTaskDialog]::Caption($handle) -replace '\p{Cf}', '') -cne $caption) {
@@ -133,9 +152,10 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
         }
         Write-Host "Confirmed $captureName $last"
         $invoke = $null
-        if ($cancel.TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
+        if ($matchesCancel.Count -eq 1 -and $matchesCancel[0].TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
             $invoke.Invoke()
-        } elseif ($cancel.Current.AutomationId -ne '1001' -or ![FangcunTaskDialog]::ClickCustomCancel($handle)) {
+        } elseif ((!$nativeCancel -and $matchesCancel[0].Current.AutomationId -ne '1001') -or
+            ![FangcunTaskDialog]::ClickCustomCancel($handle)) {
             throw "Cannot activate verified cancel button: $captureName"
         }
         for ($wait = 0; $wait -lt 40; $wait++) {

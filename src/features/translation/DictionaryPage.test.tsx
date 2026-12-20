@@ -193,7 +193,7 @@ describe("dictionary workflow", () => {
     select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [...books] : [...words]);
     execute.mockImplementation(async (sql: string, args: string[]) => {
       if (sql.includes("INSERT INTO vocabulary_books")) books.push({ id: args[0], name: args[1] });
-      if (sql.includes("UPDATE vocabulary")) words[0].book_id = args[6];
+      if (sql.includes("UPDATE vocabulary SET book_id=$1, updated_at=$2 WHERE term_key=$3 AND book_id=$4") && words[0].book_id === args[3]) words[0].book_id = args[0];
       return { rowsAffected: 1 };
     });
     show(true);

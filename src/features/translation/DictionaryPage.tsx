@@ -28,7 +28,7 @@ import { getAiServiceConfig, type AiServiceConfig } from "../../shared/aiService
 import { initializeDatabase } from "../../shared/db/database";
 import { startTranslation, type SelectionBarPreferences, type TranslationEngine } from "./translationService";
 import { TranslationResult } from "./TranslationResult";
-import { VocabularyRepository, wordKey, type WordEntry, type VocabularyBook } from "./VocabularyRepository";
+import { changedFields, VocabularyRepository, WordConflict, wordKey, type WordEntry, type VocabularyBook } from "./VocabularyRepository";
 import { cacheDictionaryResult, dictionaryCacheKey, readResultCache, RESULT_CACHE_KEY, splitPhonetics, speakTerm } from "./dictionaryShared";
 import { EngineSelector } from "./EngineSelector";
 
@@ -38,6 +38,22 @@ const MAX_RECENT_TERMS = 8;
 const RESULT_LABELS = { saved: "我的释义", cache: "本机缓存", online: "在线释义" };
 type ResultSource = keyof typeof RESULT_LABELS;
 type Comparison = { entry: WordEntry; source: "cache" | "online"; other: string };
+const fieldNames = { definition: "释义", context: "原句", notes: "备注", mastered: "学习状态", book_id: "单词本" };
+
+function CopyWordDraft({ value }: { value: string }) {
+  const [copied, setCopied] = useState<{ value: string; message: string } | null>(null);
+  return <>
+    <button type="button" className="button-secondary" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        setCopied({ value, message: "已复制" });
+      } catch {
+        setCopied({ value, message: "复制失败，请选中草稿手动复制。" });
+      }
+    }}>复制草稿</button>
+    {copied?.value === value && <span role="status">{copied.message}</span>}
+  </>;
+}
 
 function readRecentTerms(): string[] {
   try {
@@ -98,7 +114,7 @@ export function DictionaryPage({
   const [term, setTerm] = useState(initialTerm);
   const [queriedTerm, setQueriedTerm] = useState("");
   const [context, setContext] = useState(initialContext);
-  const [result, setResult] = useState("");
+  const [lookupResult, setResult] = useState("");
   const [resultSource, setResultSource] = useState<ResultSource | null>(null);
   const [busy, setBusy] = useState(false);
   const [lookupElapsed, setLookupElapsed] = useState(0);
@@ -109,6 +125,9 @@ export function DictionaryPage({
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
   const [engine, setEngine] = useState<TranslationEngine>(initialEngine);
   const [entries, setEntries] = useState<WordEntry[]>([]);
+  const activeWordKey = wordKey(queriedTerm || term);
+  const savedEntry = activeWordKey ? entries.find((entry) => entry.term_key === activeWordKey) ?? null : null;
+  const result = resultSource === "saved" ? savedEntry?.definition ?? "" : lookupResult;
   const [books, setBooks] = useState<VocabularyBook[]>([]);
   const [bookId, setBookId] = useState("default");
   const [activeBook, setActiveBook] = useState("shelf");
@@ -124,6 +143,7 @@ export function DictionaryPage({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState<WordEntry | null>(null);
+  const [original, setOriginal] = useState<WordEntry | null>(null);
   const [removing, setRemoving] = useState<WordEntry | null>(null);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [repo, setRepo] = useState<VocabularyRepository | null>(null);
@@ -140,7 +160,18 @@ export function DictionaryPage({
     setEntries((words) => words.map((word) => word.term_key === key ? { ...word, notes } : word));
     if (complete) setNotice("备注已保存");
   }, []);
-  const note = useQuickNote(repo, noteSaved);
+  const syncConflict = useCallback(({ key, current }: WordConflict) => {
+    setEntries((words) => current
+      ? words.map((word) => word.term_key === key ? current : word)
+      : words.filter((word) => word.term_key !== key));
+  }, []);
+  const note = useQuickNote(repo, noteSaved, syncConflict);
+  const noteActions = useRef<HTMLDivElement>(null);
+  const editorActions = useRef<HTMLDivElement>(null);
+  const quickNoteInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (note.failed) noteActions.current?.scrollIntoView?.({ block: "nearest" });
+  }, [note.failed]);
 
   useEffect(() => {
     let alive = true;
@@ -328,12 +359,22 @@ export function DictionaryPage({
       setEntries(await repo.list());
       setBooks(await repo.books());
       return true;
-    } catch (e) { setError(String(e)); return false; }
+    } catch (e) {
+      if (e instanceof WordConflict) {
+        syncConflict(e);
+        if (removing) setRemoving(null);
+        if (comparison) {
+          setComparison(e.current ? { ...comparison, entry: e.current } : null);
+          setError(e.current ? "我的释义已更改。请重新对比后再决定是否更新。" : e.message);
+          return false;
+        }
+      }
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
+    }
     finally { setSaving(false); }
   };
 
-  const activeWordKey = wordKey(queriedTerm || term);
-  const savedEntry = activeWordKey ? entries.find((entry) => entry.term_key === activeWordKey) ?? null : null;
   const noteEntry = note.draft?.entry ?? (result && resultSource ? savedEntry : null);
   const savedBookName = savedEntry
     ? books.find((book) => book.id === (savedEntry.book_id ?? "default"))?.name ?? "默认单词本"
@@ -347,14 +388,23 @@ export function DictionaryPage({
     ? { entry: savedEntry, source: resultSource === "online" ? "online" : "cache", other }
     : null;
 
-  const original = editing && entries.find((entry) => entry.term_key === editing.term_key);
-  const dirty = Boolean(editing && (
-    editing.definition !== original?.definition || editing.notes !== original?.notes ||
-    editing.context !== original?.context || editing.book_id !== original?.book_id
-  ));
+  const current = editing && entries.find((entry) => entry.term_key === editing.term_key);
+  const changes = editing && original ? changedFields(original, editing) : [];
+  const dirty = changes.length > 0;
+  const conflicting = current && original ? changes.filter((field) => current[field] !== original[field]) : [];
+  const editorWarning = Boolean(editing && (!current || conflicting.length || error));
+  useEffect(() => {
+    if (editorWarning) editorActions.current?.scrollIntoView?.({ block: "nearest" });
+  }, [editorWarning]);
+  const resumeEdit = () => {
+    if (!current || !editing) return;
+    setOriginal(current);
+    setEditing({ ...current, ...Object.fromEntries(changes.map((field) => [field, editing[field]])) });
+    setError("");
+  };
   const saveEdit = async () => {
-    if (!editing) return true;
-    const saved = await mutate((store) => store.save(editing));
+    if (!editing || !original) return true;
+    const saved = await mutate((store) => store.save(editing, original));
     if (!saved) return false;
     if (!notebook) {
       setResult(editing.definition);
@@ -366,7 +416,11 @@ export function DictionaryPage({
   };
   const { requestLeave, leaveDialog } = useUnsavedChanges({ dirty, saving, onSave: saveEdit, label: "词条修改" });
   const closeEditor = () => requestLeave(() => { setEditing(null); setError(""); });
-  const editWord = (entry: WordEntry) => requestLeave(() => { setError(""); setEditing({ ...entry }); });
+  const editWord = (entry: WordEntry) => requestLeave(() => {
+    setError("");
+    setOriginal(entry);
+    setEditing({ ...entry });
+  });
   const removeWord = (entry: WordEntry) => { setError(""); setRemoving(entry); };
 
   const editor = editing && (
@@ -380,15 +434,30 @@ export function DictionaryPage({
       <label>释义<textarea aria-label="编辑释义" disabled={saving} value={editing.definition} onChange={(e) => setEditing({ ...editing, definition: e.target.value })} /></label>
       <label>原句<textarea aria-label="编辑原句" disabled={saving} value={editing.context} onChange={(e) => setEditing({ ...editing, context: e.target.value })} /></label>
       <label>备注<textarea aria-label="编辑备注" disabled={saving} value={editing.notes} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} /></label>
-      <div className="vocabulary-edit-actions">
-        <button className="button-primary" disabled={saving} onClick={() => void saveEdit()}>保存修改</button>
+      {!current ? (
+        <p role="alert" className="translation-error">词条已移出单词本，草稿仍在。请复制后再关闭。</p>
+      ) : conflicting.length ? (
+        <div className="dictionary-conflict">
+          <p role="alert" className="translation-error">同一项已有新内容。请核对后继续编辑，草稿仍在。</p>
+          {conflicting.map((field) => <p key={field}>最新{fieldNames[field]}　{(field === "book_id"
+            ? books.find((book) => book.id === current.book_id)?.name ?? "默认单词本"
+            : current[field]) || "（空）"}</p>)}
+        </div>
+      ) : error && <p role="alert" className="translation-error">{error}</p>}
+      <div className="vocabulary-edit-actions" ref={editorActions}>
+        {!current
+          ? <CopyWordDraft value={`${editing.term}\n释义：${editing.definition}\n原句：${editing.context}\n备注：${editing.notes}`} />
+          : conflicting.length
+            ? <button type="button" className="button-secondary" disabled={saving} onClick={resumeEdit}>保留草稿继续编辑</button>
+            : <button className="button-primary" disabled={saving} onClick={() => void saveEdit()}>保存修改</button>}
         <button className="button-secondary" disabled={saving} onClick={closeEditor}>取消编辑</button>
         {dirty && <small>尚未保存</small>}
       </div>
     </div>
   );
 
-  const visible = entries
+  // An editor must stay mounted even if another view removes its row during a refresh.
+  const visible = (editing && !current ? [editing, ...entries] : entries)
     .filter((entry) => editing?.term_key === entry.term_key || (
       (activeBook === "all" || (entry.book_id ?? "default") === activeBook)
       && (filter === "all" || Boolean(entry.mastered) === (filter === "mastered"))
@@ -441,11 +510,11 @@ export function DictionaryPage({
         <EngineSelector engine={engine} config={config} onChange={switchEngine} dictionary />
       )}
 
-      {error && !comparison && !removing && !removingBook && (notebook || !editing) && <p role="alert" className="translation-error">{error}</p>}
+      {error && !comparison && !removing && !removingBook && !editing && <p role="alert" className="translation-error">{error}</p>}
       {notice && <DictionaryNotice message={notice} onDismiss={dismissNotice} />}
 
       {!notebook && editing && (
-        <WordDialog title="编辑词条" term={editing.term} saving={saving} error={error} onClose={closeEditor}>
+        <WordDialog title="编辑词条" term={editing.term} saving={saving} error="" onClose={closeEditor}>
           {editor}
         </WordDialog>
       )}
@@ -458,7 +527,7 @@ export function DictionaryPage({
           <footer>
             <button className="button-secondary" disabled={saving} onClick={() => setRemoving(null)}>保留</button>
             <button className="book-delete-action" disabled={saving} onClick={() => void mutate(async (store) => {
-              await store.remove(removing.term_key);
+              await store.remove(removing.term_key, removing);
               setRemoving(null);
               if (!notebook && resultSource === "saved") invalidate();
               setNotice(`已将「${removing.term}」移出单词本`);
@@ -505,8 +574,14 @@ export function DictionaryPage({
               const id = await repo.createBook(name);
               setBookId(id);
               if (savedEntry) {
-                await repo.moveBook(savedEntry.term_key, id);
-                setNotice(`已新建并移至「${name.trim()}」`);
+                try {
+                  await repo.save({ ...savedEntry, book_id: id }, savedEntry);
+                  setNotice(`已新建并移至「${name.trim()}」`);
+                } catch (e) {
+                  // The book itself already exists. Do not prompt to create it again.
+                  if (e instanceof WordConflict) syncConflict(e);
+                  setError(`「${name.trim()}」已创建，但词条未能移入。${e instanceof WordConflict ? e.message : "请重试移动词条。"}`);
+                }
               }
             }
             setEntries(await repo.list());
@@ -664,7 +739,7 @@ export function DictionaryPage({
                         if (savedEntry) {
                           const targetName = books.find((b) => b.id === nextId)?.name ?? "默认单词本";
                           void mutate(async (store) => {
-                            await store.moveBook(savedEntry.term_key, nextId);
+                            await store.save({ ...savedEntry, book_id: nextId }, savedEntry);
                             setNotice(`已移至「${targetName}」`);
                           });
                         }
@@ -717,7 +792,7 @@ export function DictionaryPage({
                 {noteEntry && <div data-quick-note="" data-unsaved={!!note.draft || undefined} data-autosave={note.saving || undefined}>
                   <div className="dictionary-saved-strip">
                     <label htmlFor="dictionary-note">{!result && noteEntry.term + " · "}我的笔记</label>
-                    <textarea id="dictionary-note" key={noteEntry.term_key}
+                    <textarea id="dictionary-note" key={noteEntry.term_key} ref={quickNoteInput}
                       className="dictionary-quick-note" rows={noteEntry.notes.includes("\n") ? 3 : 1}
                       aria-label="快速备注" placeholder="补充一句记忆备注，回车或移开焦点自动保存"
                       value={note.draft?.value ?? noteEntry.notes} disabled={saving}
@@ -732,10 +807,22 @@ export function DictionaryPage({
                       }} />
                     {note.saving && <small role="status">保存中…</small>}
                   </div>
-                  {note.failed && <div className="dictionary-word-actions">
-                    <span className="translation-error" role="alert">备注未保存，内容仍在。请重试。</span>
+                  {note.failed && <div className="dictionary-word-actions" ref={noteActions}>
+                    {note.conflict ? <div className="dictionary-conflict">
+                      <p className="translation-error" role="alert">{note.conflict.current
+                        ? "备注未保存，已有新备注。请核对后继续编辑。"
+                        : "词条已移出单词本，备注未保存。请复制后再放弃修改。"}</p>
+                      {note.conflict.current && <p>最新备注　{note.conflict.current.notes || "（空）"}</p>}
+                    </div> : <span className="translation-error" role="alert">备注未保存，内容仍在。请重试。</span>}
                     <button type="button" className="dictionary-saved-remove" onClick={() => void note.discard()}>放弃修改</button>
-                    <button type="button" className="button-secondary" onClick={() => void note.save()}>重试保存</button>
+                    {note.conflict
+                      ? note.conflict.current
+                        ? <button type="button" className="button-secondary" onClick={() => {
+                          note.resume();
+                          quickNoteInput.current?.focus();
+                        }}>保留草稿继续编辑</button>
+                        : <CopyWordDraft value={note.draft?.value ?? ""} />
+                      : <button type="button" className="button-secondary" onClick={() => void note.save()}>重试保存</button>}
                   </div>}
                 </div>}
                 {savedEntry && resultSource && <>
@@ -947,7 +1034,7 @@ export function DictionaryPage({
                           <button
                             className="button-secondary"
                             disabled={saving}
-                            onClick={() => void mutate((store) => store.save({ ...entry, mastered: entry.mastered ? 0 : 1 }))}
+                            onClick={() => void mutate((store) => store.save({ ...entry, mastered: entry.mastered ? 0 : 1 }, entry))}
                           >
                             {entry.mastered ? "已掌握 · 改为待复习" : "标记已掌握"}
                           </button>
