@@ -165,6 +165,14 @@ it("桌面浮窗按公告定位，同一条再次点击也能从别的详情切�
   expect(screen.getByRole("article")).toHaveTextContent("预计重置");
   emit("open", "codex:2");
   expect(screen.getByRole("article")).toHaveTextContent("上一次 Codex 重置");
+  expect(screen.getByRole("button", { name: /上一次 Codex/ })).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(screen.getByRole("article")).toHaveTextContent("预计重置");
+  const settings = screen.getByRole("button", { name: "提醒设置" });
+  settings.focus();
+  emit("open", "codex:2");
+  expect(screen.getByRole("article")).toHaveTextContent("上一次 Codex 重置");
+  expect(settings).toHaveFocus();
 });
 
 it("connects both desktop controls to the dedicated window command", () => {

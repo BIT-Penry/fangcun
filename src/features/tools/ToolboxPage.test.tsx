@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolboxPage } from "./ToolboxPage";
+import { PinnedTools } from "../home/HomeLayout";
 
 const renderToolbox = () => render(<MemoryRouter><ToolboxPage /></MemoryRouter>);
 
@@ -118,6 +120,33 @@ describe("ToolboxPage", () => {
     fireEvent.click(pinned.getByRole("button", { name: "取消置顶翻译" }));
     expect(pinned.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "置顶翻译" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("置顶和取消置顶后，键盘焦点跟随原工具进出置顶区", async () => {
+    const user = userEvent.setup();
+    renderToolbox();
+    screen.getByRole("button", { name: "置顶翻译" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "取消置顶翻译" })).toHaveFocus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("button", { name: "置顶翻译" })).toHaveFocus();
+  });
+
+  it("首页可直达全部置顶，不受工具箱上次筛选影响，也不会覆盖筛选", async () => {
+    localStorage.setItem("fangcun:tools:pinned", JSON.stringify(["qr", "time", "formula", "dictionary", "translation"]));
+    sessionStorage.setItem("fangcun:tools:category", JSON.stringify("阅读与语言"));
+    sessionStorage.setItem("fangcun:tools:search", JSON.stringify("查词"));
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<PinnedTools />} />
+      <Route path="/tools" element={<ToolboxPage />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(screen.getByRole("link", { name: "全部置顶（5）" }));
+    expect(within(screen.getByRole("region", { name: "已置顶" })).getAllByRole("link")).toHaveLength(5);
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(sessionStorage.getItem("fangcun:tools:search")).toBe(JSON.stringify("查词"));
+    expect(sessionStorage.getItem("fangcun:tools:category")).toBe(JSON.stringify("阅读与语言"));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "二维码" } });
+    expect(screen.getByRole("link")).toHaveAccessibleName("打开二维码");
   });
 
   it("stays usable without persistent preferences", () => {

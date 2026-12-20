@@ -63,6 +63,8 @@ export function PromptsPage() {
   const editor = useRef<HTMLElement>(null);
   const opener = useRef<Element | null>(null);
   const editorOpen = draft !== null;
+  const emptyContent = !draft?.content.trim();
+  const missingContent = dirty && emptyContent;
   const revision = useRef(0);
   const latestDraft = useRef<PromptDraft | null>(null);
   const latestTagsText = useRef("");
@@ -581,18 +583,19 @@ export function PromptsPage() {
             </header>
             <div className="prompt-editor-form">
               <div className="prompt-editor-topbar">
-                <span role="status" className={`save-status ${saveStatus}`}>
+                <span role="status" className={`save-status ${missingContent ? "error" : saveStatus}`}>
+                  {missingContent && <span id="prompt-content-error">正文为空，暂未保存</span>}
                   {saveStatus === "saving" && "保存中…"}
                   {saveStatus === "saved" && <><Check aria-hidden="true" size={13} />已保存</>}
                   {saveStatus === "delete-error" && "删除失败，请重试"}
                   {saveStatus === "error" && <>保存失败，已保留当前内容
-                    <button type="button" onClick={() => void flushPrompt(true)}>重试保存</button>
+                    <button type="button" disabled={emptyContent} onClick={() => void flushPrompt(true)}>重试保存</button>
                     <button type="button" onClick={async () => { if (await confirmEdit("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
                   </>}
-                  {saveStatus === "idle" && (draft.id ? "修改后自动保存" : "输入正文后自动保存")}
+                  {saveStatus === "idle" && !missingContent && (draft.id && !emptyContent ? "修改后自动保存" : "输入正文后自动保存")}
                 </span>
                 <div>
-                  <button type="button" className={`prompt-copy-button ${copyStatus}`} disabled={!draft.content}
+                  <button type="button" className={`prompt-copy-button ${copyStatus}`} disabled={emptyContent}
                     onClick={() => void copyPrompt(draft)}>
                     {copyStatus === "copied" ? <Check aria-hidden="true" size={15} /> : <Clipboard aria-hidden="true" size={15} />}
                     {copyStatus === "copied" ? "已复制" : copyStatus === "error" ? "复制失败" : "复制正文"}
@@ -609,7 +612,7 @@ export function PromptsPage() {
                   <button type="button" className={preview ? "active" : ""} aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
                 </div>
                 <span id="prompt-format-scope">确认后将发送完整正文</span>
-                <button type="button" className="prompt-format-button" aria-describedby="prompt-format-scope" disabled={!draft.content.trim() || formatStatus === "loading"}
+                <button type="button" className="prompt-format-button" aria-describedby="prompt-format-scope" disabled={emptyContent || formatStatus === "loading"}
                   onClick={() => void formatPrompt()}>
                   <Sparkles aria-hidden="true" size={13} className={formatStatus === "loading" ? "spinning" : ""} />
                   {formatStatus === "loading" ? "正在校正…" : "AI 校正格式"}
@@ -617,12 +620,13 @@ export function PromptsPage() {
               </div>
               {preview ? (
                 <section className="markdown-preview" aria-label="提示词预览">
-                  {draft.content.trim() ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+                  {!emptyContent ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
                     img: ({ alt }) => <span>{alt || "图片"}</span>,
                     a: ({ children }) => <span>{children}</span>,
                   }}>{draft.content}</ReactMarkdown> : <p>输入正文后即可预览。</p>}
                 </section>
               ) : <textarea className="prompt-content-input" aria-label="提示词正文" value={draft.content}
+                aria-invalid={missingContent || undefined} aria-describedby={missingContent ? "prompt-content-error" : undefined}
                 placeholder="输入提示词…" onChange={(event) => changeDraft({ content: event.target.value })} />}
               {formatMessage && <p role="status" className={`prompt-format-message ${formatStatus}`}>{formatMessage}</p>}
               {formatPreview && formatStatus === "ready" && (

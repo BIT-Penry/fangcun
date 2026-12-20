@@ -167,6 +167,9 @@ export function ResetAlertsPage() {
     if (focusedRow.current && !focusedRow.current.isConnected) {
       focusedRow.current = null;
       if (document.activeElement === document.body) row?.focus();
+    } else if (requestedEvent && !selection && focusedRow.current === document.activeElement) {
+      // A repeated notice can select another row without unmounting the old one.
+      row?.focus({ preventScroll: true });
     }
     if (row && ((requestedEvent && !selection) || row === document.activeElement)) {
       row.scrollIntoView?.({ block: "nearest" });

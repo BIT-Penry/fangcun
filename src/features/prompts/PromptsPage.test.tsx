@@ -131,6 +131,54 @@ describe("PromptsPage", () => {
     expect(screen.getByRole("dialog")).not.toHaveAttribute("data-unsaved");
   });
 
+  it.each(["", "  \n\t　"])("flags a blank body %j immediately and autosaves the corrected draft", async (blank) => {
+    const store = createStore();
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: blank } });
+    expect(screen.getByText("正文为空，暂未保存")).toBeVisible();
+    expect(body).toBeInvalid();
+    expect(body).toHaveAccessibleDescription("正文为空，暂未保存");
+    fireEvent.change(screen.getByLabelText("提示词标题"), { target: { value: "新标题" } });
+    expect(screen.queryByText("修改后自动保存")).toBeNull();
+    expect(screen.getByRole("button", { name: "复制正文" })).toBeDisabled();
+    fireEvent(window, new Event("blur"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-unsaved", "true");
+    fireEvent.change(body, { target: { value: "补回正文" } });
+    expect(body).toBeValid();
+    expect(body).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText("正文为空，暂未保存")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id,
+      expect.objectContaining({ title: "新标题", content: "补回正文" }));
+    expect(screen.getByText("已保存")).toBeVisible();
+  });
+
+  it("keeps a failed write visible but prevents retrying a body cleared during the write", async () => {
+    let fail!: () => void;
+    const first = new Promise<void>((_, reject) => { fail = () => reject(new Error("disk")); });
+    const store = createStore({ updatePrompt: vi.fn().mockReturnValueOnce(first).mockResolvedValue(undefined) });
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: "保存中的正文" } });
+    fireEvent(window, new Event("blur"));
+    fireEvent.change(body, { target: { value: " " } });
+    await act(async () => { fail(); });
+    expect(screen.getByText(/保存失败/)).toBeVisible();
+    expect(screen.getByText("正文为空，暂未保存")).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试保存" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "放弃修改" })).toBeEnabled();
+    fireEvent.change(body, { target: { value: "修订正文" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).toHaveBeenCalledTimes(2);
+    expect(store.updatePrompt).toHaveBeenLastCalledWith(prompt.id, expect.objectContaining({ content: "修订正文" }));
+    expect(screen.getByText("已保存")).toBeVisible();
+  });
+
   it("keeps a blank edit after cancelling history back, then discards it only on confirmation", async () => {
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     const store = createStore();
@@ -459,7 +507,10 @@ describe("PromptsPage", () => {
     renderPage(store);
     await user.click(screen.getByRole("button", { name: "新建提示词" }));
     const dialog = screen.getByRole("dialog", { name: "新建提示词" });
+    expect(within(dialog).getByLabelText("提示词正文")).toBeValid();
+    expect(within(dialog).getByText("输入正文后自动保存")).toBeVisible();
     await user.type(within(dialog).getByLabelText("提示词标题"), "代码审查");
+    expect(within(dialog).getByText("正文为空，暂未保存")).toBeVisible();
     await user.type(within(dialog).getByLabelText("提示词正文"), "Review this change.");
     window.dispatchEvent(new Event("blur"));
     await waitFor(() => expect(store.createPrompt).toHaveBeenCalledWith(expect.objectContaining({

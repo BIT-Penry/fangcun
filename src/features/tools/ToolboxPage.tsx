@@ -1,7 +1,7 @@
 import { isWindows } from "../../shared/platform";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Globe2, Pin, Search, X } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FeatureGuide } from "../guide/Guide";
 import { useSessionState } from "../../shared/useSessionState";
 import { CATEGORIES, matchesTool, TOOLS, type ToolId } from "./toolCatalog";
@@ -12,11 +12,22 @@ const filters = ["全部工具", ...CATEGORIES];
 
 export function ToolboxPage() {
   const navigate = useNavigate();
-  const [category, setCategory] = useSessionState("fangcun:tools:category", filters[0]);
-  const [query, setQuery] = useSessionState("fangcun:tools:search", "");
+  const showAllPins = useLocation().hash === "#pinned";
+  const [savedCategory, setCategory] = useSessionState("fangcun:tools:category", filters[0]);
+  const [savedQuery, setQuery] = useSessionState("fangcun:tools:search", "");
+  // A home shortcut must reveal every pin without erasing the last toolbox search.
+  const category = showAllPins ? filters[0] : savedCategory;
+  const query = showAllPins ? "" : savedQuery;
+  const applyFilters = (group: string, text: string) => {
+    setCategory(group);
+    setQuery(text);
+    if (showAllPins) navigate("/tools", { replace: true });
+  };
   const [pins, setPins] = useState(readPins);
   const [notice, setNotice] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const toolbox = useRef<HTMLElement>(null);
+  const restorePin = useRef<ToolId | null>(null);
   const filter = filters.includes(category) ? category : filters[0];
   const search = typeof query === "string" ? query.trim().toLowerCase() : "";
   const matches = TOOLS.filter((tool) => (filter === filters[0] || tool.group === filter)
@@ -37,7 +48,15 @@ export function ToolboxPage() {
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
 
-  const togglePin = (id: ToolId) => {
+  useLayoutEffect(() => {
+    const id = restorePin.current;
+    if (!id) return;
+    restorePin.current = null;
+    toolbox.current?.querySelector<HTMLButtonElement>(`[data-tool="${id}"] > button`)?.focus();
+  }, [pins]);
+
+  const togglePin = (id: ToolId, keyboard: boolean) => {
+    if (keyboard) restorePin.current = id;
     const next = pins.includes(id) ? pins.filter((key) => key !== id) : [...pins, id];
     setPins(next);
     try {
@@ -67,7 +86,7 @@ export function ToolboxPage() {
           </div>
         </Link>
         <button type="button" title={isPinned ? "取消置顶" : "置顶工具"}
-          aria-label={`${isPinned ? "取消置顶" : "置顶"}${tool.name}`} aria-pressed={isPinned} onClick={() => togglePin(tool.id)}>
+          aria-label={`${isPinned ? "取消置顶" : "置顶"}${tool.name}`} aria-pressed={isPinned} onClick={event => togglePin(tool.id, event.detail === 0)}>
           <Pin size={15} fill={isPinned ? "currentColor" : "none"} aria-hidden="true" />
         </button>
       </article>
@@ -75,27 +94,27 @@ export function ToolboxPage() {
   };
 
   return (
-    <section className="toolbox-page">
+    <section className="toolbox-page" ref={toolbox}>
       <header className="bookmarks-header">
         <h1>工具箱</h1>
         <div className="tool-search" data-tour="tool-search">
           <Search size={16} aria-hidden="true" />
           <input ref={input} type="search" aria-label="搜索工具" placeholder="搜索工具" value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => applyFilters(filter, event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === "Enter" && search && matches.length === 1) {
                 event.preventDefault();
                 navigate(`/tools/${matches[0].id}`);
               }
-              if (event.key === "Escape") { event.preventDefault(); setQuery(""); }
+              if (event.key === "Escape" && query) { event.preventDefault(); applyFilters(filter, ""); }
             }} />
-          {query ? <button type="button" aria-label="清空搜索" onClick={() => { setQuery(""); input.current?.focus(); }}><X size={15} /></button> : <kbd>/</kbd>}
+          {query ? <button type="button" aria-label="清空搜索" onClick={() => { applyFilters(filter, ""); input.current?.focus(); }}><X size={15} /></button> : <kbd>/</kbd>}
         </div>
       </header>
       <div className="tool-filters" data-tour="tool-categories" role="group" aria-label="工具分类">
         {filters.map((item) => <button key={item} type="button" aria-pressed={filter === item}
-          onClick={() => setCategory(item)}>{item}</button>)}
+          onClick={() => applyFilters(item, query)}>{item}</button>)}
         <span role="status">{search && matches.length === 1 ? "回车打开" : `${matches.length} 项工具`}</span>
       </div>
       <FeatureGuide name="tools" />
@@ -114,7 +133,7 @@ export function ToolboxPage() {
         <Search size={24} aria-hidden="true" />
         <h2>没有匹配的工具</h2>
         <button type="button" className="button-secondary" onClick={() => {
-          setQuery(""); setCategory(filters[0]); input.current?.focus();
+          applyFilters(filters[0], ""); input.current?.focus();
         }}>查看全部工具</button>
       </div>}
     </section>

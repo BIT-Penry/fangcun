@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 
 // AppKit's Quit menu and Dock call terminate: directly. The Tauri event loop
@@ -39,10 +40,32 @@ bool fangcun_confirm_close(bool saving, bool quit) {
         if (@available(macOS 11.0, *)) discard.hasDestructiveAction = YES;
         discard.keyEquivalent = @"";
     }
-    // Both Escape and the default action keep the editor open.
-    keep.keyEquivalent = @"\033";
+    // NSAlert gives its default button Return. Giving the same button Escape
+    // as its key equivalent does not reliably handle both shortcuts.
+    keep.keyEquivalent = @"\r";
     keep.keyEquivalentModifierMask = 0;
-    alert.window.defaultButtonCell = (NSButtonCell *)keep.cell;
-    NSModalResponse result = [alert runModal];
-    return !saving && result == NSAlertSecondButtonReturn;
+    NSWindow *panel = alert.window;
+    panel.defaultButtonCell = (NSButtonCell *)keep.cell;
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+        handler:^NSEvent *(NSEvent *event) {
+            if (NSApp.modalWindow != panel || (event.window ?: NSApp.keyWindow) != panel) {
+                return event;
+            }
+            NSEventModifierFlags modifiers = event.modifierFlags &
+                (NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                 NSEventModifierFlagControl | NSEventModifierFlagShift);
+            if ((modifiers == 0 && event.keyCode == kVK_Escape) ||
+                (modifiers == NSEventModifierFlagCommand &&
+                 [event.charactersIgnoringModifiers isEqualToString:@"."])) {
+                [NSApp stopModalWithCode:NSAlertFirstButtonReturn];
+                return nil;
+            }
+            return event;
+        }];
+    @try {
+        NSModalResponse result = [alert runModal];
+        return !saving && result == NSAlertSecondButtonReturn;
+    } @finally {
+        if (monitor) [NSEvent removeMonitor:monitor];
+    }
 }

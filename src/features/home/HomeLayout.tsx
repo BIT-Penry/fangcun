@@ -83,6 +83,8 @@ export function PinnedTools() {
         <img width={26} height={26} alt="" src={"/tool-art/" + id + ".svg"} />{tool.name}
       </Link>;
     })}
-    <Link to="/tools">工具箱<ChevronRight size={14} aria-hidden="true" /></Link>
+    <Link to="/tools#pinned">
+      {pins.length > 4 ? `全部置顶（${pins.length}）` : "工具箱"}<ChevronRight size={14} aria-hidden="true" />
+    </Link>
   </nav>;
 }
