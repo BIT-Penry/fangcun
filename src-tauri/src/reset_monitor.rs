@@ -206,7 +206,8 @@ fn notify(app: &AppHandle, fresh: Vec<ResetEvent>) -> Result<(), String> {
         } else {
             fresh.iter().map(summary).collect::<Vec<_>>().join("、")
         };
-        if crate::reset_popup::show(app, &title, &body).is_ok() {
+        let event = (fresh.len() == 1).then(|| format!("{}:{}", first.tool, first.id));
+        if crate::reset_popup::show(app, &title, &body, event.as_deref()).is_ok() {
             return Ok(());
         }
     }
@@ -338,6 +339,7 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
             app,
             "额度重置提醒 · 测试",
             "方寸在后台运行时，新公告会显示在这里。",
+            None,
         ),
     }
 }

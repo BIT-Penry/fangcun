@@ -49,6 +49,115 @@ it("does not send a Chinese title as a chat request when Chinese is selected", a
 });
 
 describe("TranslationPage", () => {
+  it.each([false, true])("keeps the original when replacing or clearing is declined (popup=%s)", async (popup) => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText: async () => "replacement" } });
+    try {
+      renderPage(popup);
+      await screen.findByText("DeepSeek · test-model");
+      const field = screen.getByLabelText("原文");
+      fireEvent.change(field, { target: { value: "original draft" } });
+      const paste = screen.getByRole("button", { name: "粘贴" });
+      await act(async () => { fireEvent.click(paste); });
+      expect(ask).toHaveBeenCalledOnce();
+      expect(field).toHaveValue("original draft");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "一键清空" })); });
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(field).toHaveValue("original draft");
+      expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
+      fireEvent.click(paste);
+      await screen.findByDisplayValue("replacement");
+      expect(ask).toHaveBeenCalledTimes(3);
+      expect(startTranslation).not.toHaveBeenCalled();
+    } finally { ask.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
+  it("replaces only selected text on confirmed paste", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText: async () => "new" } });
+    try {
+      renderPage();
+      await screen.findByText("DeepSeek · test-model");
+      const field = screen.getByLabelText("原文") as HTMLTextAreaElement;
+      fireEvent.change(field, { target: { value: "a previous draft" } });
+      field.setSelectionRange(2, 10);
+      fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+      await screen.findByDisplayValue("a new draft");
+      expect(ask).toHaveBeenCalledWith(expect.stringContaining("选中的文字"));
+      expect(startTranslation).not.toHaveBeenCalled();
+    } finally { ask.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
+  it("ignores confirmation of a paste after further editing", async () => {
+    let accept!: (value: boolean) => void;
+    const ask = vi.spyOn(window, "confirm").mockImplementation(() =>
+      new Promise<boolean>((done) => { accept = done; }) as unknown as boolean);
+    vi.stubGlobal("navigator", { platform: "MacIntel", clipboard: { readText: async () => "replacement" } });
+    try {
+      renderPage();
+      await screen.findByText("DeepSeek · test-model");
+      const field = screen.getByLabelText("原文");
+      fireEvent.change(field, { target: { value: "first draft" } });
+      fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+      await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+      fireEvent.change(field, { target: { value: "newer draft" } });
+      await act(async () => accept(true));
+      expect(field).toHaveValue("newer draft");
+      expect(startTranslation).not.toHaveBeenCalled();
+    } finally { ask.mockRestore(); vi.unstubAllGlobals(); }
+  });
+
+  it.each([false, true])("restores unsent text after screenshot translation, including mixed clipboard data (popup=%s)", async (popup) => {
+    vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("截图译文"), cancel: vi.fn() });
+    renderPage(popup);
+    await screen.findByText("DeepSeek · test-model");
+    const field = screen.getByLabelText("原文") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "private draft" } });
+    field.setSelectionRange(2, 6);
+    const file = new File(["image"], "test.png", { type: "image/png" });
+    if (popup) {
+      fireEvent.paste(field, { clipboardData: {
+        items: [{ type: "text/plain" }, { type: "image/png", getAsFile: () => file }],
+        getData: () => "should not be sent with screenshot",
+      } });
+    } else {
+      fireEvent.change(screen.getByLabelText("上传翻译截图"), { target: { files: [file] } });
+    }
+    await screen.findByAltText("待翻译截图");
+    expect(startTranslation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await screen.findByText("截图译文");
+    expect(startTranslation).toHaveBeenCalledWith("", "zh", expect.any(Function), expect.stringMatching(/^data:image\/png;base64,/));
+    expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "移除截图，改用文本" }));
+    expect(screen.getByLabelText("原文")).toHaveValue("private draft");
+    expect(screen.queryByText("截图译文")).toBeNull();
+    expect(document.querySelector("[data-unsaved=true]")).not.toBeNull();
+    expect(startTranslation).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the text behind a screenshot when clearing or swapping is declined", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      vi.mocked(startTranslation).mockReturnValue({ result: Promise.resolve("截图译文"), cancel: vi.fn() });
+      renderPage();
+      await screen.findByText("DeepSeek · test-model");
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "draft" } });
+      fireEvent.change(screen.getByLabelText("上传翻译截图"), {
+        target: { files: [new File(["image"], "test.png", { type: "image/png" })] },
+      });
+      await screen.findByAltText("待翻译截图");
+      fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+      await screen.findByText("截图译文");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "一键清空" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "填入原文" })); });
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(ask).toHaveBeenCalledWith(expect.stringContaining("截图和暂存的原文"));
+      fireEvent.click(screen.getByRole("button", { name: "移除截图，改用文本" }));
+      expect(screen.getByLabelText("原文")).toHaveValue("draft");
+    } finally { ask.mockRestore(); }
+  });
+
   it("keeps newer typing when a clipboard read returns late", async () => {
     let resolve!: (text: string) => void;
     const read = new Promise<string>((done) => { resolve = done; });
@@ -179,7 +288,11 @@ describe("TranslationPage", () => {
     await screen.findByText("DeepSeek · test-model");
     fireEvent.change(screen.getByLabelText("原文"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
-    fireEvent.click(screen.getByRole("button", { name: "一键清空" }));
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "一键清空" })); });
+      expect(ask).toHaveBeenCalledOnce();
+    } finally { ask.mockRestore(); }
     await act(async () => finish("旧译文"));
     expect(cancel).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("原文")).toHaveValue("");

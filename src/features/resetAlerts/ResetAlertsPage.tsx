@@ -3,19 +3,18 @@ import {
   Megaphone, RefreshCw, SlidersHorizontal, Ticket, X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { openExternalUrl } from "../../shared/openExternal";
 import { ToolPage } from "../tools/ToolPage";
 import {
-  dateLabel, forecast, forecastBound, kind, PlatformMark, platforms, tools, useResetAlerts, type ResetEvent,
+  dateLabel, forecast, forecastBound, keyOf, kind, PlatformMark, platforms, tools, useResetAlerts, type ResetEvent,
 } from "./ResetAlerts";
 
 const source = "https://airesetalert.com/";
-const keyOf = (item: ResetEvent) => item.tool + ":" + item.id;
 
 function ReminderSettings({ close }: { close: () => void }) {
-  const { state: { enabled, muted, storageError }, run } = useResetAlerts();
+  const { state: { enabled, muted, storageError }, run, configuring, configError } = useResetAlerts();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -28,7 +27,7 @@ function ReminderSettings({ close }: { close: () => void }) {
       <button className="icon-button" aria-label="关闭设置" onClick={close}><X size={18} /></button>
     </header>
     <label>自动检查
-      <button role="switch" className="selection-switch" aria-checked={enabled} aria-label="自动检查"
+      <button role="switch" className="selection-switch" aria-checked={enabled} aria-label="自动检查" aria-disabled={configuring}
         onClick={() => run({ action: "configure", enabled: !enabled, muted })} />
     </label>
     <p>方寸运行时每 5 分钟从 AI 哨兵获取公开公告，不读取个人账户。首次同步只载入记录。</p>
@@ -38,12 +37,14 @@ function ReminderSettings({ close }: { close: () => void }) {
       return <label key={tool}>
         <PlatformMark tool={tool} />{platforms[tool]}{tool === "antigravity" && <small>Antigravity</small>}
         <button className="selection-switch" role="switch" aria-label={platforms[tool] + " 弹窗"}
-          disabled={!enabled} aria-checked={active}
+          disabled={!enabled} aria-disabled={configuring || !enabled} aria-checked={active}
           onClick={() => run({ action: "configure", enabled, muted: active ? [...muted, tool] : muted.filter(value => value !== tool) })} />
       </label>;
     })}
-    <p>{enabled ? "新公告会在方寸内弹出。切到其他应用时，桌面浮窗会显示 15 秒。" : "自动检查和弹窗已暂停。你仍可手动刷新公告。"}</p>
-    {storageError && <p role="alert">{storageError}</p>}
+    <p role="status">{configuring ? "正在保存提醒设置…" : !enabled ? "自动检查和弹窗已暂停。你仍可手动刷新公告。"
+      : muted.length === tools.length ? "所有平台已静音。方寸仅同步最新公告，不再弹窗。"
+      : "已开启弹窗的平台有新公告时会在方寸内提醒。切到其他应用时，桌面浮窗会显示 15 秒。"}</p>
+    {(configError || storageError) && <p role="alert">{configError || storageError}</p>}
     <footer><button className="button-primary" onClick={close}>完成</button></footer>
   </dialog>;
 }
@@ -105,10 +106,11 @@ function EventDetail({ item, open }: { item: ResetEvent; open: (url: string) => 
 }
 
 export function ResetAlertsPage() {
-  const { state, run, test } = useResetAlerts();
+  const { state, run, test, configuring, configError } = useResetAlerts();
   const { checkedAt, enabled, muted, busy, error, storageError, events } = state;
   const { preference } = useBrowserPreference();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const platform = tools.find(tool => tool === params.get("tool"));
   const requested = params.get("type");
   const type = requested === "usage_reset" || requested === "reset_card" ? requested : "";
@@ -125,7 +127,12 @@ export function ResetAlertsPage() {
   const list = useRef<HTMLDivElement>(null);
   const filtered = events.filter(item => (!platform || item.tool === platform) && (!type || item.type === type));
   const scheduled = filtered.filter(item => item.stage === "scheduled").length;
-  const selected = filtered.find(item => keyOf(item) === selection) ?? filtered[0];
+  const requestedEvent = platform && params.get("event") ? platform + ":" + params.get("event") : "";
+  const selectedIndex = Math.max(0, filtered.findIndex(item => keyOf(item) === (selection || requestedEvent)));
+  const selected = filtered[selectedIndex];
+  // Keep the selected keyed row mounted if a newer announcement pushes it
+  // across the page boundary while the user is navigating by keyboard.
+  const visible = Math.max(limit, (Math.floor(selectedIndex / 24) + 1) * 24);
   const nextFocus = useRef<number | null>(null);
   useLayoutEffect(() => {
     const index = nextFocus.current;
@@ -145,7 +152,13 @@ export function ResetAlertsPage() {
     setLimit(24);
     if (list.current) list.current.scrollTop = 0;
     setLinkError(false);
-  }, [params]);
+  }, [location.key]);
+  useLayoutEffect(() => {
+    const row = list.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (row && ((requestedEvent && !selection) || row === document.activeElement)) {
+      row.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [requestedEvent, selectedIndex, selection, events]);
   const last = checkedAt ? "上次同步 " + dateLabel(checkedAt * 1000) : "尚未同步";
   const automatic = enabled ? (muted.length === tools.length ? "所有平台已静音" : "每 5 分钟自动检查") : "自动检查已关闭";
   return <ToolPage id="reset-alerts" note={firstUse ? "跟踪 Codex、Gemini 和 Claude Code 的公开公告" : automatic + " · " + last} actions={
@@ -159,6 +172,7 @@ export function ResetAlertsPage() {
   }>
     {error && <p className="reset-error" role="alert">{error}{events.length ? "，当前显示本机缓存。" : ""}</p>}
     {storageError && <p className="reset-error" role="alert">{storageError}</p>}
+    {!settings && configError && <p className="reset-error" role="alert">{configError}</p>}
     {linkError && <p className="reset-error" role="alert">无法打开公告来源，请检查浏览器设置</p>}
     {!events.length ? <section className="reset-intro">
       <div>{tools.map(tool => <PlatformMark key={tool} tool={tool} />)}</div>
@@ -167,7 +181,7 @@ export function ResetAlertsPage() {
       <p>新公告会在方寸内弹出，切到其他应用时显示桌面浮窗。</p>
       {firstUse && <div>
         <button className="button-secondary" disabled={busy} onClick={() => run({ action: "refresh" })}>仅检查一次</button>
-        <button className="button-primary" disabled={busy} onClick={() => run({ action: "configure", enabled: true, muted })}>开启自动检查</button>
+        <button className="button-primary" disabled={busy || configuring} onClick={() => run({ action: "configure", enabled: true, muted })}>{configuring ? "正在保存…" : "开启自动检查"}</button>
       </div>}
       <button className="reset-link" onClick={() => open(source)}>查看 AI 哨兵<ExternalLink size={14} /></button>
     </section> : <section className="reset-workspace" aria-label="公告记录">
@@ -185,7 +199,7 @@ export function ResetAlertsPage() {
       </header>
       {selected ? <div className="reset-columns">
         <div className="reset-list" ref={list} role="group" aria-label="选择公告" aria-description="上下方向键切换记录">
-          {filtered.slice(0, limit).map(item => {
+          {filtered.slice(0, visible).map(item => {
             const active = selected === item;
             const date = item.completedAt ?? item.announcedAt;
             return <button key={keyOf(item)} aria-pressed={active}
@@ -208,7 +222,7 @@ export function ResetAlertsPage() {
               {active ? <Check size={15} /> : <ChevronRight size={15} />}
             </button>;
           })}
-          {filtered.length > limit && <button className="reset-link" onClick={() => { nextFocus.current = limit; setLimit(limit + 24); }}>查看更多<ChevronDown size={14} /></button>}
+          {filtered.length > visible && <button className="reset-link" onClick={() => { nextFocus.current = visible; setLimit(visible + 24); }}>查看更多<ChevronDown size={14} /></button>}
         </div>
         <EventDetail key={keyOf(selected)} item={selected} open={open} />
       </div> : <div className="reset-intro">

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Asterisk, ChevronRight, Sparkle, SquareTerminal } from "lucide-react";
+import { Asterisk, BellOff, ChevronRight, Sparkle, SquareTerminal } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "./resetAlerts.css";
@@ -9,6 +9,12 @@ export const platforms = { codex: "Codex", antigravity: "Gemini", "claude-code":
 export type Platform = keyof typeof platforms;
 export const tools = Object.keys(platforms) as Platform[];
 const path = "/tools/reset-alerts";
+
+export const keyOf = (item: ResetEvent) => item.tool + ":" + item.id;
+
+function noticePath(item?: ResetEvent) {
+  return item ? platformPath(item.tool) + "&event=" + encodeURIComponent(item.id) : path;
+}
 
 export interface ResetEvent {
   id: string;
@@ -37,6 +43,7 @@ type Request = { action: "start" | "refresh" | "testDesktop" } | ({ action: "con
 const initial: Status = { events: [], busy: false, checkedAt: 0, enabled: false, muted: [], error: null, storageError: null };
 const Context = createContext<{
   state: Status; run: (request: Request) => void; test: () => void;
+  configuring: boolean; configError: string;
 } | null>(null);
 
 export function useResetAlerts() {
@@ -59,7 +66,8 @@ export function dateLabel(value: string | number, withTime = true) {
 }
 
 export function forecast(item: ResetEvent, compact = false) {
-  if (item.stage !== "scheduled" || !item.forecastAt) return "";
+  if (item.stage !== "scheduled") return "";
+  if (!item.forecastAt) return "时间待定";
   if (Date.parse(item.forecastAt) < Date.now()) return compact ? "待确认" : "预计时间已过，待确认";
   return (compact ? "" : "预计 ") + dateLabel(item.forecastAt) + forecastBound(item);
 }
@@ -68,17 +76,39 @@ export function forecastBound(item: ResetEvent) {
   return item.forecastBound === "before" ? " 前" : item.forecastBound === "after" ? " 后" : "";
 }
 
-const editing = '[data-unsaved="true"], [role="dialog"], dialog[open]';
+const editing = '[data-unsaved="true"], [data-save-pending="true"], [role="dialog"], dialog[open]';
+
+function audible(items: ResetEvent[], state: Preferences) {
+  return state.enabled ? items.filter(item => !state.muted.includes(item.tool)) : [];
+}
 
 export function ResetAlerts({ children }: { children: ReactNode }) {
   const [state, setState] = useState(initial);
   const [pending, setPending] = useState<ResetEvent[] | null>(null);
-  const [openRequested, setOpenRequested] = useState(false);
+  const [openRequested, setOpenRequested] = useState<{ key?: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [configError, setConfigError] = useState("");
+  const [configuring, setConfiguring] = useState(false);
+  const saving = useRef<Preferences | null>(null);
+  const latestPreferences = useRef<Preferences>(initial);
   const navigate = useNavigate();
 
   const run = useCallback((request: Request) => {
+    if (request.action === "configure") {
+      // Each write contains all switches. Do not send a second snapshot based
+      // on the previous settings, even if two clicks land in the same render.
+      if (saving.current) return;
+      saving.current = request;
+      setConfiguring(true);
+      setConfigError("");
+    }
     void invoke("reset_alerts", { request }).catch((error) => {
+      if (request.action === "configure" && saving.current === request) {
+        saving.current = null;
+        setConfiguring(false);
+        setConfigError(typeof error === "string" ? error : "提醒设置未保存，请重试");
+        return;
+      }
       setState(old => ({ ...old, error: typeof error === "string" ? error : "无法连接方寸的提醒服务" }));
     });
   }, []);
@@ -90,11 +120,26 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
     async function start() {
       const target = { target: "main" };
       const registrations = [
-        listen<Status>("reset-alerts-status", ({ payload }) => setState(payload), target),
-        listen<ResetEvent[]>("reset-alerts-notice", ({ payload }) => {
-          setPending(old => [...(old ?? []), ...payload]);
+        listen<Status>("reset-alerts-status", ({ payload }) => {
+          const sent = saving.current;
+          if (sent && sent.enabled === payload.enabled && sent.muted.length === payload.muted.length
+            && sent.muted.every(tool => payload.muted.includes(tool))) {
+            saving.current = null;
+            setConfiguring(false);
+          }
+          latestPreferences.current = payload;
+          setState(payload);
+          setPending(old => {
+            if (!old?.length) return old;
+            const remaining = audible(old, payload);
+            return remaining.length ? remaining : null;
+          });
         }, target),
-        listen("reset-alerts-open", () => setOpenRequested(true), target),
+        listen<ResetEvent[]>("reset-alerts-notice", ({ payload }) => {
+          const incoming = audible(payload, latestPreferences.current);
+          if (incoming.length) setPending(old => [...(old ?? []), ...incoming]);
+        }, target),
+        listen<string | null>("reset-alerts-open", ({ payload }) => setOpenRequested({ key: payload || undefined }), target),
         listen<string>("reset-alerts-hint", ({ payload }) => setNotice(payload), target),
         listen("reset-alerts-test-visible", () => setNotice("测试浮窗已显示，15 秒后自动关闭"), target),
       ];
@@ -113,13 +158,15 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!openRequested) return;
-    setOpenRequested(false);
+    setOpenRequested(null);
     if (!document.querySelector(editing)) {
-      navigate(path);
+      const item = state.events.find(event => keyOf(event) === openRequested.key);
+      navigate(noticePath(item));
+      if (openRequested.key && !item) setNotice("该公告已不在记录中，已打开全部公告");
     } else {
       setNotice("请先保存或关闭当前内容，再到工具箱查看额度重置提醒");
     }
-  }, [openRequested, navigate]);
+  }, [openRequested, navigate, state.events]);
 
   useEffect(() => {
     if (!notice) return;
@@ -127,9 +174,9 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  return <Context.Provider value={{ state, run, test: () => setPending([]) }}>
+  return <Context.Provider value={{ state, run, configuring, configError, test: () => setPending([]) }}>
     {children}
-    {pending && <ResetDialog items={pending} close={() => setPending(null)} />}
+    {pending && !configuring && <ResetDialog items={pending} close={() => setPending(null)} />}
     {notice && <div className="app-notice" role="status">{notice}</div>}
   </Context.Provider>;
 }
@@ -149,7 +196,7 @@ function ResetDialog({ items, close }: { items: ResetEvent[]; close: () => void 
       observer.disconnect();
       dialog.showModal();
     }
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-unsaved", "open", "role"] });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-unsaved", "data-save-pending", "open", "role"] });
     show();
     return () => { observer.disconnect(); dialog.close(); };
   }, []);
@@ -165,7 +212,10 @@ function ResetDialog({ items, close }: { items: ResetEvent[]; close: () => void 
     <footer>
       <button className="button-secondary" onClick={close}>知道了</button>
       {test ? <button className="button-primary" onClick={() => { close(); run({ action: "testDesktop" }); }}>测试桌面浮窗</button>
-        : <button className="button-primary" onClick={() => { close(); navigate(items.length === 1 ? platformPath(items[0].tool) : path); }}>查看记录</button>}
+        : <button className="button-primary" onClick={() => {
+          close();
+          navigate(noticePath(items.length === 1 ? items[0] : undefined));
+        }}>查看记录</button>}
     </footer>
   </dialog>;
 }
@@ -182,23 +232,37 @@ function platformPath(tool: Platform) {
 }
 
 export function HomeResetSummary() {
-  const { events, checkedAt, busy, error, enabled, storageError } = useContext(Context)?.state ?? initial;
+  const { events, checkedAt, busy, error, enabled, muted, storageError } = useContext(Context)?.state ?? initial;
   const status = error || storageError ? (events.length ? "仅缓存" : "检查失败")
-    : !enabled ? (checkedAt ? "已暂停" : "设置提醒") : !checkedAt ? (busy ? "检查中…" : "待检查") : "";
+    : !enabled ? (checkedAt ? "已暂停" : "设置提醒")
+    : !checkedAt ? (busy ? "检查中…" : "待检查")
+    : muted.length === tools.length ? "仅同步 · 全部静音"
+    : muted.length ? `${muted.length} 个平台已静音` : "自动检查已开启";
   return <section className="reset-home" aria-label="额度重置动态">
     <Link to={path}>
       <img src="/tool-art/reset-alerts.svg" width={32} height={32} alt="" />
-      <span><strong>额度重置提醒<ChevronRight size={14} /></strong>{status && <small>{status}</small>}</span>
+      <span><strong>额度重置提醒<ChevronRight size={14} /></strong><small>{status}</small></span>
     </Link>
     {tools.map(tool => {
       const item = events.find(event => event.tool === tool);
       const expected = item && forecast(item, true);
+      const silent = enabled && muted.includes(tool);
+      const hint = item ? [item.scope, forecast(item)] : ["查看" + platforms[tool] + "公告"];
       return <Link key={tool} to={platformPath(tool)}
-        title={item ? [item.scope, forecast(item)].filter(Boolean).join(" · ") : "查看" + platforms[tool] + "公告"}>
+        title={[silent && "弹窗已静音", ...hint].filter(Boolean).join(" · ")}>
         <PlatformMark tool={tool} />
-        <span><strong>{platforms[tool]}</strong>
+        <span>
+          <strong>
+            {platforms[tool]}
+            {silent && <>
+              <BellOff className="reset-muted" size={14} aria-hidden="true" />
+              <span className="sr-only">弹窗已静音</span>
+            </>}
+          </strong>
           {item && <small className={item.stage === "scheduled" ? "reset-upcoming" : undefined}>
-            {kind(item)} {expected || <time dateTime={item.completedAt ?? item.announcedAt}>{dateLabel(item.completedAt ?? item.announcedAt, false)}</time>}
+            <span>{kind(item)}</span>{" "}
+            {expected ? <span>{expected}</span>
+              : <time dateTime={item.completedAt ?? item.announcedAt}>{dateLabel(item.completedAt ?? item.announcedAt, false)}</time>}
           </small>}
         </span>
       </Link>;

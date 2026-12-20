@@ -386,6 +386,8 @@ describe("BookmarksPage", () => {
   it("renames a folder from the folder context menu", async () => {
     const user = userEvent.setup();
     const repository = createStore();
+    let fail!: (error: Error) => void;
+    vi.mocked(repository.renameFolder).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     renderPage(repository);
 
     await screen.findByRole("heading", { name: "PyTorch 文档" });
@@ -397,12 +399,54 @@ describe("BookmarksPage", () => {
     const renameDialog = screen.getByRole("dialog", { name: "重命名文件夹 研究资料" });
     const nameInput = within(renameDialog).getByRole("textbox");
     expect(nameInput).toHaveValue("研究资料");
+    expect(renameDialog).not.toHaveAttribute("data-unsaved");
     await user.clear(nameInput);
     await user.type(nameInput, "学习资料");
+    expect(renameDialog).toHaveAttribute("data-unsaved", "true");
+    fireEvent.blur(window);
+    fireEvent.resize(window);
+    fireEvent.scroll(window);
+    expect(nameInput).toBeInTheDocument();
+    await user.click(within(renameDialog).getByRole("button", { name: "保存名称" }));
+    expect(renameDialog).toHaveAttribute("data-save-pending", "true");
+    expect(nameInput).toBeDisabled();
+    expect(within(renameDialog).getByRole("button", { name: "取消" })).toBeDisabled();
+    fireEvent(renameDialog, new Event("cancel", { cancelable: true }));
+    expect(renameDialog).toBeInTheDocument();
+    fail(new Error("保存失败"));
+    expect(await within(renameDialog).findByRole("alert")).toHaveTextContent("保存失败");
+    expect(renameDialog).not.toHaveAttribute("data-save-pending");
+    expect(nameInput).toBeEnabled();
+    expect(nameInput).toHaveValue("学习资料");
     await user.click(within(renameDialog).getByRole("button", { name: "保存名称" }));
 
     await waitFor(() => expect(repository.renameFolder).toHaveBeenCalledWith("folder-1", "学习资料"));
+    expect(repository.renameFolder).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("dialog", { name: "重命名文件夹 研究资料" })).not.toBeInTheDocument();
+  });
+
+  it("asks before discarding a new folder name", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      const user = userEvent.setup();
+      const repository = createStore();
+      renderPage(repository);
+      await screen.findByRole("heading", { name: savedBookmark.title });
+      await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+      fireEvent.contextMenu(screen.getByRole("button", { name: "查看文件夹 研究资料" }));
+      await user.click(screen.getByRole("menuitem", { name: "新建子文件夹…" }));
+      const dialog = screen.getByRole("dialog", { name: "在 研究资料 中新建文件夹" });
+      const input = within(dialog).getByRole("textbox");
+      await user.type(input, "论文资料");
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      expect(input).toHaveValue("论文资料");
+      await user.click(within(dialog).getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(repository.createFolder).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it("opens the existing safe delete flow from the folder context menu", async () => {

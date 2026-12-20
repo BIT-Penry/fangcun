@@ -156,6 +156,17 @@ it("keeps the editor on a desktop click, and navigates when free", async () => {
   expect(screen.getByRole("heading", { name: "额度重置提醒" })).toBeVisible();
 });
 
+it("桌面浮窗按公告定位，同一条再次点击也能从别的详情切回", async () => {
+  const user = await start();
+  emit("open", "codex:2");
+  const detail = screen.getByRole("article", { name: "公告详情" });
+  expect(detail).toHaveTextContent("上一次 Codex 重置");
+  await user.click(screen.getByRole("button", { name: /重置预告/ }));
+  expect(screen.getByRole("article")).toHaveTextContent("预计重置");
+  emit("open", "codex:2");
+  expect(screen.getByRole("article")).toHaveTextContent("上一次 Codex 重置");
+});
+
 it("connects both desktop controls to the dedicated window command", () => {
   render(<DesktopNotice />);
   fireEvent.click(screen.getByText("查看"));
@@ -188,4 +199,63 @@ it("翻页后首条新记录获得焦点，可继续用方向键浏览，并统�
   expect(screen.getByRole("button", { name: /第26条/ })).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Gemini" }));
   expect(screen.getByText("共 0 条公告")).toBeVisible();
+});
+
+it("配置确认前不接受旧状态的第二个开关请求，失败仍能重试", async () => {
+  const user = await start();
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  await user.click(screen.getByRole("button", { name: "提醒设置" }));
+  const toggle = screen.getByRole("switch", { name: "自动检查" });
+  const codex = screen.getByRole("switch", { name: "Codex 弹窗" });
+  let reject!: (reason: string) => void;
+  vi.mocked(invoke).mockClear().mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  await user.click(toggle);
+  expect(toggle).toHaveFocus();
+  await user.click(codex);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("正在保存提醒设置…")).toBeVisible();
+  await act(async () => reject("无法写入设置"));
+  expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("无法写入设置");
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  await user.click(toggle);
+  emit("status", { ...status, enabled: false });
+  expect(codex).toBeDisabled();
+});
+
+it("用户静音后不弹出积压的该平台公告，全部静音后只同步", async () => {
+  const user = await start();
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  await user.click(screen.getByRole("button", { name: "提醒设置" }));
+  emit("notice", [done]);
+  await user.click(screen.getByRole("switch", { name: "Codex 弹窗" }));
+  emit("status", { ...status, muted: ["codex"] });
+  emit("status", { ...status, muted: ["codex", "antigravity", "claude-code"] });
+  expect(within(screen.getByRole("dialog")).getByText(/仅同步/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  emit("notice", [done]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("新公告插入首页后第24条仍可由键盘继续浏览", async () => {
+  const user = await start();
+  const events = Array.from({ length: 29 }, (_, i) => ({ ...done, id: String(i + 1), occasion: "第" + (i + 1) + "条" }));
+  emit("status", { ...status, events });
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  const current = screen.getByRole("button", { name: /第24条/ });
+  await user.click(current);
+  emit("status", { ...status, events: [{ ...scheduled, id: "new" }, ...events] });
+  expect(current).toHaveFocus();
+  expect(current.tabIndex).toBe(0);
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("button", { name: /第25条/ })).toHaveFocus();
+});
+
+it("从单条提醒进入对应平台的具体公告，包括第二页", async () => {
+  const user = await start();
+  const events = Array.from({ length: 32 }, (_, i) => ({ ...done, id: "event/" + i, occasion: "合成公告" + i }));
+  emit("status", { ...status, events });
+  emit("notice", [events[30]]);
+  await user.click(await screen.findByRole("button", { name: "查看记录" }));
+  expect(screen.getByRole("article", { name: "公告详情" })).toHaveTextContent("合成公告30");
+  expect(screen.getByRole("button", { name: /合成公告30/ })).toHaveAttribute("aria-pressed", "true");
 });

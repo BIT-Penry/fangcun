@@ -61,14 +61,26 @@ describe("dictionary workflow", () => {
   it("opens a card, renames it in a dialog and keeps a failed rename editable", async () => {
     const books = [{ id: "research", name: "科研" }];
     select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books") ? [...books] : []);
-    execute.mockRejectedValueOnce(new Error("保存失败"));
+    let fail!: (error: Error) => void;
+    execute.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     show(true);
     fireEvent.click(await screen.findByRole("button", { name: /科研/ }));
     fireEvent.click(screen.getByRole("button", { name: "重命名" }));
-    expect(screen.getByRole("dialog")).toHaveAccessibleName("重命名单词本");
+    const dialog = screen.getByRole("dialog", { name: "重命名单词本" });
+    expect(dialog).not.toHaveAttribute("data-unsaved");
     fireEvent.change(screen.getByLabelText("单词本名称"), { target: { value: "论文词汇" } });
+    expect(dialog).toHaveAttribute("data-unsaved", "true");
     fireEvent.click(screen.getByRole("button", { name: "保存名称" }));
-    await screen.findByText("Error: 保存失败");
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(dialog).toHaveAttribute("data-save-pending", "true");
+    expect(screen.getByLabelText("单词本名称")).toBeDisabled();
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(dialog).toBeInTheDocument();
+    await act(async () => fail(new Error("保存失败")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("名称未保存。保存失败");
+    expect(dialog).not.toHaveAttribute("data-save-pending");
+    expect(dialog).toHaveAttribute("data-unsaved", "true");
+    expect(screen.getByLabelText("单词本名称")).toBeEnabled();
     expect(screen.getByLabelText("单词本名称")).toHaveValue("论文词汇");
     execute.mockImplementation(async () => { books[0].name = "论文词汇"; return { rowsAffected: 1 }; });
     fireEvent.click(screen.getByRole("button", { name: "保存名称" }));
@@ -76,6 +88,36 @@ describe("dictionary workflow", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /返回所有单词本/ }));
     expect(screen.getByRole("button", { name: /论文词汇/ })).toBeInTheDocument();
+  });
+  it("confirms before discarding a new book name and keeps it on cancel", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      show(true);
+      fireEvent.click(await screen.findByRole("button", { name: "新建单词本" }));
+      const input = screen.getByLabelText("单词本名称");
+      fireEvent.change(input, { target: { value: "论文词汇" } });
+      fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+      await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      expect(input).toHaveValue("论文词汇");
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(input).not.toBeInTheDocument());
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+  it("reports a post-write refresh failure without offering to create the same book twice", async () => {
+    execute.mockImplementationOnce(async () => {
+      select.mockRejectedValueOnce(new Error("读取失败"));
+      return { rowsAffected: 1 };
+    });
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: "新建单词本" }));
+    fireEvent.change(screen.getByLabelText("单词本名称"), { target: { value: "论文词汇" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建单词本" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("已保存，但列表未能刷新");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(execute).toHaveBeenCalledOnce();
   });
   it("requires confirmation to delete a book and keeps its words in the default book", async () => {
     let books = [{ id: "default", name: "默认单词本" }, { id: "research", name: "科研" }];
@@ -171,6 +213,32 @@ describe("dictionary workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
     await waitFor(() => expect(execute).toHaveBeenCalledWith(expect.stringContaining("UPDATE vocabulary"), expect.arrayContaining(["控制策略"])));
     expect(startTranslation).not.toHaveBeenCalled();
+  });
+  it("keeps the close guard locked during word saves and restores the draft on failure", async () => {
+    let fail!: (error: Error) => void;
+    execute.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books")
+      ? [{ id: "default", name: "默认单词本" }]
+      : [{ term_key: "policy", term: "Policy", definition: "策略", context: "", notes: "", mastered: 0, updated_at: "now" }]);
+    show(true);
+    fireEvent.click(await screen.findByRole("button", { name: /默认单词本/ }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const input = screen.getByLabelText("编辑备注");
+    fireEvent.change(input, { target: { value: "控制策略" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(input).toBeDisabled();
+    expect(input.closest('[data-save-pending="true"]')).not.toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("保存中…");
+    await act(async () => fail(new Error("写入失败")));
+    expect(input.closest('[data-save-pending="true"]')).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("尚未保存");
+    expect(input.closest('[data-unsaved="true"]')).not.toBeNull();
+    expect(input).toBeEnabled();
+    expect(input).toHaveValue("控制策略");
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(input).not.toBeInTheDocument());
+    expect(execute).toHaveBeenCalledTimes(2);
   });
   it("closes expanded definitions on entering self-test and lets the keyboard reveal a word", async () => {
     select.mockImplementation(async (sql: string) => sql.includes("FROM vocabulary_books")

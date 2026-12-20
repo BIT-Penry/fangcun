@@ -90,8 +90,13 @@ it("保留正在编辑的草稿，跨页面继续下载，暂停后保留进度�
   vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await user.click(install);
   expect(invoke).not.toHaveBeenCalledWith("install_release", expect.anything());
-  vi.mocked(invoke).mockResolvedValueOnce(undefined);
+  // The installer succeeded, but a new draft appeared while it was running.
+  vi.mocked(invoke).mockResolvedValueOnce("awaitingRestart");
   await user.click(install);
   expect(invoke).toHaveBeenCalledWith("install_release", { version: "1.0.3" });
   expect(confirm).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText(/安装完成.*保存.*重新打开/)).toBeVisible();
+  expect(screen.queryByText("安装并重启")).toBeNull();
+  expect(screen.queryByText("下载更新")).toBeNull();
+  expect(screen.queryByText("检查更新")).toBeNull();
 });

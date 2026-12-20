@@ -1,4 +1,5 @@
 import { macAppStore } from "../../shared/distribution";
+import { confirmAction } from "../../shared/confirmAction";
 import { allowDraftNavigation, closeConfirmedPopup, useDraftGuard } from "../../app/useDraftGuard";
 import { isWindows } from "../../shared/platform";
 import { shortcut as shortcutLabel } from "../../shared/shortcut";
@@ -34,6 +35,7 @@ function revealOptions({ currentTarget }: SyntheticEvent<HTMLDetailsElement>) {
 }
 
 type IncomingSelection = { selection: TranslationSelection; prefs: SelectionBarPreferences };
+type SourceOrigin = "empty" | "manual" | "selection";
 
 function PopupDraftGuard({ warn }: { warn: (message: string) => void }) {
   useDraftGuard(warn, "translation");
@@ -43,13 +45,17 @@ function PopupDraftGuard({ warn }: { warn: (message: string) => void }) {
 export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const { hash } = useLocation();
   const [text, setText] = useState("");
-  const [sourceDirty, setSourceDirty] = useState(false);
+  const [activeDirty, setActiveDirty] = useState(false);
+  // Keep a text draft separate from the source sent for screenshot translation.
+  const [heldText, setHeldText] = useState<{ text: string; dirty: boolean; origin: SourceOrigin } | null>(null);
+  const sourceDirty = activeDirty || !!heldText?.dirty;
   const [incoming, setIncoming] = useState<IncomingSelection | null>(null);
   const [closing, setClosing] = useState(false);
-  const sourceOrigin = useRef<"empty" | "manual" | "selection">("empty");
+  const sourceOrigin = useRef<SourceOrigin>("empty");
+  const sourceInput = useRef<HTMLTextAreaElement>(null);
   const markInput = (filled: boolean) => {
     sourceOrigin.current = filled ? "manual" : "empty";
-    setSourceDirty(filled);
+    setActiveDirty(filled);
   };
   const [target, setTarget] = useState<TranslationTarget>("zh");
   const [output, setOutput] = useState("");
@@ -171,7 +177,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       const result = await request.result;
       if (current !== generation.current) return;
       setOutput(result);
-      if (result.trim()) setSourceDirty(false);
+      if (result.trim()) setActiveDirty(false);
       setMessage("翻译完成");
     } catch (e) {
       if (current !== generation.current) return;
@@ -227,7 +233,8 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     stop();
     sourceGeneration.current++;
     sourceOrigin.current = "selection";
-    setSourceDirty(false);
+    setActiveDirty(false);
+    setHeldText(null);
     setImage("");
     setImageLoading(false);
     setImageViewer(false);
@@ -321,14 +328,26 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     catch (e) { setError(messageOf(e)); }
   };
 
-  const clear = () => {
-    markInput(false); setIncoming(null);
+  const draftLabel = heldText ? "截图和暂存的原文" : image ? "当前截图" : "尚未完成翻译的原文";
+  const approveReplacement = async (message: string) => {
+    const version = sourceGeneration.current;
+    return await confirmAction(message) && version === sourceGeneration.current;
+  };
+  const clear = async (restoreText = false) => {
+    if (!restoreText && sourceDirty && !await approveReplacement(`确定清空${draftLabel}？`)) return;
+    const restored = restoreText ? heldText : null;
+    sourceOrigin.current = restored?.origin ?? "empty";
+    setActiveDirty(restored?.dirty ?? false);
+    setText(restored?.text ?? "");
+    setHeldText(null);
+    if (!restoreText) setIncoming(null);
     setSelection(null); void changeLookup(null); setShowSource(false); setImageViewer(false);
     stop(); sourceGeneration.current += 1;
-    setText(""); setImage(""); setImageLoading(false); setOutput(""); setError(""); setMessage(""); setCopied(false);
+    setImage(""); setImageLoading(false); setOutput(""); setError(""); setMessage(""); setCopied(false);
     if (fileInput.current) fileInput.current.value = "";
   };
   const selectImage = async (file: File) => {
+    if (image && activeDirty && !await approveReplacement("当前截图尚未完成翻译，确定更换截图？")) return;
     stop();
     const current = ++sourceGeneration.current;
     setSelection(null); void changeLookup(null); setShowSource(false);
@@ -336,12 +355,20 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     try {
       const data = await readTranslationImage(file);
       if (current !== sourceGeneration.current) return;
-      markInput(true); setImage(data); setText(""); setMessage("");
-    } catch (e) { if (current === sourceGeneration.current) setError(messageOf(e)); }
-    finally { if (current === sourceGeneration.current) setImageLoading(false); }
+      sourceGeneration.current++;
+      setImageLoading(false);
+      if (text) setHeldText({ text, dirty: activeDirty, origin: sourceOrigin.current });
+      markInput(true); setImage(data); setText("");
+      setMessage(text || heldText ? "移除截图可恢复原文" : "");
+    } catch (e) {
+      if (current === sourceGeneration.current) { setImageLoading(false); setError(messageOf(e)); }
+    }
   };
   const pasteFromClipboard = async () => {
     const current = ++sourceGeneration.current;
+    const input = sourceInput.current;
+    const start = input?.selectionStart ?? 0;
+    const end = input?.selectionEnd ?? 0;
     setImageLoading(false);
     try {
       const value = await navigator.clipboard.readText();
@@ -350,12 +377,17 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
         setMessage("剪贴板暂无可粘贴的文本");
         return;
       }
+      const next = start < end ? text.slice(0, start) + value + text.slice(end) : value;
+      if (next === text && !image) return;
+      if (sourceDirty && !await approveReplacement(`确定用剪贴板内容替换${start < end ? "选中的文字" : draftLabel}？`)) return;
+      sourceGeneration.current++;
       stop();
       setSelection(null);
       setShowSource(false);
       setImage("");
       setImageLoading(false);
-      markInput(true); setText(value);
+      setHeldText(null);
+      markInput(true); setText(next);
       setOutput("");
       setError("");
       setCopied(false);
@@ -366,14 +398,16 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     }
   };
 
-  const swapTranslationToSource = () => {
+  const swapTranslationToSource = async () => {
     if (!output.trim() || busy) return;
+    if (sourceDirty && !await approveReplacement(`确定用译文替换${draftLabel}？`)) return;
     stop();
     setSelection(null);
     setShowSource(false);
     sourceGeneration.current += 1;
     setImage("");
     setImageLoading(false);
+    setHeldText(null);
     markInput(true); setText(output);
     setTarget((current) => (current === "zh" ? "en" : "zh"));
     setOutput("");
@@ -494,13 +528,13 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
                   <ClipboardPaste aria-hidden="true" size={13} />粘贴
                 </button>
                 {(text || image || output || error || imageLoading || busy) && (
-                  <button type="button" className="translation-mini-action" aria-label="一键清空" onClick={clear}>
+                  <button type="button" className="translation-mini-action" aria-label="一键清空" onClick={() => void clear()}>
                     <Trash2 aria-hidden="true" size={14} />清空
                   </button>
                 )}
               </div>
             </header>
-            {image ? <div className="translation-image-preview"><button className="translation-image-open" aria-label="放大核对截图" onClick={() => setImageViewer(true)}><img src={image} alt="待翻译截图" /></button><div className="translation-copy-actions"><button className="button-secondary" onClick={() => setImageViewer(true)}>放大核对</button><button className="dictionary-clear" onClick={clear}>移除截图，改用文本</button></div></div> : <textarea id="translation-source" value={text} placeholder="输入或粘贴原文" spellCheck={false}
+            {image ? <div className="translation-image-preview"><button className="translation-image-open" aria-label="放大核对截图" onClick={() => setImageViewer(true)}><img src={image} alt="待翻译截图" /></button><div className="translation-copy-actions"><button className="button-secondary" onClick={() => setImageViewer(true)}>放大核对</button><button className="dictionary-clear" onClick={() => void clear(true)}>移除截图，改用文本</button></div></div> : <textarea ref={sourceInput} id="translation-source" value={text} placeholder="输入或粘贴原文" spellCheck={false}
               onSelect={(event) => { const input = event.currentTarget; const value = input.value.slice(input.selectionStart, input.selectionEnd).trim(); if (!popup && value && value.length <= 120) setSelection({ term: value, context: input.value.slice(Math.max(0, input.selectionStart - 800), input.selectionEnd + 800).slice(0, 2000) }); }}
               onChange={(event) => { stop(); setSelection(null); setShowSource(false); sourceGeneration.current += 1; setImageLoading(false); markInput(!!event.target.value); setText(event.target.value); setOutput(""); setMessage(""); setError(""); setCopied(false); }}
               onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); run(); } }} />}

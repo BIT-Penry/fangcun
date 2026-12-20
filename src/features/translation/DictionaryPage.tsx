@@ -350,14 +350,26 @@ export function DictionaryPage({
     }
   };
 
+  // A failed read after a committed write must not offer to repeat that write.
+  const refreshAfterWrite = async (store: VocabularyRepository) => {
+    try {
+      const [words, savedBooks] = await Promise.all([store.list(), store.books()]);
+      setEntries(words);
+      setBooks(savedBooks);
+    } catch {
+      setError((current) => current
+        ? `${current} 列表未能刷新，请重新打开单词本。`
+        : "已保存，但列表未能刷新，请重新打开单词本。");
+    }
+  };
+
   const mutate = async (action: (store: VocabularyRepository) => Promise<void>) => {
     if (!repo || saving) return false;
     setSaving(true);
     setError("");
     try {
       await action(repo);
-      setEntries(await repo.list());
-      setBooks(await repo.books());
+      await refreshAfterWrite(repo);
       return true;
     } catch (e) {
       if (e instanceof WordConflict) {
@@ -451,7 +463,7 @@ export function DictionaryPage({
             ? <button type="button" className="button-secondary" disabled={saving} onClick={resumeEdit}>保留草稿继续编辑</button>
             : <button className="button-primary" disabled={saving} onClick={() => void saveEdit()}>保存修改</button>}
         <button className="button-secondary" disabled={saving} onClick={closeEditor}>取消编辑</button>
-        {dirty && <small>尚未保存</small>}
+        {dirty && <small role="status">{saving ? "保存中…" : "尚未保存"}</small>}
       </div>
     </div>
   );
@@ -490,7 +502,8 @@ export function DictionaryPage({
   const headingTerm = (result || busy) ? (queriedTerm || term) : "";
 
   return (
-    <section className={`translation-page dictionary-page${embedded ? " dictionary-embedded" : ""}`} data-unsaved={dirty || undefined}>
+    <section className={`translation-page dictionary-page${embedded ? " dictionary-embedded" : ""}`}
+      data-unsaved={dirty || undefined} data-save-pending={saving || undefined}>
       {!embedded && (
         <header className="language-studio-header">
           <div className="language-studio-left">
@@ -569,6 +582,7 @@ export function DictionaryPage({
           onClose={() => { setCreatingBook(false); setRenamingBook(null); }}
           onSave={async (name) => {
             if (!repo) throw new Error("数据库尚未就绪");
+            setError("");
             if (renamingBook) await repo.renameBook(renamingBook.id, name);
             else {
               const id = await repo.createBook(name);
@@ -584,8 +598,7 @@ export function DictionaryPage({
                 }
               }
             }
-            setEntries(await repo.list());
-            setBooks(await repo.books());
+            await refreshAfterWrite(repo);
             setCreatingBook(false);
             setRenamingBook(null);
           }}

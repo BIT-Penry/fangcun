@@ -85,8 +85,6 @@ export function SettingsPage() {
   const [aiTranslationModel, setAiTranslationModel] = useState("");
   const [kimiMode, setKimiMode] = useState<TextModelMode>("fast");
   const [aiKey, setAiKey] = useState("");
-  const [editingConnection, setEditingConnection] = useState(false);
-  const [connectionChanged, setConnectionChanged] = useState(false);
   const [savedAiConfig, setSavedAiConfig] = useState<AiSettings | null>(null);
   const [tone, setTone] = useState(iconColors[0]);
   const [logo, setLogo] = useState("");
@@ -94,6 +92,14 @@ export function SettingsPage() {
   const profiles = Object.entries(savedAiConfig?.profiles ?? {}).map(([id, config]) =>
     ({ id, config, card: cardId(id, config) }));
   const selected = profiles.find((entry) => entry.card === aiPreset);
+  // Capture values before the first edit. A user can undo a change without
+  // saving it. Never include credentials in this comparison.
+  const fields = [aiDisplayName, aiBaseUrl, aiModel, aiTranslationModel, kimiMode, logo, selected ? "" : tone.name];
+  const [original, setOriginal] = useState<string[] | null>(null);
+  const [iconSaveFailed, setIconSaveFailed] = useState(false);
+  const rememberConnection = () => setOriginal(previous => previous ?? fields);
+  const connectionChanged = iconSaveFailed || !!original?.some((value, i) => value !== fields[i]);
+  const editingConnection = connectionChanged || !!aiKey || loadingLogo;
   const customCards = profiles.filter(({ card }) => !AI_PRESETS.some((preset) => preset.id === card));
   const options: (typeof AI_PRESETS[number] & { logo?: string; tone?: typeof iconColors[number] })[] = [...AI_PRESETS.filter((preset) => preset.id !== "custom"),
     ...customCards.map(({ id, card, config }) => ({
@@ -170,7 +176,7 @@ export function SettingsPage() {
 
   const selectAiProvider = async (id: string) => {
     if (id === aiPreset || aiBusy) return;
-    if (connectionChanged && !await confirmAction("切换服务商会放弃尚未保存的配置，并清空本次输入的密钥。确定切换？")) return;
+    if (editingConnection && !await confirmAction("切换服务商会放弃尚未保存的配置，并清空本次输入的密钥。确定切换？")) return;
     const option = options.find((candidate) => candidate.id === id)!;
     const profile = profiles.find((entry) => entry.card === id);
     const saved = profile?.config;
@@ -183,8 +189,8 @@ export function SettingsPage() {
     setAiModel(saved?.model ?? option.model);
     loadTextModel(saved ?? option);
     setAiKey("");
-    setEditingConnection(false);
-    setConnectionChanged(false);
+    setOriginal(null);
+    setIconSaveFailed(false);
     setAiModels([]);
     setAiStatus("idle");
     setAiMessage(saved
@@ -201,7 +207,7 @@ export function SettingsPage() {
       setAiModels(models);
       if (!models.includes(aiModel.trim())) {
         setAiModel(models[0]);
-        setConnectionChanged(true);
+        rememberConnection();
       }
       setAiMessage(`已读取 ${models.length} 个可用模型`);
     } catch (error) {
@@ -241,10 +247,10 @@ export function SettingsPage() {
       setAiBaseUrl(config.baseUrl);
       setAiDisplayName(config.displayName);
       setAiKey("");
-      setEditingConnection(false);
+      setOriginal(null);
       const logoSaved = readLogo(profileId) === logo || storeLogo(profileId, logo);
       const ok = logoSaved && (readIconColor(profileId) === tone || storeIconColor(profileId, tone));
-      setConnectionChanged(!ok);
+      setIconSaveFailed(!ok);
       setAiStatus(ok ? "saved" : "error");
       setAiMessage(!ok ? "配置已保存，图标保存失败" : activate
         ? `连接成功，已启用 ${config.displayName}` : `已保存 ${config.displayName}`);
@@ -272,8 +278,8 @@ export function SettingsPage() {
       loadTextModel(updated);
       setAiModels([]);
       setAiKey("");
-      setEditingConnection(false);
-      setConnectionChanged(false);
+      setOriginal(null);
+      setIconSaveFailed(false);
       setAiStatus("idle");
       setAiMessage(`已删除 ${selected.config.displayName}`);
     } catch (error) {
@@ -311,7 +317,7 @@ export function SettingsPage() {
   };
 
   const selectBackup = async () => {
-    if (connectionChanged || aiKey) {
+    if (editingConnection) {
       setBackupStatus("error");
       setBackupMessage("恢复会重新载入应用。请先回到「智能服务」保存或放弃正在编辑的配置。");
       return;
@@ -361,13 +367,13 @@ export function SettingsPage() {
   );
 
   const aiBusy = loadingLogo || aiStatus === "loading" || aiStatus === "saving" || aiModelsLoading;
-  const aiDraft = connectionChanged || Boolean(aiKey) || aiStatus === "saving";
+  const aiDraft = editingConnection || aiStatus === "saving";
   const retryInfo = infoFailed && <button type="button" className="button-secondary" onClick={readAppInfo}>重新读取</button>;
 
   return (
     <section className="settings-page"
       data-unsaved={aiDraft || undefined}
-      data-save-pending={aiStatus === "saving" || backupStatus === "working" || undefined}>
+      data-save-pending={loadingLogo || aiStatus === "saving" || backupStatus === "working" || undefined}>
       <header className="bookmarks-header"><h1>设置</h1></header>
       <nav className="preferences-nav" aria-label="设置分类">
         {SECTIONS.map(({ id, label, icon: Icon }) => (
@@ -467,8 +473,7 @@ export function SettingsPage() {
           </div>
           {savedAiConfig && (
             <div className="preference-block provider-connection" onChangeCapture={(event) => {
-              setEditingConnection(true);
-              if (!(event.target instanceof HTMLInputElement && event.target.type === "password")) setConnectionChanged(true);
+              if (!(event.target instanceof HTMLInputElement && event.target.type === "password")) rememberConnection();
             }}>
               <div className="provider-heading">
                 <h2>{options.find((item) => item.id === aiPreset)?.label} 连接配置</h2>
@@ -488,7 +493,7 @@ export function SettingsPage() {
                             setAiMessage("无法保存图标底色");
                             return;
                           }
-                          if (!selected) setConnectionChanged(true);
+                          if (!selected) rememberConnection();
                           setTone(item);
                         }}>
                         {tone === item && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
@@ -507,7 +512,7 @@ export function SettingsPage() {
                         finally { setLoadingLogo(false); }
                       }} />
                   </label>
-                  {logo && <button disabled={aiBusy} className="button-secondary" onClick={() => { setLogo(""); setConnectionChanged(true); setAiStatus("idle"); setAiMessage("图标待保存"); }}>移除图标</button>}
+                  {logo && <button disabled={aiBusy} className="button-secondary" onClick={() => { setLogo(""); rememberConnection(); setAiStatus("idle"); setAiMessage("图标待保存"); }}>移除图标</button>}
                 </div>}
               <fieldset className="preferences-fields" disabled={aiBusy}>
                 {aiProvider === "custom" ? <>

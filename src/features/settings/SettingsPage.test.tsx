@@ -1,4 +1,4 @@
-import { within, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, within, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -116,6 +116,30 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText("模型")).toHaveValue("draft-model");
   });
 
+  it("改回原模型后不再拦截离开，另有未保存的密钥时仍保护", async () => {
+    const user = userEvent.setup();
+    renderAiSettings();
+    const model = await screen.findByLabelText("模型") as HTMLInputElement;
+    const original = model.value;
+    const settings = model.closest(".settings-page")!;
+    fireEvent.change(model, { target: { value: original + "-temp" } });
+    expect(settings).toHaveAttribute("data-unsaved", "true");
+    fireEvent.change(model, { target: { value: original } });
+    expect(settings).not.toHaveAttribute("data-unsaved");
+    await user.type(screen.getByLabelText("API Key"), "demo");
+    expect(settings).toHaveAttribute("data-unsaved", "true");
+    await user.clear(screen.getByLabelText("API Key"));
+    expect(settings).not.toHaveAttribute("data-unsaved");
+    await user.click(screen.getByRole("link", { name: "通用" }));
+    const guide = screen.getByRole("switch", { name: "新手引导" });
+    const replay = screen.getByRole("button", { name: "重看引导" });
+    if (guide.getAttribute("aria-checked") === "true") expect(replay).toBeEnabled();
+    else expect(replay).toHaveAttribute("title", "请先打开新手引导");
+    await user.click(screen.getByRole("link", { name: "数据与恢复" }));
+    await user.click(screen.getByRole("button", { name: "从备份恢复" }));
+    expect(await screen.findByText("工作资料.zip")).toBeVisible();
+  });
+
   it("links directly to settings sections and the translation and import tools", async () => {
     const user = userEvent.setup();
     renderSettings(vi.fn(), undefined, undefined, "/settings#language");
@@ -216,7 +240,13 @@ describe("SettingsPage", () => {
     await user.type(screen.getByLabelText("API Key"), "test-only");
     await user.click(screen.getByText("DeepSeek"));
     expect(screen.getByLabelText("API Key")).toHaveValue("test-only");
-    await user.click(screen.getByText("Kimi"));
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      await user.click(screen.getByText("Kimi"));
+      expect(screen.getByLabelText("API Key")).toHaveValue("test-only");
+      await user.click(screen.getByText("Kimi"));
+      expect(ask).toHaveBeenCalledTimes(2);
+    } finally { ask.mockRestore(); }
     expect(screen.getByRole("radio", { name: "Kimi" })).toBeChecked();
     expect(screen.getByLabelText("API Key")).toHaveValue("");
     expect(saveAiServiceConfig).not.toHaveBeenCalled();

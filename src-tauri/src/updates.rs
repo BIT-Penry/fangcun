@@ -185,7 +185,7 @@ pub async fn install_release(
     app: AppHandle,
     version: String,
     pending: State<'_, Pending>,
-) -> Result<(), String> {
+) -> Result<Option<&'static str>, String> {
     main_only(&window)?;
     let mut slot = pending.slot.try_lock().map_err(|_| "正在更新")?;
     let (update, download) = slot
@@ -201,6 +201,11 @@ pub async fn install_release(
         .install(download.verified_bytes().ok_or("请先下载并校验更新")?)
         .map_err(|_| "安装失败，请检查磁盘空间和应用目录权限，或手动安装")?;
     *slot = None;
+    // Installing can wait for macOS. A new edit in either window must survive
+    // that wait, since Tauri's explicit restart cannot be cancelled on exit.
+    if crate::draft_guard::ensure_ready_for_update().is_err() {
+        return Ok(Some("awaitingRestart"));
+    }
     app.request_restart();
-    Ok(())
+    Ok(None)
 }

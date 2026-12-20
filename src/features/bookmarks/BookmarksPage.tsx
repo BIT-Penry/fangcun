@@ -455,6 +455,10 @@ export function BookmarksPage() {
   const [folderNameDraft, setFolderNameDraft] = useState("");
   const [contextMenuError, setContextMenuError] = useState("");
   const [savingFolder, setSavingFolder] = useState(false);
+  const [confirmingFolder, setConfirmingFolder] = useState(false);
+  const folderBusy = savingFolder || confirmingFolder;
+  const editingFolder = !!folderContextMenu && folderContextMenu.mode !== "menu";
+  const folderDirty = folderNameDraft !== (folderContextMenu?.mode === "rename" ? folderContextMenu.folderName : "");
   const importInput = useRef<HTMLInputElement>(null);
   const [modalError, setModalError] = useState("");
   const importDialog = useBookmarkDialog(!!importPreview, importing, () => setImportPreview(null));
@@ -464,6 +468,7 @@ export function BookmarksPage() {
   const loadMoreCards = useRef<HTMLButtonElement>(null);
   const handledRouteBookmarkId = useRef<string | null>(null);
   const folderContextMenuRef = useRef<HTMLDivElement>(null);
+  const folderNameDialog = useRef<HTMLDialogElement>(null);
   const [visibleCardCount, setVisibleCardCount] = useState(BOOKMARK_CARD_BATCH_SIZE);
 
   const clearBookmarkRoute = useCallback(() => {
@@ -522,8 +527,31 @@ export function BookmarksPage() {
     setContextMenuError("");
   }, []);
 
+  const requestCloseFolder = async () => {
+    if (folderBusy) return;
+    if (folderDirty) {
+      setConfirmingFolder(true);
+      const discard = await confirmAction("放弃未保存的文件夹名称？");
+      setConfirmingFolder(false);
+      if (!discard) return;
+    }
+    closeFolderContextMenu();
+  };
+
+  // A name draft must outlive the transient menu, even on window blur or resize.
+  useLayoutEffect(() => {
+    if (!editingFolder) return;
+    const dialog = folderNameDialog.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, [editingFolder]);
+
+  useLayoutEffect(() => {
+    if (editingFolder && !folderBusy) folderNameDialog.current?.querySelector("input")?.focus();
+  }, [editingFolder, folderBusy]);
+
   useEffect(() => {
-    if (!folderContextMenu) return;
+    if (folderContextMenu?.mode !== "menu") return;
     const closeOnOutsidePointer = (event: globalThis.PointerEvent) => {
       if (!folderContextMenuRef.current?.contains(event.target as Node)) closeFolderContextMenu();
     };
@@ -895,7 +923,7 @@ export function BookmarksPage() {
 
   const saveContextFolder = async (event: FormEvent) => {
     event.preventDefault();
-    if (!folderContextMenu || folderContextMenu.mode === "menu" || savingFolder) return;
+    if (!folderContextMenu || folderContextMenu.mode === "menu" || folderBusy) return;
     const name = folderNameDraft.trim();
     if (!name) {
       setContextMenuError("请输入文件夹名称");
@@ -1370,18 +1398,11 @@ export function BookmarksPage() {
       )}
 
       {folderContextMenu && (
-        <div ref={folderContextMenuRef}
-          className={folderContextMenu.mode === "menu" ? "bookmark-context-menu" : "bookmark-context-menu edit-mode"}
-          style={{ left: folderContextMenu.x, top: folderContextMenu.y }}
-          role={folderContextMenu.mode === "menu" ? "menu" : "dialog"}
-          aria-label={folderContextMenu.mode === "menu"
-            ? `${folderContextMenu.folderName} 文件夹操作`
-            : folderContextMenu.mode === "rename"
-              ? `重命名文件夹 ${folderContextMenu.folderName}`
-              : `在 ${folderContextMenu.folderName} 中新建文件夹`}
-          onKeyDown={handleContextMenuKeyDown}>
-          {folderContextMenu.mode === "menu" ? (
-            <>
+        folderContextMenu.mode === "menu" ? (
+          <div ref={folderContextMenuRef} className="bookmark-context-menu"
+            style={{ left: folderContextMenu.x, top: folderContextMenu.y }}
+            role="menu" aria-label={`${folderContextMenu.folderName} 文件夹操作`}
+            onKeyDown={handleContextMenuKeyDown}>
               <button type="button" role="menuitem" autoFocus onClick={() => {
                 setNewBookmarkFolderId(folderContextMenu.folderId ?? "");
                 setRefreshEditor(false);
@@ -1412,27 +1433,39 @@ export function BookmarksPage() {
                   </button>
                 </>
               )}
-            </>
-          ) : (
-            <form onSubmit={(event) => void saveContextFolder(event)}>
-              <label htmlFor="bookmark-context-folder-name">
-                {folderContextMenu.mode === "rename"
-                  ? `重命名“${folderContextMenu.folderName}”`
-                  : folderContextMenu.folderId ? `在“${folderContextMenu.folderName}”中新建` : "新建根文件夹"}
+          </div>
+        ) : (
+          <dialog ref={folderNameDialog} className="bookmark-editor"
+            style={{ margin: "auto", width: "min(420px, calc(100vw - 48px))", color: "var(--text)" }}
+            aria-label={folderContextMenu.mode === "rename"
+              ? `重命名文件夹 ${folderContextMenu.folderName}`
+              : `在 ${folderContextMenu.folderName} 中新建文件夹`}
+            data-unsaved={folderDirty || undefined} data-save-pending={savingFolder || undefined} aria-busy={savingFolder}
+            onCancel={(event) => { event.preventDefault(); void requestCloseFolder(); }}>
+            <header className="bookmark-editor-header">
+              <h2>{folderContextMenu.mode === "rename" ? "重命名文件夹" : "新建文件夹"}</h2>
+              <button type="button" className="icon-button" disabled={folderBusy} onClick={requestCloseFolder} aria-label="关闭">
+                <X aria-hidden="true" size={18} />
+              </button>
+            </header>
+            <form className="bookmark-form" onSubmit={(event) => void saveContextFolder(event)}>
+              <label className="field-label" htmlFor="bookmark-context-folder-name" style={{ overflowWrap: "anywhere" }}>
+                {folderContextMenu.mode === "rename" ? "文件夹名称"
+                  : folderContextMenu.folderId ? `在“${folderContextMenu.folderName}”中新建` : "根文件夹名称"}
+                <input id="bookmark-context-folder-name" disabled={folderBusy} value={folderNameDraft}
+                  onChange={(event) => { setFolderNameDraft(event.target.value); setContextMenuError(""); }}
+                  placeholder="文件夹名称" aria-invalid={Boolean(contextMenuError)} />
               </label>
-              <input id="bookmark-context-folder-name" autoFocus value={folderNameDraft}
-                onChange={(event) => { setFolderNameDraft(event.target.value); setContextMenuError(""); }}
-                placeholder="文件夹名称" aria-invalid={Boolean(contextMenuError)} />
-              {contextMenuError && <p role="alert">{contextMenuError}</p>}
-              <div>
-                <button type="button" onClick={closeFolderContextMenu}>取消</button>
-                <button type="submit" className="primary" disabled={savingFolder || !folderNameDraft.trim()}>
+              {contextMenuError && <p role="alert" className="form-error">{contextMenuError}</p>}
+              <footer className="bookmark-editor-actions">
+                <button type="button" className="button-secondary" disabled={folderBusy} onClick={requestCloseFolder}>取消</button>
+                <button type="submit" className="button-primary" disabled={folderBusy || !folderNameDraft.trim()}>
                   {savingFolder ? "正在保存…" : folderContextMenu.mode === "rename" ? "保存名称" : "创建文件夹"}
                 </button>
-              </div>
+              </footer>
             </form>
-          )}
-        </div>
+          </dialog>
+        )
       )}
 
       {editor && (

@@ -118,10 +118,14 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
             if ($info.ProcessId -ne $app.Id) { continue }
             $null = $labels.Append($info.Name)
             $null = $labels.Append($info.HelpText)
-            if ($info.ControlType.Id -eq [System.Windows.Automation.ControlType]::Button.Id) {
+            # Windows Server's TaskDialog exposes custom commands as UIA panes.
+            # Only rfd's cancel command can qualify, even if another pane has the same label.
+            $cancelPane = $info.ControlType.Id -eq [System.Windows.Automation.ControlType]::Pane.Id -and
+                $info.AutomationId -ceq 'CommandButton_1001'
+            if ($cancelPane -or $info.ControlType.Id -eq [System.Windows.Automation.ControlType]::Button.Id) {
                 $label = $info.Name -replace '[\s\p{Cf}&]', '' -replace '\([A-Za-z]\)$', ''
                 if ($info.IsEnabled -and $label -in '取消', 'Cancel' -and
-                    $info.AutomationId -notin '1000', '1004', '1008') {
+                    $info.AutomationId -cnotmatch '^(CommandButton_)?(1000|1004|1008)$') {
                     $matchesCancel += $item
                 }
             } else {
@@ -154,7 +158,7 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
         $invoke = $null
         if ($matchesCancel.Count -eq 1 -and $matchesCancel[0].TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
             $invoke.Invoke()
-        } elseif ((!$nativeCancel -and $matchesCancel[0].Current.AutomationId -ne '1001') -or
+        } elseif ((!$nativeCancel -and $matchesCancel[0].Current.AutomationId -cnotin '1001', 'CommandButton_1001') -or
             ![FangcunTaskDialog]::ClickCustomCancel($handle)) {
             throw "Cannot activate verified cancel button: $captureName"
         }

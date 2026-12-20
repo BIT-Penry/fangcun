@@ -26,6 +26,7 @@ interface State {
   progress?: Transfer;
   pausing?: boolean;
   ready?: boolean;
+  awaitingRestart?: boolean;
   error?: string;
   checked?: boolean;
   notify?: boolean;
@@ -49,7 +50,7 @@ function preference(key: string, value?: string) {
 }
 
 async function run(action: "check" | "download" | "install", automatic = false) {
-  if (state.busy) return;
+  if (state.busy || state.awaitingRestart) return;
   const { release } = state;
   update({ ...state, error: undefined, busy: action, pausing: false });
   let off: UnlistenFn | undefined;
@@ -68,7 +69,11 @@ async function run(action: "check" | "download" | "install", automatic = false) 
           }
         }, { target: "main" }).catch(() => { throw new Error("无法监听更新进度，请重新打开方寸"); });
       }
-      await invoke(action + "_release", { version: release.version });
+      const result = await invoke(action + "_release", { version: release.version });
+      if (action === "install" && result === "awaitingRestart") {
+        update({ release, awaitingRestart: true, notify: true });
+        return;
+      }
       update({ release, ready: true, notify: automatic || action === "download" });
     }
   } catch (err) {
@@ -139,22 +144,23 @@ export function UpdateNotice() {
   return <div className="app-notice library-saved-notice" role="status">
     <Link to="/settings#about" onClick={event => {
       if (event.defaultPrevented) return;
-      if (document.querySelector('[data-unsaved="true"], [role="dialog"], dialog[open]')) {
+      if (document.querySelector('[data-unsaved="true"], [data-save-pending="true"], [role="dialog"], dialog[open]')) {
         event.preventDefault();
         setBlocked(true);
       }
     }}>{blocked ? "请先保存或关闭当前编辑，再查看更新" :
-      "方寸 " + current.release.version + (current.ready ? " 已下载" : current.error ? " 下载失败" : " 可更新") + " · 查看"}</Link>
+      "方寸 " + current.release.version + (current.awaitingRestart ? " 已安装，请保存后重新打开" : current.ready ? " 已下载" : current.error ? " 下载失败" : " 可更新") + " · 查看"}</Link>
     <button onClick={() => update({ ...state, notify: false })}>稍后</button>
   </div>;
 }
 
 export function UpdateSettings({ version, onRetry }: { version?: string; onRetry?: () => void }) {
-  const { release, busy, error, ready, checked, progress, pausing } = useSyncExternalStore(subscribe, () => state);
+  const { release, busy, error, ready, awaitingRestart, checked, progress, pausing } = useSyncExternalStore(subscribe, () => state);
   const [check, setCheck] = useState(() => preference("check") !== "false");
   const [download, setDownload] = useState(() => preference("download") === "true");
   const [failed, setFailed] = useState(false);
-  const status = busy === "check" ? "正在检查更新…" : busy === "install" ? "正在安装…"
+  const status = awaitingRestart ? "安装完成。请保存正在编辑的内容，退出并重新打开方寸以使用新版。"
+    : busy === "check" ? "正在检查更新…" : busy === "install" ? "正在安装…"
     : busy === "download" && !progress ? "正在准备下载…" : ready ? "已通过签名校验"
     : checked && !release ? "已是最新版本" : "";
   const resume = progress?.phase === "paused" || Boolean(progress?.downloaded && progress.phase === "failed");
@@ -167,7 +173,7 @@ export function UpdateSettings({ version, onRetry }: { version?: string; onRetry
         <div className="about-version">
           <span>{version ? `版本 ${version}` : onRetry ? "无法读取版本信息" : "正在读取版本信息…"}</span>
           {onRetry && <button type="button" onClick={onRetry}>重新读取</button>}
-          {macAppStore ? <span>由 Mac App Store 管理更新</span> : isWindows() ? <span>Windows · 手动更新</span> : !ready && <button type="button" disabled={!!busy} onClick={() => {
+          {macAppStore ? <span>由 Mac App Store 管理更新</span> : isWindows() ? <span>Windows · 手动更新</span> : !ready && !awaitingRestart && <button type="button" disabled={!!busy} onClick={() => {
             void run("check");
           }}>
             <RefreshCw size={14} aria-hidden="true" />检查更新
@@ -179,7 +185,7 @@ export function UpdateSettings({ version, onRetry }: { version?: string; onRetry
       {(release || error || status) && <div className="about-update-status">
         {release && <div className="update-head">
           <h2>新版本 {release.version}</h2>
-          {!busy && <button type="button" className="button-primary" onClick={async () => {
+          {!busy && !awaitingRestart && <button type="button" className="button-primary" onClick={async () => {
             if (ready && !await confirmAction("请先保存正在编辑的内容。现在安装并重启方寸？")) return;
             void run(ready ? "install" : "download");
           }}>

@@ -109,19 +109,27 @@ pub fn dismiss(app: &AppHandle) {
     }
 }
 
-fn notice_url(title: &str, message: &str) -> WebviewUrl {
+fn notice_url(title: &str, message: &str, event: Option<&str>) -> WebviewUrl {
     let mut url = tauri::Url::parse("tauri://localhost/index.html?resetNotice=1").unwrap();
     url.query_pairs_mut()
         .append_pair("title", title)
         .append_pair("message", message);
+    if let Some(key) = event {
+        url.query_pairs_mut().append_pair("event", key);
+    }
     WebviewUrl::App(format!("index.html?{}", url.query().unwrap()).into())
 }
 
-pub fn show(app: &AppHandle, title: &str, message: &str) -> Result<(), String> {
+pub fn show(
+    app: &AppHandle,
+    title: &str,
+    message: &str,
+    event: Option<&str>,
+) -> Result<(), String> {
     // Every timeout owns only its own window, including when tests are sent rapidly.
     let id = SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
     let label = format!("{PREFIX}{id}");
-    let window = WebviewWindowBuilder::new(app, &label, notice_url(title, message))
+    let window = WebviewWindowBuilder::new(app, &label, notice_url(title, message, event))
         .title("方寸 · 额度重置提醒")
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
@@ -175,7 +183,7 @@ pub enum NoticeAction {
 }
 
 #[tauri::command]
-pub fn reset_popup_action(window: WebviewWindow, action: NoticeAction) -> Result<(), String> {
+pub async fn reset_popup_action(window: WebviewWindow, action: NoticeAction) -> Result<(), String> {
     if !window.label().starts_with(PREFIX) {
         return Err("只能从额度提醒窗口执行此操作".into());
     }
@@ -189,10 +197,15 @@ pub fn reset_popup_action(window: WebviewWindow, action: NoticeAction) -> Result
     }
     if matches!(action, NoticeAction::Open) {
         let main = app.get_webview_window("main").ok_or("主窗口已关闭")?;
+        let key = window.url().ok().and_then(|url| {
+            url.query_pairs()
+                .find(|(name, _)| name == "event")
+                .map(|(_, key)| key.into_owned())
+        });
         main.unminimize()
             .and_then(|_| main.show())
             .and_then(|_| main.set_focus())
-            .and_then(|_| app.emit_to("main", "reset-alerts-open", ()))
+            .and_then(|_| app.emit_to("main", "reset-alerts-open", key))
             .map_err(|_| "无法打开额度重置提醒")?;
     }
     app.run_on_main_thread(move || destroy(&window))
@@ -207,7 +220,7 @@ mod tests {
     fn notice_text_cannot_change_the_window_route() {
         let title = "方寸 + Codex & Gemini";
         let message = "A&B?translation=1&selectionBar=1#<>\n说明";
-        let WebviewUrl::App(path) = notice_url(title, message) else {
+        let WebviewUrl::App(path) = notice_url(title, message, None) else {
             panic!()
         };
         let url = tauri::Url::parse("tauri://localhost/")
@@ -221,5 +234,20 @@ mod tests {
         assert_eq!(fields["resetNotice"], "1");
         assert_eq!(fields["title"], title);
         assert_eq!(fields["message"], message);
+    }
+
+    #[test]
+    fn single_notice_carries_only_its_own_event_key() {
+        let WebviewUrl::App(path) = notice_url("通知", "&event=other", Some("codex:abc_42"))
+        else {
+            panic!()
+        };
+        let url = tauri::Url::parse("tauri://localhost/")
+            .unwrap()
+            .join(path.to_str().unwrap())
+            .unwrap();
+        let keys: Vec<_> = url.query_pairs().filter(|(k, _)| k == "event").collect();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].1, "codex:abc_42");
     }
 }

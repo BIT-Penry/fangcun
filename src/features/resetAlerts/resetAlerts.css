@@ -14,7 +14,7 @@
 :root[data-theme=dark] .reset-mark[data-platform=claude-code] { --mark: #fba782; }
 .reset-upcoming { color: var(--accent); font-weight: 600; }
 .reset-home {
-  margin-top: 12px; display: grid; grid-template-columns: auto 1.15fr 1fr 1fr; padding: 4px;
+  margin-top: 12px; display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); padding: 4px;
   border: 1px solid var(--border); background: var(--surface); border-radius: 13px;
 }
 .reset-home a { min-width: 0; padding: 6px clamp(8px, 1.35vw, 22px); position: relative; border-radius: 9px; }
@@ -23,6 +23,8 @@
 .reset-home strong { font-size: 15px; gap: 3px; }
 .reset-home a:first-child { color: var(--accent); }
 .reset-home small { display: block; font-size: 13px; }
+.reset-home small > :is(span, time) { display: inline-block; white-space: nowrap; }
+.reset-home .reset-muted { flex: none; margin-inline-start: 2px; color: var(--text-muted); }
 .reset-home small:not(.reset-upcoming), .reset-dialog small { color: var(--text-muted); }
 
 .reset-actions { margin-left: auto; flex-wrap: wrap; }
@@ -127,6 +129,7 @@
 .reset-dialog strong, .reset-dialog label { font-size: 16px; font-weight: 600; }
 .reset-dialog label { min-height: 42px; }
 .reset-dialog .selection-switch { margin-left: auto; width: 44px; }
+.reset-dialog .selection-switch[aria-disabled="true"]:enabled { cursor: wait; opacity: .65; }
 .reset-dialog p { line-height: 1.65; overflow-wrap: anywhere; }
 .reset-dialog footer { margin-top: 20px; justify-content: flex-end; }
 
