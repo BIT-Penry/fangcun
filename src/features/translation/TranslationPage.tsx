@@ -1,3 +1,4 @@
+import { macAppStore } from "../../shared/distribution";
 import { isWindows } from "../../shared/platform";
 import { shortcut as shortcutLabel } from "../../shared/shortcut";
 import { FeatureGuide } from "../guide/Guide";
@@ -196,7 +197,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (popup) return;
+    if (popup || macAppStore) return;
     let alive = true;
     const refresh = () => {
       void getShortcutStatus().then((value) => { if (alive) setShortcut(value); })
@@ -408,7 +409,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
           </div>
           <div className="language-studio-right">
             <button className="button-secondary" onClick={() => void openTranslationPopup().catch((e) => setError(messageOf(e)))}><AppWindow size={15} aria-hidden="true" />打开浮窗</button>
-            <button className="button-secondary" {...tip("selection")} onClick={openShortcutSettings}><SlidersHorizontal size={15} aria-hidden="true" />划词设置</button>
+            {!macAppStore && <button className="button-secondary" {...tip("selection")} onClick={openShortcutSettings}><SlidersHorizontal size={15} aria-hidden="true" />划词设置</button>}
           </div>
         </header>
       )}
@@ -530,7 +531,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       {error && <p className="translation-error" role="alert">{error}</p>}
 
       <div className="translation-options">
-        {!popup && <details ref={shortcutDetails} className="translation-shortcut" aria-label="划词与快捷键" onToggle={revealOptions}>
+        {!popup && !macAppStore && <details ref={shortcutDetails} className="translation-shortcut" aria-label="划词与快捷键" onToggle={revealOptions}>
           <summary className="translation-option-row">
             <MousePointer2 size={18} aria-hidden="true" />
             <strong>划词与快捷键</strong>

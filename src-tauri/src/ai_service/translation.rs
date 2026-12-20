@@ -6,11 +6,13 @@ use reqwest::header::CONTENT_TYPE;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex, OnceLock,
-    },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+#[cfg(not(feature = "mas-preflight"))]
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{ipc::Channel, Manager, WebviewWindow};
 use tokio::sync::oneshot;
@@ -19,7 +21,9 @@ type ActiveRequests = HashMap<String, (String, oneshot::Sender<()>)>;
 static REQUESTS: OnceLock<Mutex<ActiveRequests>> = OnceLock::new();
 static BACKGROUND_WRITE: Mutex<()> = Mutex::new(());
 static TRANSLATION_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static LOCAL_TRANSLATION_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static FAST_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+#[cfg(not(feature = "mas-preflight"))]
 static LAST_PREWARM_SECS: AtomicU64 = AtomicU64::new(0);
 static THINKING_REJECTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static REASONING_BUDGET_MODELS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -29,24 +33,30 @@ const RESULT_CACHE_LIMIT: usize = 64;
 const RESULT_CACHE_TTL: Duration = Duration::from_secs(600);
 const YOUDAO_JSONAPI_URL: &str = "https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4";
 
-pub(super) fn translation_client() -> Result<reqwest::Client, String> {
-    if let Some(client) = TRANSLATION_CLIENT.get() {
+pub(super) fn translation_client(base_url: &str) -> Result<reqwest::Client, String> {
+    let pool = if super::checked_base_url(base_url)?.scheme() == "http" {
+        &LOCAL_TRANSLATION_CLIENT
+    } else {
+        &TRANSLATION_CLIENT
+    };
+    if let Some(client) = pool.get() {
         return Ok(client.clone());
     }
-    let client = http_client(Duration::from_secs(90))?;
-    let _ = TRANSLATION_CLIENT.set(client.clone());
-    Ok(TRANSLATION_CLIENT.get().cloned().unwrap_or(client))
+    let client = http_client(Duration::from_secs(90), base_url)?;
+    let _ = pool.set(client.clone());
+    Ok(pool.get().cloned().unwrap_or(client))
 }
 
 fn fast_client() -> Result<reqwest::Client, String> {
     if let Some(client) = FAST_CLIENT.get() {
         return Ok(client.clone());
     }
-    let client = http_client(Duration::from_secs(8))?;
+    let client = http_client(Duration::from_secs(8), "https://dict.youdao.com")?;
     let _ = FAST_CLIENT.set(client.clone());
     Ok(FAST_CLIENT.get().cloned().unwrap_or(client))
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 pub fn prewarm_connections(use_fast: bool) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -65,7 +75,7 @@ pub fn prewarm_connections(use_fast: bool) {
     let (client, endpoint) = if use_fast {
         (fast_client(), "https://dict.youdao.com/favicon.ico".to_string())
     } else if let Ok(Some(service)) = read_saved_service() {
-        (translation_client(), api_url(&service.base_url, "models"))
+        (translation_client(&service.base_url), api_url(&service.base_url, "models"))
     } else {
         return;
     };
@@ -490,7 +500,7 @@ async fn translate(
     {
         ensure_min_max_tokens(&mut body, 8192);
     }
-    let client = translation_client()?;
+    let client = translation_client(&service.base_url)?;
     let endpoint = api_url(&service.base_url, "chat/completions");
     let mut retried_for_reasoning = false;
     loop {

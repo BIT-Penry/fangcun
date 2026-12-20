@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "方寸商店预检",
+  "identifier": "com.fangcun.mas-preflight",
+  "build": {
+    "beforeBuildCommand": "node scripts/mas-preflight.mjs frontend",
+    "frontendDist": "../output/mas-preflight/web"
+  },
+  "app": {
+    "security": {
+      "capabilities": ["default", "translation-window"]
+    }
+  },
+  "plugins": { "updater": null },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "createUpdaterArtifacts": false,
+    "category": "Productivity",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-",
+      "entitlements": "mas/Entitlements.plist",
+      "infoPlist": "mas/Info.plist"
+    }
+  }
+}

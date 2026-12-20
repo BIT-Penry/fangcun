@@ -430,3 +430,33 @@ describe("HomePage", () => {
     window.removeEventListener("fangcun:open-search", openSearch);
   });
 });
+
+it("兼容旧偏好，首页置顶工具与实际模块顺序可用键盘调整和重置", async () => {
+  const user = userEvent.setup();
+  const store = new Map([
+    ["fangcun:tools:pinned", '["qr","missing","qr","time"]'],
+    ["fangcun:home:order", '["recent","pinned","invalid","recent"]'],
+    ["fangcun:home:options", '{"resets":false}'],
+  ]);
+  vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k), setItem: (k: string, v: string) => store.set(k, v) });
+  try {
+    renderHome();
+    const recent = await screen.findByRole("region", { name: "最近更改" });
+    const pins = screen.getByRole("navigation", { name: "置顶工具" });
+    expect(screen.getByRole("link", { name: "二维码" })).toHaveAttribute("href", "/tools/qr");
+    expect(recent.compareDocumentPosition(pins) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "自定义首页" }));
+    const up = screen.getByRole("button", { name: "上移置顶工具" });
+    up.focus();
+    await user.keyboard("{Enter}");
+    expect(up).toHaveFocus();
+    expect(pins.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(JSON.parse(store.get("fangcun:home:order")!)).toEqual(["pinned", "recent", "resets", "panels"]);
+    await user.click(screen.getByRole("button", { name: "恢复默认顺序" }));
+    expect(JSON.parse(store.get("fangcun:home:order")!)[0]).toBe("resets");
+    expect(screen.queryByRole("link", { name: /额度重置提醒/ })).toBeNull();
+    await user.click(screen.getByLabelText("显示工具箱中已置顶的工具"));
+    expect(pins).not.toBeInTheDocument();
+    expect(store.get("fangcun:tools:pinned")).toContain("qr");
+  } finally { vi.unstubAllGlobals(); }
+});

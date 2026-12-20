@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { BookmarkEditor } from "./BookmarkEditor";
@@ -166,4 +166,57 @@ describe("bookmark source refresh", () => {
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onSave).not.toHaveBeenCalled();
   });
+});
+
+it("中文候选确认不会创建标签，Esc 先收起标签再询问是否放弃书签", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<BookmarkEditor {...baseProps} onClose={onClose} />);
+  await user.type(screen.getByLabelText("标题"), "待整理的文献");
+  const input = screen.getByLabelText("搜索或新建书签标签");
+  await user.type(input, "研究");
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(input).toHaveValue("研究");
+  expect(screen.queryByLabelText("移除标签 研究")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(screen.getByLabelText("移除标签 研究")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(confirm).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("待整理的文献")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(confirm).toHaveBeenCalledTimes(2);
+  confirm.mockRestore();
+});
+
+it("键盘焦点留在书签弹窗，关闭后回到入口", async () => {
+  const user = userEvent.setup();
+  render(<button>入口</button>);
+  const trigger = screen.getByRole("button", { name: "入口" });
+  trigger.focus();
+  const view = render(<BookmarkEditor {...baseProps} />);
+  const first = screen.getByRole("button", { name: "关闭" });
+  const last = screen.getByRole("button", { name: "保存书签" });
+  last.focus();
+  await user.tab();
+  expect(first).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(last).toHaveFocus();
+  view.unmount();
+  expect(trigger).toHaveFocus();
+});
+
+it.each(["取消", "保存书签"])("网址仍有焦点时点击%s不会触发意外联网", async name => {
+  const user = userEvent.setup();
+  const metadataLoader = vi.fn();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<BookmarkEditor {...baseProps} metadataLoader={metadataLoader} />);
+  await user.type(screen.getByLabelText("网页地址"), "https://example.org/only");
+  await user.click(screen.getByRole("button", { name }));
+  expect(metadataLoader).not.toHaveBeenCalled();
+  expect(name === "取消" ? baseProps.onClose : baseProps.onSave).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
 });

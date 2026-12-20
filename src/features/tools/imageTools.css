@@ -59,6 +59,14 @@
   line-height: 1.85; font-size: 15px; background: color-mix(in srgb, var(--surface-muted) 67%, var(--surface));
 }
 .picture-reader textarea::placeholder { color: var(--text-muted); opacity: 1; font-size: 14px; }
+.picture-desk.windows-text-review { grid-template-columns: minmax(0, 1fr); }
+.windows-text-guide { display: grid; gap: 7px; }
+.windows-text-guide kbd {
+  display: inline-block; font: 600 14px/1.5 var(--font-ui); white-space: nowrap;
+  padding: 0 6px; color: var(--text); border: 1px solid var(--border); border-radius: 5px; background: var(--surface-muted);
+}
+.windows-text-guide summary { width: fit-content; font-size: 14px; color: var(--accent); cursor: pointer; }
+.windows-text-guide details p { margin-top: 6px; }
 .picture-code-art { gap: 17px; color: color-mix(in srgb, #777cc5 58%, var(--surface));
   background: radial-gradient(color-mix(in srgb, #777cc5 15%, transparent) .8px, transparent 1px) center / 14px 14px, color-mix(in srgb, #777cc5 4%, var(--surface)); }
 .picture-code-art img { width: min(100%, clamp(200px, var(--workspace-height) - 390px, 304px)); image-rendering: pixelated; box-shadow: var(--soft-shadow); }

@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { tip } from "../guide/tips";
 import { BookmarkFinder } from "./BookmarkFinder";
 import { type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +9,8 @@ import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { BookmarkEditor } from "./BookmarkEditor";
 import { buildBookmarkHtml } from "./export";
 import { parseBookmarkHtml } from "./import";
-import { fetchImportBookmarkMetadata } from "./metadata";
+import { fetchBookmarkMetadata, fetchImportBookmarkMetadata, type BookmarkRecipient } from "./metadata";
+import { getAiServiceConfig } from "../../shared/aiService";
 import { useBookmarksStore } from "./BookmarksContext";
 import type { Bookmark, BookmarkFolder, BookmarkImportPreview, BookmarkImportStrategy, BookmarkInput } from "./types";
 import { bookmarkHostname, normalizeBookmarkUrl } from "./url";
@@ -16,6 +18,7 @@ import { openExternalUrl } from "../../shared/openExternal";
 import { useSessionState } from "../../shared/useSessionState";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { folderPathById } from "./folders";
+import "./bookmarkImport.css";
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
@@ -32,7 +35,60 @@ interface BookmarkCardProps {
 
 type DragItem = { kind: "folder" | "bookmark"; id: string };
 type BookmarkSort = "updated-desc" | "created-desc" | "created-asc" | "title-asc" | "title-desc" | "domain-asc";
-const AUTO_ENRICH_IMPORT_LIMIT = 30;
+type ImportEnrichment = "local" | "web" | BookmarkRecipient;
+
+function ImportOptions({ value, onChange, count, disabled }: {
+  value: ImportEnrichment;
+  onChange: (next: ImportEnrichment) => void;
+  count: number;
+  disabled: boolean;
+}) {
+  const online = value !== "local";
+  const [recipient, setRecipient] = useState<BookmarkRecipient | null>(null);
+  const [hint, setHint] = useState("");
+  useEffect(() => {
+    if (!online) return;
+    let active = true;
+    setHint("正在读取本机服务设置…");
+    void getAiServiceConfig().then((config) => {
+      if (!active) return;
+      if (!config.configured) {
+        setHint("尚无可用的智能服务，可先在「设置」中配置。");
+        return;
+      }
+      const host = new URL(config.baseUrl).host;
+      setRecipient({ name: config.displayName, endpoint: config.baseUrl });
+      setHint(`将网页域名、标题、简介和正文片段发送给 ${config.displayName}（${host}），可能产生费用。`);
+    }).catch(() => {
+      if (active) setHint("未能读取智能服务设置，仍可使用网页原始资料。");
+    });
+    return () => { active = false; };
+  }, [online]);
+
+  return <fieldset disabled={disabled} className="import-privacy">
+    <legend>导入后处理</legend>
+    <p className="import-security-note">
+      {online
+        ? "确认导入后再联网。含私密链接时，建议仅在本机导入。"
+        : `本次 ${count} 条书签仅在本机导入，联网默认关闭。`}
+    </p>
+    <label className="import-enrichment-option">
+      <input type="checkbox" checked={online} onChange={(event) => {
+        setRecipient(null);
+        onChange(event.target.checked ? "web" : "local");
+      }} />
+      <span><strong>联网补全网页资料</strong>
+        <small>访问书签网站与图标来源，补全缺失的简介和图标，保留原标题。</small>
+      </span>
+    </label>
+    {online && <label className="import-enrichment-option">
+      <input type="checkbox" checked={typeof value === "object"} disabled={!recipient}
+        onChange={(event) => onChange(event.target.checked && recipient ? recipient : "web")} />
+      <span><strong>用 AI 生成缺失的简介</strong><small aria-live="polite">{hint}</small></span>
+    </label>}
+  </fieldset>;
+}
+
 type FolderDeleteRequest = {
   id: string;
   path: string;
@@ -342,7 +398,7 @@ export function BookmarksPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<BookmarkImportPreview | null>(null);
   const [importStrategy, setImportStrategy] = useState<BookmarkImportStrategy>("skip");
-  const [enrichAfterImport, setEnrichAfterImport] = useState(true);
+  const [enrichAfterImport, setEnrichAfterImport] = useState<ImportEnrichment>("local");
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [enrichingImport, setEnrichingImport] = useState(false);
@@ -365,6 +421,15 @@ export function BookmarksPage() {
   const [contextMenuError, setContextMenuError] = useState("");
   const [savingFolder, setSavingFolder] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
+  const importDialog = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!importPreview) return;
+    const opener = document.activeElement;
+    importDialog.current?.querySelector("button")?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [importPreview]);
   const pointerDrag = useRef<PointerDragSession | null>(null);
   const suppressDragClick = useRef(false);
   const loadMoreCards = useRef<HTMLButtonElement>(null);
@@ -747,7 +812,7 @@ export function BookmarksPage() {
   };
 
   const deleteBookmark = async (bookmark: Bookmark) => {
-    if (!window.confirm(`删除书签“${bookmark.title}”？此操作无法撤销。`)) return;
+    if (!await confirmAction(`删除书签“${bookmark.title}”？此操作无法撤销。`)) return;
     try {
       await repository.deleteBookmark(bookmark.id);
       setFeedback("已删除书签");
@@ -888,7 +953,7 @@ export function BookmarksPage() {
       );
       setImportPreview({ ...preview, existingCount });
       setImportStrategy("skip");
-      setEnrichAfterImport(preview.bookmarks.length <= AUTO_ENRICH_IMPORT_LIMIT);
+      setEnrichAfterImport("local");
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "无法解析 Bookmark HTML 文件");
     } finally {
@@ -899,16 +964,22 @@ export function BookmarksPage() {
   const enrichImportedBookmarks = async (
     targets: { id: string; url: string }[],
     importSummary: string,
+    mode: "web" | BookmarkRecipient,
   ) => {
     setEnrichingImport(true);
+    const hasDescription = new Set(bookmarks.filter((item) => item.description.trim()).map((item) => item.id));
     let completed = 0;
     let enriched = 0;
     let failed = 0;
+    let fallback = 0;
     for (let index = 0; index < targets.length; index += 3) {
       const batch = targets.slice(index, index + 3);
       const results = await Promise.all(batch.map(async (target) => {
         try {
-          const metadata = await fetchImportBookmarkMetadata(target.url);
+          const metadata = mode === "web" || hasDescription.has(target.id)
+            ? await fetchBookmarkMetadata(target.url)
+            : await fetchImportBookmarkMetadata(target.url, mode);
+          if (metadata.warning) fallback++;
           if (!metadata.description && !metadata.faviconUrl) return false;
           await repository.updateBookmarkMetadata(target.id, metadata.description, metadata.faviconUrl);
           return true;
@@ -923,7 +994,9 @@ export function BookmarksPage() {
     }
     await load();
     setImportNotice(
-      `${importSummary}。标题保留 HTML 原文，已补全 ${enriched} 条简介或图标${failed ? `，${failed} 条网页未能获取` : ""}`,
+      `${importSummary}。标题保留 HTML 原文，已补全 ${enriched} 条简介或图标`
+      + (fallback ? `，${fallback} 条 AI 处理未完成，已改用网页原始资料` : "")
+      + (failed ? `，${failed} 条未能补全` : ""),
     );
     setEnrichingImport(false);
   };
@@ -942,8 +1015,8 @@ export function BookmarksPage() {
       setImportNotice(summary);
       setImportPreview(null);
       await load();
-      if (enrichAfterImport && result.enrichmentTargets.length > 0) {
-        void enrichImportedBookmarks(result.enrichmentTargets, summary);
+      if (enrichAfterImport !== "local" && result.enrichmentTargets.length > 0) {
+        void enrichImportedBookmarks(result.enrichmentTargets, summary, enrichAfterImport);
       }
     } catch {
       setLoadError("导入失败，未完整写入的内容已撤销，请重试");
@@ -1382,7 +1455,21 @@ export function BookmarksPage() {
 
       {importPreview && (
         <div className="dialog-backdrop">
-          <section role="dialog" aria-modal="true" aria-labelledby="bookmark-import-title" className="bookmark-editor import-dialog">
+          <section ref={importDialog} role="dialog" aria-modal="true" aria-labelledby="bookmark-import-title" className="bookmark-editor import-dialog"
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape" && !importing) {
+                event.preventDefault();
+                setImportPreview(null);
+              }
+              if (event.key !== "Tab") return;
+              const fields = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+              const first = fields[0], last = fields[fields.length - 1];
+              if (event.target === (event.shiftKey ? first : last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first)?.focus();
+              }
+            }}>
             <header className="bookmark-editor-header">
               <div><h2 id="bookmark-import-title">导入检查</h2></div>
               <button type="button" className="icon-button" onClick={() => setImportPreview(null)} disabled={importing} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
@@ -1419,16 +1506,8 @@ export function BookmarksPage() {
                   </label>
                 </fieldset>
               )}
-              <label className="import-enrichment-option">
-                <input type="checkbox" checked={enrichAfterImport} onChange={(event) => setEnrichAfterImport(event.target.checked)} />
-                <span>
-                  <strong>导入后补全卡片资料</strong>
-                  <small>{importPreview.bookmarks.length > AUTO_ENRICH_IMPORT_LIMIT
-                    ? `本次有 ${importPreview.bookmarks.length} 条书签，为避免大量联网与 AI 请求已默认关闭；需要时仍可手动开启。`
-                    : "保留 HTML 中的标题；后台抓取网站图标，并用设置中的 AI 服务生成缺失简介。"}</small>
-                </span>
-              </label>
-              <p className="import-security-note">只读取 HTML 中的链接与文件夹，不执行脚本，也不加载远程资源。</p>
+              <ImportOptions value={enrichAfterImport} onChange={setEnrichAfterImport}
+                count={importPreview.bookmarks.length} disabled={importing} />
               <footer className="bookmark-editor-actions">
                 <button type="button" className="button-secondary" onClick={() => setImportPreview(null)} disabled={importing}>取消</button>
                 <button type="button" className="button-primary" onClick={() => void importBookmarks()} disabled={importActionDisabled}>{importActionLabel}</button>

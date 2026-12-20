@@ -141,6 +141,11 @@ try {
     $null = Wait-FangcunControl '搜索工具'
     Save-FangcunWindow '03-tools'
 
+    # This fixture edits only the freshly installed, hosted preview and its synthetic clipboard.
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        . "$PSScriptRoot\windows-product-fixture.ps1"
+    }
+
     # Exercise both reminder surfaces without enabling the public feed.
     Invoke-FangcunControl '打开额度重置提醒'
     $null = Wait-FangcunControl '开启自动检查'

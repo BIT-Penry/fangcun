@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { FeatureGuide } from "../guide/Guide";
 import { tip } from "../guide/tips";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -255,8 +256,8 @@ export function ColorWorkbench({ picked, children }: { picked: string | null; ch
         <button className="palette-restore" onClick={() => open(item)}><Strip colors={item.colors} />{item.name}</button>
         <div className="palette-row">
           <CopyColor text={exportColors(item.colors, "HEX")} label="复制 HEX" />
-          <button className="picture-link" aria-label={"删除色板 " + item.name} onClick={() => {
-            if (window.confirm("确定删除色板「" + item.name + "」？")) updateSaved(saved.filter((_, j) => j !== i));
+          <button className="picture-link" aria-label={"删除色板 " + item.name} onClick={async () => {
+            if (await confirmAction("确定删除色板「" + item.name + "」？")) updateSaved(saved.filter((_, j) => j !== i));
           }}><Trash2 size={15} />删除</button>
         </div>
       </section>)}

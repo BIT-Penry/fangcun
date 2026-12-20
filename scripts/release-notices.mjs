@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const target = process.argv[2] || "aarch64-apple-darwin";
-const output = path.join(root, "output", "release");
+if (!/^[a-z0-9_]+(?:-[a-z0-9_]+)+$/i.test(target)) throw new Error("Invalid Cargo target");
+const output = path.join(root, "output", process.argv.includes("--preview") ? "goal/notices/" + target : "release");
 fs.mkdirSync(output, { recursive: true });
 const sections = ["Fangcun third-party notices", "Includes installed JavaScript dependencies and Cargo packages for " + target + ". Some build-time dependencies are included conservatively."];
 const missing = [];
@@ -69,11 +70,20 @@ function walk(manifestPath) {
   }
 }
 walk(path.join(root, "package.json"));
+collect("assets: @lobehub/icons-static-svg@1.102.0", path.join(root, "public", "provider-icons"), "MIT");
+
+function crateArchive(pkg) {
+  if (pkg.source.startsWith("registry+")) return `https://crates.io/api/v1/crates/${pkg.name}/${pkg.version}/download`;
+  const git = /^git\+https:\/\/github\.com\/([\w.-]+\/[\w.-]+)(?:\?[^#]*)?#([a-f0-9]{40})$/.exec(pkg.source);
+  if (!git) throw new Error("Review source archive for " + pkg.name);
+  return `https://github.com/${git[1].replace(/\.git$/, "")}/archive/${git[2]}.tar.gz`;
+}
+
 const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--offline", "--format-version", "1", "--filter-platform", target, "--manifest-path", path.join(root, "src-tauri/Cargo.toml")], { maxBuffer: 32 * 1024 * 1024 }).toString());
 for (const pkg of metadata.packages.sort((a, b) => a.name.localeCompare(b.name))) {
   if (!pkg.source) continue;
   const directory = path.dirname(pkg.manifest_path);
-  collect(`cargo: ${pkg.name}@${pkg.version}`, directory, pkg.license, pkg.license_file ? path.resolve(directory, pkg.license_file) : null, `https://crates.io/api/v1/crates/${pkg.name}/${pkg.version}/download`, pkg.authors);
+  collect(`cargo: ${pkg.name}@${pkg.version}`, directory, pkg.license, pkg.license_file ? path.resolve(directory, pkg.license_file) : null, crateArchive(pkg), pkg.authors);
 }
 fs.writeFileSync(path.join(output, "THIRD_PARTY_NOTICES.txt"), sections.join("\n") + "\n");
 fs.writeFileSync(path.join(output, "notice-review.json"), JSON.stringify({ target, packages: count, missingLicenseFiles: missing, supplementedPackages: supplemented, note: "Includes upstream licensing statements and standard terms where a standalone license file was not shipped. This is a notices inventory, not legal certification." }, null, 2) + "\n");

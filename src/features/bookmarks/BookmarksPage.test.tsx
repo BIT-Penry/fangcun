@@ -9,8 +9,14 @@ import { BookmarksPage } from "./BookmarksPage";
 import type { Bookmark, BookmarksStore } from "./types";
 import { BrowserPreferenceProvider } from "../../app/browser/BrowserPreferenceProvider";
 import { openExternalUrl } from "../../shared/openExternal";
+import { getAiServiceConfig } from "../../shared/aiService";
 import { fetchBookmarkMetadata, fetchImportBookmarkMetadata } from "./metadata";
 
+vi.mock("../../shared/aiService", () => ({
+  getAiServiceConfig: vi.fn().mockResolvedValue({
+    configured: true, provider: "custom", displayName: "测试服务", baseUrl: "https://model.example/v1", model: "sample",
+  }),
+}));
 vi.mock("./metadata", () => ({
   fetchBookmarkMetadata: vi.fn().mockResolvedValue({ title: null, description: null, faviconUrl: null, aiEnhanced: false, warning: null }),
   fetchAiBookmarkMetadata: vi.fn().mockResolvedValue({ title: null, description: null, faviconUrl: null, aiEnhanced: false, warning: null }),
@@ -526,10 +532,17 @@ describe("BookmarksPage", () => {
     expect(within(dialog).getByRole("button", { name: "导入 1 条书签" })).toBeEnabled();
   });
 
-  it("does not start hundreds of AI enrichment requests by default for a large import", async () => {
+  it.each([1, 30, 31])("imports %i bookmarks locally without visiting sites or contacting AI by default", async (count) => {
     const user = userEvent.setup();
-    renderPage(createStore({ listBookmarks: vi.fn().mockResolvedValue([]) }));
-    const links = Array.from({ length: 31 }, (_, index) =>
+    const store = createStore({
+      listBookmarks: vi.fn().mockResolvedValue([]),
+      importBookmarks: vi.fn().mockResolvedValue({
+        importedCount: count, updatedCount: 0, skippedCount: 0,
+        enrichmentTargets: [{ id: "sample", url: "https://example.com/0" }],
+      }),
+    });
+    renderPage(store);
+    const links = Array.from({ length: count }, (_, index) =>
       `<DT><A HREF="https://example.com/${index}">示例 ${index}</A>`).join("");
 
     await user.upload(
@@ -538,8 +551,59 @@ describe("BookmarksPage", () => {
     );
 
     const dialog = await screen.findByRole("dialog", { name: "导入检查" });
-    expect(within(dialog).getByLabelText(/导入后补全卡片资料/)).not.toBeChecked();
-    expect(within(dialog).getByText(/31 条书签.*默认关闭/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/联网补全网页资料/)).not.toBeChecked();
+    expect(within(dialog).getByText(new RegExp(`${count} 条书签.*默认关闭`))).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: `导入 ${count} 条书签` }));
+    expect(await screen.findByRole("status")).toHaveTextContent(`已导入 ${count} 条`);
+    expect(store.importBookmarks).toHaveBeenCalledTimes(1);
+    expect(getAiServiceConfig).not.toHaveBeenCalled();
+    expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+  });
+
+  it("clears consent when the import is cancelled or remote access is turned off", async () => {
+    const user = userEvent.setup();
+    renderPage(createStore());
+    const file = new File(['<DL><DT><A HREF="https://example.com/docs">资料</A></DL>'], "docs.html", { type: "text/html" });
+    const choose = () => user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), file);
+    await choose();
+    await user.click(await screen.findByLabelText(/联网补全网页资料/));
+    await user.click(await screen.findByText(/将网页域名.*测试服务/));
+    expect(screen.getByLabelText(/用 AI 生成缺失/)).toBeChecked();
+    await user.click(screen.getByLabelText(/联网补全网页资料/));
+    expect(screen.queryByLabelText(/用 AI 生成缺失/)).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText(/联网补全网页资料/));
+    expect(await screen.findByLabelText(/用 AI 生成缺失/)).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await choose();
+    expect(await screen.findByLabelText(/联网补全网页资料/)).not.toBeChecked();
+    expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+  });
+
+  it("can fill webpage details without AI if a service is unavailable", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getAiServiceConfig).mockRejectedValueOnce(new Error("unavailable"));
+    vi.mocked(fetchBookmarkMetadata).mockResolvedValueOnce({
+      title: "网页标题", description: "网页简介", faviconUrl: null, aiEnhanced: false, warning: null,
+    });
+    const store = createStore({
+      importBookmarks: vi.fn().mockResolvedValue({
+        importedCount: 1, updatedCount: 0, skippedCount: 0,
+        enrichmentTargets: [{ id: "sample", url: "https://example.com/docs" }],
+      }),
+    });
+    renderPage(store);
+    const file = new File(['<DL><DT><A HREF="https://example.com/docs">资料</A></DL>'], "docs.html", { type: "text/html" });
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), file);
+    await user.click(await screen.findByLabelText(/联网补全网页资料/));
+    expect(await screen.findByText(/未能读取智能服务设置/)).toBeVisible();
+    expect(screen.getByLabelText(/用 AI 生成缺失/)).toBeDisabled();
+    expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "导入 1 条书签" }));
+    await waitFor(() => expect(store.updateBookmarkMetadata).toHaveBeenCalledWith("sample", "网页简介", null));
+    expect(fetchBookmarkMetadata).toHaveBeenCalledWith("https://example.com/docs");
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
   });
 
   it("only offers a duplicate strategy when imported URLs already exist", async () => {
@@ -560,6 +624,29 @@ describe("BookmarksPage", () => {
 
     await user.click(within(dialog).getByLabelText(/补全缺失信息/));
     expect(within(dialog).getByRole("button", { name: "补全 1 条已有书签" })).toBeEnabled();
+  });
+
+  it("does not ask AI about an existing bookmark that only needs an icon", async () => {
+    const user = userEvent.setup();
+    const store = createStore({
+      listBookmarks: async () => [{ ...savedBookmark, faviconUrl: null }],
+      countExistingBookmarks: async () => 1,
+      importBookmarks: async () => ({
+        importedCount: 0, updatedCount: 1, skippedCount: 0,
+        enrichmentTargets: [{ id: savedBookmark.id, url: savedBookmark.url }],
+      }),
+    });
+    renderPage(store);
+    await screen.findByRole("heading", { name: savedBookmark.title });
+    const file = new File([`<DL><DT><A HREF="${savedBookmark.url}">资料</A></DL>`], "docs.html", { type: "text/html" });
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), file);
+    await user.click(await screen.findByLabelText(/补全缺失信息/));
+    await user.click(screen.getByLabelText(/联网补全网页资料/));
+    await user.click(await screen.findByText(/将网页域名.*测试服务/));
+    expect(screen.getByLabelText(/用 AI 生成缺失/)).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "补全 1 条已有书签" }));
+    await waitFor(() => expect(fetchBookmarkMetadata).toHaveBeenCalledWith(savedBookmark.url));
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
   });
 
   it("keeps imported titles while filling descriptions and favicons in the background", async () => {
@@ -585,7 +672,12 @@ describe("BookmarksPage", () => {
 
     await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "bookmarks.html", { type: "text/html" }));
     const dialog = await screen.findByRole("dialog", { name: "导入检查" });
-    expect(within(dialog).getByLabelText(/导入后补全卡片资料/)).toBeChecked();
+    await user.click(within(dialog).getByLabelText(/联网补全网页资料/));
+    const ai = within(dialog).getByLabelText(/用 AI 生成缺失/);
+    expect(ai).not.toBeChecked();
+    expect(await within(dialog).findByText(/域名、标题、简介和正文片段.*测试服务.*model.example.*费用/)).toBeVisible();
+    await user.click(ai);
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "导入 1 条书签" }));
 
     await waitFor(() => expect(repository.updateBookmarkMetadata).toHaveBeenCalledWith(
@@ -594,6 +686,9 @@ describe("BookmarksPage", () => {
       "https://example.com/favicon.ico",
     ));
     expect(repository.updateBookmark).not.toHaveBeenCalled();
+    expect(fetchImportBookmarkMetadata).toHaveBeenCalledWith("https://example.com/docs", {
+      name: "测试服务", endpoint: "https://model.example/v1",
+    });
     expect(await screen.findByRole("status")).toHaveTextContent("标题保留 HTML 原文");
   });
 
@@ -630,6 +725,24 @@ describe("BookmarksPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "保存书签" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("只支持 http 或 https");
     expect(repository.createBookmark).not.toHaveBeenCalled();
+  });
+
+  it("桌面确认窗口等待和取消时均不删除书签", async () => {
+    const user = userEvent.setup();
+    const repository = createStore();
+    let decide!: (answer: boolean) => void;
+    const confirm = vi.spyOn(window, "confirm").mockImplementationOnce(() =>
+      new Promise<boolean>(resolve => { decide = resolve; }) as unknown as boolean);
+    renderPage(repository);
+    const remove = await screen.findByRole("button", { name: "删除 PyTorch 文档" });
+    await user.click(remove);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(repository.deleteBookmark).not.toHaveBeenCalled();
+    decide(false);
+    await user.tab();
+    expect(repository.deleteBookmark).not.toHaveBeenCalled();
+    expect(remove).toBeInTheDocument();
+    confirm.mockRestore();
   });
 
   it("edits and deletes an existing bookmark after confirmation", async () => {

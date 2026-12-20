@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
@@ -112,10 +113,11 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [preview, setPreview] = useState<AiPreview | null>(null);
   const aiRequest = useRef(0);
   const original = skill ?? EMPTY_INPUT;
-  const unsaved = mode === "edit" && (
-    status === "saving" || aiAction !== "idle" || tagText !== original.tags.join(", ")
+  const changed = mode === "edit" && (
+    tagText !== original.tags.join(", ")
     || (Object.keys(draft) as Array<keyof SkillInput>).some((key) => draft[key] !== original[key])
   );
+  const unsaved = changed || status === "saving" || aiAction !== "idle";
 
   const load = useCallback(async (notice = "") => {
     if (isNew || !skillId) return;
@@ -162,7 +164,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
   };
 
   const deleteSkill = async () => {
-    if (!skillId || isNew || !window.confirm(`删除 Skill“${draft.name || "未命名 Skill"}”？此操作无法撤销。`)) return;
+    if (!skillId || isNew || !await confirmAction(`删除 Skill“${draft.name || "未命名 Skill"}”？此操作无法撤销。`)) return;
     await repository.deleteSkill(skillId);
     returnToLibrary(true);
   };
@@ -182,7 +184,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
       };
       const library = await repository.listSkills({ includePackageData: true });
       const archive = buildSkillExport({ ...current, ...draft }, library);
-      if (archive.missingDependencies.length && !window.confirm(
+      if (archive.missingDependencies.length && !await confirmAction(
         `未找到依赖：${archive.missingDependencies.join("、")}。继续导出可能导致 Skill 不完整，是否继续？`,
       )) return;
       const target = await save({ defaultPath: archive.filename, filters: [{ name: "Agent Skill", extensions: ["zip"] }] });
@@ -297,14 +299,15 @@ function SkillDetail({ skillId }: { skillId: string }) {
   return (
     <section className="skill-detail-page" data-unsaved={unsaved || undefined}>
       <header className="skill-detail-header">
-        <button type="button" className="skill-back-button" disabled={status === "saving"} onClick={() => {
-          if (!unsaved || window.confirm("更改尚未保存，放弃编辑并返回技能库？")) returnToLibrary();
+        <button type="button" className="skill-back-button" disabled={status === "saving"} onClick={async () => {
+          if (!unsaved || await confirmAction("更改尚未保存，放弃编辑并返回技能库？")) returnToLibrary();
         }}><ArrowLeft aria-hidden="true" size={17} />返回技能库</button>
         <div className="skill-detail-actions">
           {!isNew && <button type="button" className="button-secondary" onClick={() => void copyContent()}>{copied ? <Check aria-hidden="true" size={15} /> : <Clipboard aria-hidden="true" size={15} />}{copied ? "已复制" : "复制正文"}</button>}
           {!isNew && <button type="button" className="button-secondary" disabled={status === "saving"} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
           {mode === "preview" ? <button type="button" className="button-primary" onClick={() => setMode("edit")}>编辑 Skill</button>
-            : <><button type="button" className="button-secondary" disabled={status === "saving"} onClick={() => {
+            : <><button type="button" className="button-secondary" disabled={status === "saving"} onClick={async () => {
+              if (changed && !await confirmAction(isNew ? "确定清空还未创建的技能内容？" : "确定放弃对这项技能的更改？")) return;
               setDraft(skill ? toInput(skill) : EMPTY_INPUT); setTagText(skill?.tags.join(", ") ?? "");
               discardSuggestion(); setMode(isNew ? "edit" : "preview");
             }}>{isNew ? "重置" : "取消编辑"}</button>

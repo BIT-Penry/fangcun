@@ -25,11 +25,10 @@ describe("PromptsRepository", () => {
   });
 
   it("creates a prompt and removes duplicate tags", async () => {
-    const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 });
-    const select = vi.fn().mockResolvedValueOnce([{ id: "tag-1" }]);
+    const db = { select: vi.fn(), execute: vi.fn(), writeRecord: vi.fn() };
     const ids = ["prompt-1", "tag-proposal"];
     const repository = new PromptsRepository(
-      { execute, select } as unknown as DatabasePort,
+      db,
       () => ids.shift() ?? "extra-id",
       () => "2026-08-21T00:00:00.000Z",
     );
@@ -41,10 +40,24 @@ describe("PromptsRepository", () => {
       isFavorite: true,
       tags: ["研究", "研究", ""],
     })).resolves.toBe("prompt-1");
-    expect(execute).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO prompts"), [
-      "prompt-1", "摘要", "Keep\nline breaks", "note", 1, "2026-08-21T00:00:00.000Z",
-    ]);
-    expect(execute).toHaveBeenCalledTimes(4);
+    expect(db.writeRecord).toHaveBeenCalledExactlyOnceWith({
+      id: "prompt-1", mode: "create", timestamp: "2026-08-21T00:00:00.000Z",
+      tags: [{ name: "研究", id: "tag-proposal" }],
+      data: { kind: "prompt", title: "摘要", content: "Keep\nline breaks", notes: "note", isFavorite: true },
+    });
+    expect(db.execute).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a rejected edit as an insert", async () => {
+    const db = { select: vi.fn(), execute: vi.fn(), writeRecord: vi.fn().mockRejectedValueOnce("要编辑的提示词不存在") };
+    const repository = new PromptsRepository(db);
+    await expect(repository.updatePrompt("existing", {
+      title: "标题", content: "原文", notes: "", isFavorite: false, tags: [],
+    })).rejects.toThrow("要编辑的提示词不存在");
+    expect(db.writeRecord).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: "existing", mode: "update", tags: [],
+    }));
+    expect(db.execute).not.toHaveBeenCalled();
   });
 
   it("rejects blank content", async () => {

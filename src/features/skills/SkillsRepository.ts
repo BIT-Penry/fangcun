@@ -1,3 +1,4 @@
+import { uniqueNames, writeRecord } from "../../shared/db/database";
 import { likePattern } from "../../shared/db/search";
 import type { DatabasePort } from "../../shared/db/types";
 import type { ListSkillsOptions, Skill, SkillInput, SkillSourceUpdate, SkillsStore } from "./types";
@@ -21,15 +22,6 @@ interface SkillRow {
 }
 
 interface TagRow { skill_id: string; name: string }
-
-function cleanStrings(values: string[]): string[] {
-  const unique = new Map<string, string>();
-  for (const value of values) {
-    const clean = value.trim();
-    if (clean) unique.set(clean.toLocaleLowerCase(), clean);
-  }
-  return [...unique.values()];
-}
 
 function parseJsonArray<T>(value: string): T[] {
   try {
@@ -110,36 +102,25 @@ export class SkillsRepository implements SkillsStore {
   }
 
   async createSkill(input: SkillInput): Promise<string> {
-    if (!input.name.trim()) throw new Error("Skill 名称不能为空");
-    if (!input.content.trim()) throw new Error("SKILL.md 内容不能为空");
-    const id = this.createId();
-    const timestamp = this.now();
-    await this.db.execute(
-      `INSERT INTO skills(id, name, description, content, notes, source_name, package_type, package_data,
-                          cover_data_url, is_favorite, compatibility_json, resources_json, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)`,
-      [id, input.name.trim(), input.description.trim(), input.content, input.notes.trim(), input.sourceName,
-        input.packageType, input.packageData, input.coverDataUrl, input.isFavorite ? 1 : 0,
-        JSON.stringify(cleanStrings(input.compatibility)), JSON.stringify(input.resources), timestamp],
-    );
-    await this.replaceTags(id, input.tags, timestamp);
-    return id;
+    return this.saveSkill(input);
   }
 
   async updateSkill(id: string, input: SkillInput): Promise<void> {
+    await this.saveSkill(input, id);
+  }
+
+  private async saveSkill(input: SkillInput, id?: string): Promise<string> {
     if (!input.name.trim()) throw new Error("Skill 名称不能为空");
     if (!input.content.trim()) throw new Error("SKILL.md 内容不能为空");
-    const timestamp = this.now();
-    const result = await this.db.execute(
-      `UPDATE skills SET name=$1, description=$2, content=$3, notes=$4, source_name=$5,
-       package_type=$6, package_data=$7, cover_data_url=$8, is_favorite=$9,
-       compatibility_json=$10, resources_json=$11, updated_at=$12 WHERE id=$13`,
-      [input.name.trim(), input.description.trim(), input.content, input.notes.trim(), input.sourceName,
-        input.packageType, input.packageData, input.coverDataUrl, input.isFavorite ? 1 : 0,
-        JSON.stringify(cleanStrings(input.compatibility)), JSON.stringify(input.resources), timestamp, id],
-    );
-    if (!result.rowsAffected) throw new Error("要编辑的 Skill 不存在");
-    await this.replaceTags(id, input.tags, timestamp);
+    return writeRecord(this.db, this.createId, {
+      id, timestamp: this.now(), tags: input.tags,
+      data: {
+        kind: "skill", name: input.name.trim(), description: input.description.trim(), content: input.content,
+        notes: input.notes.trim(), sourceName: input.sourceName, packageType: input.packageType,
+        packageData: input.packageData, coverDataUrl: input.coverDataUrl, isFavorite: input.isFavorite,
+        compatibility: uniqueNames(input.compatibility), resources: input.resources,
+      },
+    });
   }
 
   async updateSkillsFromSource(updates: SkillSourceUpdate[]): Promise<void> {
@@ -186,20 +167,5 @@ export class SkillsRepository implements SkillsStore {
        GROUP BY s.id ORDER BY s.is_favorite DESC, s.updated_at DESC LIMIT $2`, [pattern, limit],
     );
     return rows.map((row) => rowToSkill(row, row.tag_names?.split(String.fromCharCode(31)).filter(Boolean) ?? []));
-  }
-
-  private async replaceTags(skillId: string, values: string[], timestamp: string): Promise<void> {
-    await this.db.execute("DELETE FROM skill_tag_links WHERE skill_id = $1", [skillId]);
-    for (const name of cleanStrings(values)) {
-      await this.db.execute(
-        `INSERT INTO skill_tags(id,name,created_at,updated_at) VALUES($1,$2,$3,$3)
-         ON CONFLICT(name) DO NOTHING`, [this.createId(), name, timestamp],
-      );
-      const [tag] = await this.db.select<{ id: string }>(
-        "SELECT id FROM skill_tags WHERE name = $1 COLLATE NOCASE LIMIT 1", [name],
-      );
-      if (!tag) throw new Error("无法保存 Skill 标签");
-      await this.db.execute("INSERT INTO skill_tag_links(skill_id,tag_id) VALUES($1,$2)", [skillId, tag.id]);
-    }
   }
 }

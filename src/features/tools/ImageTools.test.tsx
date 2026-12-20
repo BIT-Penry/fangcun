@@ -33,6 +33,59 @@ afterEach(() => {
 });
 
 describe("文字识别", () => {
+  it("explains Windows system extraction and edits explicitly pasted text without reading the clipboard or uploading images", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const user = userEvent.setup();
+    const readText = vi.spyOn(navigator.clipboard, "readText");
+    const fetch = vi.spyOn(window, "fetch");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    expect(screen.getByText(/未内置 OCR/)).toBeVisible();
+    expect(screen.getByText("Win + Shift + T")).toBeVisible();
+    expect(screen.queryByLabelText("选择图片文件")).toBeNull();
+    const field = screen.getByRole("textbox", { name: "校对文字" });
+    expect(field).toHaveFocus();
+    expect(button("合并断行")).toBeDisabled();
+    expect(button("复制文字")).toBeDisabled();
+    await user.paste("方寸\n之间\n\nLocal\nfirst");
+    expect(field).toHaveAttribute("data-unsaved", "true");
+    await user.click(button("合并断行"));
+    expect(field).toHaveValue("方寸之间\n\nLocal first");
+    await user.click(button("恢复断行"));
+    expect(field).toHaveValue("方寸\n之间\n\nLocal\nfirst");
+    await user.click(button("复制文字"));
+    expect(field).not.toHaveAttribute("data-unsaved");
+    expect(readText).not.toHaveBeenCalled();
+    expect(await navigator.clipboard.readText()).toBe("方寸\n之间\n\nLocal\nfirst");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps Windows edits when the clipboard contains an image or a previous copy is still pending", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const user = userEvent.setup();
+    let finish!: () => void;
+    vi.spyOn(navigator.clipboard, "writeText").mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("校对文字");
+    await user.paste("原文");
+    await user.click(button("复制文字"));
+    fireEvent.change(field, { target: { value: "修订稿" } });
+    await act(async () => finish());
+    expect(field).toHaveAttribute("data-unsaved", "true");
+    expect(button("复制文字")).toBeEnabled();
+    fireEvent.paste(field, { clipboardData: { getData: () => "", files: [source()] } });
+    expect(screen.getByRole("status")).toHaveTextContent("请先在截图工具中复制文字");
+    expect(field).toHaveValue("修订稿");
+    await user.click(screen.getByText("快捷键无效或无法识别？"));
+    expect(screen.getByText(/复制所有文本/)).toBeVisible();
+    expect(screen.getByText(/OCR 组件/)).toBeVisible();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await user.click(screen.getByRole("link", { name: "返回工具箱" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(field).toHaveValue("修订稿");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("extracts raw image bytes locally and copies the user's corrected text", async () => {
     const user = userEvent.setup();
     vi.mocked(invoke).mockResolvedValueOnce("方寸 OCR");

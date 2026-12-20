@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
@@ -356,7 +357,7 @@ export function SkillsPage() {
   };
 
   const saveArchive = async (archive: SkillExportArchive, label: string, primaryNames: string[]) => {
-    if (archive.missingDependencies.length && !window.confirm(
+    if (archive.missingDependencies.length && !await confirmAction(
       `未找到依赖：${archive.missingDependencies.join("、")}。继续导出可能导致 Skill 不完整，是否继续？`,
     )) return;
     const target = await save({

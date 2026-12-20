@@ -1,0 +1,30 @@
+.import-dialog .import-preview { gap: 14px; padding-block: 16px; }
+.import-dialog .import-checks { gap: 8px; }
+.import-dialog .import-privacy { min-width: 0; margin: 0; }
+.import-dialog .import-privacy legend { margin: 0; }
+.import-dialog .import-security-note,
+.import-dialog .import-check-row span,
+.import-dialog .import-strategy-option small,
+.import-dialog .import-enrichment-option small {
+  max-width: none;
+  color: color-mix(in srgb, var(--text) 74%, var(--surface));
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.import-dialog .import-enrichment-option { padding-top: 0; border: 0; }
+.import-dialog .import-enrichment-option input { margin-inline: 0; }
+.import-dialog .import-enrichment-option:has(input:disabled) { cursor: default; }
+.import-dialog .bookmark-editor-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -24px -16px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+@media (max-height: 690px) {
+  .import-dialog .bookmark-editor-header { padding-block: 12px; }
+  .import-dialog .import-overview { padding-bottom: 9px; }
+  .import-dialog .import-check-row > div { display: flex; gap: 12px; }
+}

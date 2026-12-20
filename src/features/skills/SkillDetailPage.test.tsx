@@ -212,3 +212,19 @@ describe("SkillDetailPage reader", () => {
     expect(screen.queryByRole("navigation", { name: "文档目录" })).not.toBeInTheDocument();
   });
 });
+
+it("取消编辑时可选择保留未保存的技能草稿", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const repository = setup();
+  await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+  const field = screen.getByRole("textbox", { name: "简介" });
+  fireEvent.change(field, { target: { value: "这段简介尚未保存" } });
+  await user.click(screen.getByRole("button", { name: "取消编辑" }));
+  expect(field).toHaveValue("这段简介尚未保存");
+  await user.click(screen.getByRole("button", { name: "取消编辑" }));
+  expect(screen.queryByDisplayValue("这段简介尚未保存")).toBeNull();
+  expect(repository.updateSkill).not.toHaveBeenCalled();
+  expect(confirm).toHaveBeenCalledTimes(2);
+  confirm.mockRestore();
+});

@@ -1,20 +1,28 @@
 use serde::{Deserialize, Serialize};
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Mutex,
-};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(feature = "mas-preflight"))]
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Listener, Manager, WebviewWindow};
 
 #[cfg(windows)]
 mod win;
 
 const BAR: &str = "selection-bar";
+
+fn can_use_translation_popup(label: &str) -> bool {
+    label == "translation" || (!cfg!(feature = "mas-preflight") && label == BAR)
+}
+
+#[cfg(not(feature = "mas-preflight"))]
 const PILL_WIDTH: f64 = 136.0;
+#[cfg(not(feature = "mas-preflight"))]
 const PILL_HEIGHT: f64 = 36.0;
+#[cfg(not(feature = "mas-preflight"))]
 const CARD_WIDTH: f64 = 388.0;
+#[cfg(not(feature = "mas-preflight"))]
 const CARD_DEFAULT_HEIGHT: f64 = 256.0;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 tauri_nspanel::tauri_panel! {
     panel!(SelectionPanel {
         config: {
@@ -58,6 +66,7 @@ impl Default for SelectionBarPreferences {
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectionBarResetPayload {
@@ -79,8 +88,11 @@ pub struct QuickVocabularyPayload {
 
 pub struct SelectionBarState {
     enabled: AtomicBool,
+    #[cfg(not(feature = "mas-preflight"))]
     started: AtomicBool,
+    #[cfg(not(feature = "mas-preflight"))]
     pinned: AtomicBool,
+    #[cfg(not(feature = "mas-preflight"))]
     shortcut_active: AtomicBool,
     #[cfg(windows)]
     shortcut_pending: AtomicBool,
@@ -89,7 +101,9 @@ pub struct SelectionBarState {
     trigger_instant: AtomicBool,
     unwrap_pdf: AtomicBool,
     engine_fast: AtomicBool,
+    #[cfg(not(feature = "mas-preflight"))]
     text: Mutex<String>,
+    #[cfg(not(feature = "mas-preflight"))]
     latest_payload: Mutex<Option<SelectionBarResetPayload>>,
 }
 
@@ -97,8 +111,11 @@ impl Default for SelectionBarState {
     fn default() -> Self {
         Self {
             enabled: AtomicBool::new(false),
+            #[cfg(not(feature = "mas-preflight"))]
             started: AtomicBool::new(false),
+            #[cfg(not(feature = "mas-preflight"))]
             pinned: AtomicBool::new(false),
+            #[cfg(not(feature = "mas-preflight"))]
             shortcut_active: AtomicBool::new(false),
             #[cfg(windows)]
             shortcut_pending: AtomicBool::new(false),
@@ -107,7 +124,9 @@ impl Default for SelectionBarState {
             trigger_instant: AtomicBool::new(false),
             unwrap_pdf: AtomicBool::new(true),
             engine_fast: AtomicBool::new(false),
+            #[cfg(not(feature = "mas-preflight"))]
             text: Mutex::new(String::new()),
+            #[cfg(not(feature = "mas-preflight"))]
             latest_payload: Mutex::new(None),
         }
     }
@@ -150,7 +169,7 @@ fn save_preferences_file(app: &AppHandle, prefs: &SelectionBarPreferences) -> Re
         .map_err(|_| "划词设置保存失败，请重试".to_string())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
 fn ensure_monitor_started(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
@@ -172,6 +191,36 @@ pub(crate) fn request_shortcut(app: &AppHandle) {
     ensure_monitor_started(app);
 }
 
+#[cfg(any(target_os = "macos", windows))]
+fn restore_translation_settings(state: &SelectionBarState, saved: &SelectionBarPreferences) {
+    #[cfg(not(feature = "mas-preflight"))]
+    state
+        .trigger_instant
+        .store(saved.trigger_mode == "instant", Ordering::SeqCst);
+    state.unwrap_pdf.store(saved.unwrap_pdf, Ordering::SeqCst);
+    state
+        .engine_fast
+        .store(saved.engine == "fast", Ordering::SeqCst);
+}
+
+#[cfg(all(feature = "mas-preflight", test))]
+#[test]
+fn preflight_ignores_old_monitor_settings_but_keeps_the_translation_engine() {
+    let state = SelectionBarState::default();
+    let saved = serde_json::from_str(
+        r#"{"enabled":true,"triggerMode":"instant","unwrapPdf":false,"engine":"fast"}"#,
+    )
+    .unwrap();
+    restore_translation_settings(&state, &saved);
+    let current = preferences_from_state(&state);
+    assert!(!current.enabled);
+    assert_eq!(current.trigger_mode, "pill");
+    assert_eq!(current.engine, "fast");
+    assert!(!current.unwrap_pdf);
+    assert!(can_use_translation_popup("translation"));
+    assert!(!can_use_translation_popup("selection-bar"));
+}
+
 pub fn restore_preferences(app: &AppHandle) {
     #[cfg(any(target_os = "macos", windows))]
     {
@@ -185,17 +234,12 @@ pub fn restore_preferences(app: &AppHandle) {
             return;
         };
         let state = app.state::<SelectionBarState>();
-        state
-            .trigger_instant
-            .store(saved.trigger_mode == "instant", Ordering::SeqCst);
-        state.unwrap_pdf.store(saved.unwrap_pdf, Ordering::SeqCst);
-        state
-            .engine_fast
-            .store(saved.engine == "fast", Ordering::SeqCst);
-        #[cfg(target_os = "macos")]
+        restore_translation_settings(&state, &saved);
+        #[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
         let can_start = saved.enabled && crate::translation_window::macos::trusted(false);
         #[cfg(windows)]
         let can_start = saved.enabled;
+        #[cfg(not(feature = "mas-preflight"))]
         if can_start {
             state.enabled.store(true, Ordering::SeqCst);
             ensure_monitor_started(app);
@@ -216,6 +260,7 @@ pub fn get_selection_bar_preferences(app: AppHandle) -> SelectionBarPreferences 
     preferences_from_state(&state)
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub fn get_selection_bar_state(
     window: WebviewWindow,
@@ -231,6 +276,7 @@ pub fn get_selection_bar_state(
         .map_err(|_| "无法读取浮条初始状态".into())
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 fn dismiss(app: &AppHandle) {
     let state = app.state::<SelectionBarState>();
     state.pinned.store(false, Ordering::SeqCst);
@@ -264,6 +310,7 @@ fn dismiss(app: &AppHandle) {
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub fn set_selection_bar_pinned(
     window: WebviewWindow,
@@ -285,7 +332,7 @@ pub fn set_selection_bar_engine(
     app: AppHandle,
     engine: String,
 ) -> Result<String, String> {
-    if !matches!(window.label(), "main" | BAR | "translation") {
+    if window.label() != "main" && !can_use_translation_popup(window.label()) {
         return Err("只能从翻译窗口切换引擎".into());
     }
     let normalized = normalize_engine(&engine);
@@ -318,7 +365,9 @@ pub fn set_selection_bar_preferences(
     }
     #[cfg(any(target_os = "macos", windows))]
     {
-        #[cfg(target_os = "macos")]
+        #[cfg(feature = "mas-preflight")]
+        crate::mas_preflight::check_preferences(enabled, &trigger_mode)?;
+        #[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
         if enabled && !crate::translation_window::macos::trusted(false) {
             return Err("请先在系统设置中授予方寸辅助功能权限，再开启划词取词".into());
         }
@@ -349,9 +398,11 @@ pub fn set_selection_bar_preferences(
         state
             .engine_fast
             .store(normalized_engine == "fast", Ordering::SeqCst);
+        #[cfg(not(feature = "mas-preflight"))]
         if !enabled && !state.shortcut_active.load(Ordering::SeqCst) {
             dismiss(&app);
         }
+        #[cfg(not(feature = "mas-preflight"))]
         if enabled {
             ensure_monitor_started(&app);
         }
@@ -359,6 +410,7 @@ pub fn set_selection_bar_preferences(
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub fn set_selection_bar_enabled(
     window: WebviewWindow,
@@ -385,7 +437,7 @@ pub async fn save_selection_vocabulary(
     definition: String,
     context: String,
 ) -> Result<bool, String> {
-    if window.label() != BAR && window.label() != "translation" {
+    if !can_use_translation_popup(window.label()) {
         return Err("只能从划词或翻译浮窗收藏生词".into());
     }
     let clean_term = term.trim().to_string();
@@ -428,6 +480,7 @@ pub async fn save_selection_vocabulary(
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub async fn selection_bar_action(
     window: WebviewWindow,
@@ -494,6 +547,7 @@ pub async fn selection_bar_action(
     Ok(text)
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub fn selection_bar_resize(window: WebviewWindow, height: f64) -> Result<(), String> {
     if window.label() != BAR {
@@ -531,7 +585,7 @@ pub fn selection_bar_resize(window: WebviewWindow, height: f64) -> Result<(), St
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
 pub(crate) fn show_from_shortcut(
     app: &AppHandle,
     selected: Result<String, String>,
@@ -557,7 +611,7 @@ pub(crate) fn show_from_shortcut(
     Err("当前仅支持 macOS".into())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
 fn monitor(app: AppHandle) {
     use std::time::{Duration, Instant};
     #[cfg(target_os = "macos")]
@@ -700,7 +754,7 @@ fn monitor(app: AppHandle) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 fn apply_panel_corner_radius(window: &WebviewWindow, radius: f64) {
     use tauri_nspanel::objc2::{
         msg_send,
@@ -734,7 +788,7 @@ fn apply_panel_corner_radius(window: &WebviewWindow, radius: f64) {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
 fn ensure_panel_created(app: &AppHandle) -> Result<WebviewWindow, String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     #[cfg(target_os = "macos")]
@@ -792,7 +846,7 @@ fn ensure_panel_created(app: &AppHandle) -> Result<WebviewWindow, String> {
     Ok(window)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
 fn present_panel(
     app: &AppHandle,
     text: String,

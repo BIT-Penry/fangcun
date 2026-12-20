@@ -21,7 +21,7 @@ import {
   Search,
   Smile,
 } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { getAiServiceConfig } from "../../shared/aiService";
 import { addLocalDays, formatLocalDate, localDateKey, parseLocalDate } from "../../shared/date";
@@ -43,6 +43,7 @@ import { DEFAULT_NEWS_SOURCES, NEWS_RETENTION_DAYS, NEWS_TOPICS, type NewsTopic 
 import type { NewsItem } from "../news/types";
 import { UNREAD_KEY } from "../papers/paperStorage";
 import { PaperTracker } from "../papers/PaperTracker";
+import { HomeLayout, PinnedTools } from "./HomeLayout";
 import { HomeResetSummary } from "../resetAlerts/ResetAlerts";
 import { EmojiPicker } from "../status/EmojiPicker";
 import { useStatusStore } from "../status/StatusContext";
@@ -90,7 +91,7 @@ function dedupeNewsItems(items: NewsItem[]): NewsItem[] {
 }
 
 const HOME_OPTIONS = "fangcun:home:options";
-const defaults = { news: false, status: false, auto: false, ai: false, resets: true };
+const defaults = { news: false, status: false, auto: false, ai: false, resets: true, pinned: true };
 
 function unreadCount() {
   try { return Number(localStorage.getItem(UNREAD_KEY)) || 0; }
@@ -100,7 +101,7 @@ function unreadCount() {
 function readOptions(): typeof defaults {
   try {
     const saved = JSON.parse(localStorage.getItem(HOME_OPTIONS) ?? "{}");
-    return { news: saved.news === true, status: saved.status === true, auto: saved.auto === true, ai: saved.ai === true, resets: saved.resets !== false };
+    return { news: saved.news === true, status: saved.status === true, auto: saved.auto === true, ai: saved.ai === true, resets: saved.resets !== false, pinned: saved.pinned !== false };
   } catch { return defaults; }
 }
 
@@ -134,6 +135,16 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const [unread, setUnread] = useState(unreadCount);
   // Mount on first use, then preserve the editor and any active search across tab switches.
   const [papersOpen, setPapersOpen] = useState<boolean | null>(null);
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    if (hash !== "#papers") return;
+    setPapersOpen(true);
+    const frame = requestAnimationFrame(() => {
+      document.getElementById("home-papers-title")?.focus({ preventScroll: true });
+      document.getElementById("home-secondary")?.scrollIntoView?.({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hash, key]);
   const [quickOpen, setQuickOpen] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [actionNote, setActionNote] = useState("");
@@ -344,7 +355,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const toggleOption = (key: keyof typeof options) => {
     const next = { ...options, [key]: !options[key] };
     setOptions(next);
-    if (next[key] && (key === "news" || key === "status")) reveal("home-secondary");
+    if (!customize && next[key] && (key === "news" || key === "status")) reveal("home-secondary");
     try { localStorage.setItem(HOME_OPTIONS, JSON.stringify(next)); }
     catch { setActionNote("无法保存首页偏好，本次设置仅在当前页面有效"); }
   };
@@ -471,37 +482,8 @@ export function HomePage({ repository }: { repository: HomeStore }) {
     } catch { setActionNote("操作失败，请重试"); }
   };
 
-  return (
-    <section className="home-page">
-      <header className="home-header">
-        <h1 aria-label={`首页，${formatLocalDate(today)}`}>
-          <time dateTime={today} title={formatLocalDate(today)}>
-            {date.getMonth() + 1}月{date.getDate()}日
-            <span>{date.toLocaleDateString("zh-CN", { weekday: "long" })}</span>
-          </time>
-        </h1>
-        <div className="home-actions">
-          <button type="button" className="home-search-trigger" {...tip("search")} onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}>
-            <Search size={17} /><span>搜索资料、工具和设置</span><kbd>{shortcut("K")}</kbd>
-          </button>
-          <div className="home-quick" ref={quickRef} onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setQuickOpen(false);
-              quickRef.current?.querySelector("button")?.focus();
-            }
-          }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setQuickOpen(false); }}>
-            <button type="button" className="button-primary" {...tip("add")} aria-expanded={quickOpen} onClick={() => setQuickOpen(!quickOpen)}>
-              <Plus size={16} />快速添加<ChevronDown size={14} />
-            </button>
-            {quickOpen && <div className="home-quick-actions">
-              <button ref={firstQuickActionRef} onClick={() => navigate("/bookmarks?new=1")}><Bookmark size={16} />书签</button>
-              <button onClick={() => navigate("/prompts?new=1")}><MessageSquareText size={16} />提示词</button>
-              <button onClick={() => navigate("/skills/new")}><Boxes size={16} />技能</button>
-            </div>}
-          </div>
-        </div>
-      </header>
-      {options.resets && <HomeResetSummary />}
+  const recent = (
+    <>
       {error && <div role="alert" className="inline-error">{error}<button onClick={() => void load()}>重新读取</button></div>}
       {loading && <div className="home-loading" aria-label="正在整理首页"><span /><span /><span /></div>}
       {empty && <section className="home-welcome">
@@ -545,7 +527,9 @@ export function HomePage({ repository }: { repository: HomeStore }) {
           </div>
         </section>
       )}
-      {actionNote && <p role="status" className="app-notice">{actionNote}</p>}
+    </>
+  );
+  const panels = (
       <div className="home-secondary-row" id="home-secondary">
         <div className="home-extras">
           <button id="home-news-title" {...tip("news")} aria-expanded={options.news && !papersOpen} onClick={() => {
@@ -557,18 +541,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
             if (!papersOpen) requestAnimationFrame(() => document.getElementById("home-secondary")?.scrollIntoView?.({ block: "start" }));
           }}><BookOpen size={15} />论文追踪{unread > 0 && <span className="paper-badge">{unread > 99 ? "99+" : unread}</span>}</button>
           <button id="home-status-title" aria-expanded={options.status} onClick={() => toggleOption("status")}><Smile size={15} />今日状态</button>
-          <button aria-expanded={customize} onClick={() => {
-            setCustomize(!customize);
-            if (!customize) reveal("home-options");
-          }}><SlidersHorizontal size={15} />自定义首页</button>
         </div>
-        {customize && <div id="home-options" className="home-options">
-          <label><input type="checkbox" checked={options.resets} onChange={() => toggleOption("resets")} />显示额度重置提醒</label>
-          <label><input type="checkbox" checked={options.status} onChange={() => toggleOption("status")} />显示今日状态</label>
-          <label><input type="checkbox" checked={options.news} onChange={() => { if (papersOpen && !options.news) setPapersOpen(false); toggleOption("news"); }} />显示每日简报</label>
-          <label><input type="checkbox" disabled={!options.news} checked={options.auto} onChange={() => toggleOption("auto")} />自动联网刷新简报</label>
-          <label><input type="checkbox" disabled={!options.news} checked={options.ai} onChange={() => toggleOption("ai")} />刷新时发送公开资讯给 AI 生成摘要，可能收费</label>
-        </div>}
         {options.status && (
           <section ref={statusSectionRef} id="home-status" className="home-status-section" aria-labelledby="home-status-title">
             <div className="home-status-main">
@@ -740,6 +713,56 @@ export function HomePage({ repository }: { repository: HomeStore }) {
           </aside>
         )}
       </div>
+  );
+
+  return (
+    <section className="home-page">
+      <header className="home-header">
+        <div className="home-date">
+        <h1 aria-label={`首页，${formatLocalDate(today)}`}>
+          <time dateTime={today} title={formatLocalDate(today)}>
+            {date.getMonth() + 1}月{date.getDate()}日
+            <span>{date.toLocaleDateString("zh-CN", { weekday: "long" })}</span>
+          </time>
+        </h1>
+        <button type="button" className="home-layout-button" aria-expanded={customize}
+          aria-controls={customize ? "home-options" : undefined} onClick={() => setCustomize(!customize)}>
+          <SlidersHorizontal size={15} aria-hidden="true" />{customize ? "完成布局" : "自定义首页"}
+        </button>
+        </div>
+        <div className="home-actions">
+          <button type="button" className="home-search-trigger" {...tip("search")} onClick={() => window.dispatchEvent(new CustomEvent("fangcun:open-search"))}>
+            <Search size={17} /><span>搜索资料、工具和设置</span><kbd>{shortcut("K")}</kbd>
+          </button>
+          <div className="home-quick" ref={quickRef} onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setQuickOpen(false);
+              quickRef.current?.querySelector("button")?.focus();
+            }
+          }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setQuickOpen(false); }}>
+            <button type="button" className="button-primary" {...tip("add")} aria-expanded={quickOpen} onClick={() => setQuickOpen(!quickOpen)}>
+              <Plus size={16} />快速添加<ChevronDown size={14} />
+            </button>
+            {quickOpen && <div className="home-quick-actions">
+              <button ref={firstQuickActionRef} onClick={() => navigate("/bookmarks?new=1")}><Bookmark size={16} />书签</button>
+              <button onClick={() => navigate("/prompts?new=1")}><MessageSquareText size={16} />提示词</button>
+              <button onClick={() => navigate("/skills/new")}><Boxes size={16} />技能</button>
+            </div>}
+          </div>
+        </div>
+      </header>
+      {actionNote && <p role="status" className="app-notice">{actionNote}</p>}
+      <HomeLayout editing={customize}
+        choices={<div className="home-options">
+          <label><input type="checkbox" checked={options.resets} onChange={() => toggleOption("resets")} />显示额度重置提醒</label>
+          <label><input type="checkbox" checked={options.pinned} onChange={() => toggleOption("pinned")} />显示工具箱中已置顶的工具</label>
+          <label><input type="checkbox" checked={options.status} onChange={() => toggleOption("status")} />显示今日状态</label>
+          <label><input type="checkbox" checked={options.news} onChange={() => { if (papersOpen && !options.news) setPapersOpen(false); toggleOption("news"); }} />显示每日简报</label>
+          <label><input type="checkbox" disabled={!options.news} checked={options.auto} onChange={() => toggleOption("auto")} />自动联网刷新简报</label>
+          <label><input type="checkbox" disabled={!options.news} checked={options.ai} onChange={() => toggleOption("ai")} />刷新时发送公开资讯给 AI 生成摘要，可能收费</label>
+        </div>}
+        blocks={{ resets: options.resets && <HomeResetSummary />, pinned: options.pinned && <PinnedTools />, recent, panels }}
+      />
     </section>
   );
 }

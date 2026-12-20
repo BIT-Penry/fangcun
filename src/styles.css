@@ -923,7 +923,7 @@ button.bookmark-row-folder:hover { color: var(--accent); }
 .skill-favorite-toggle svg { color: var(--accent); }
 
 .home-page { width: 100%; max-width: 1120px; margin: 0 auto; }
-.home-header { position: relative; z-index: 1; display: grid; align-content: center; gap: 18px; min-height: clamp(136px, 22vh, 188px); padding: 20px 3.5%; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(115deg, var(--surface) 5%, color-mix(in srgb, #cfa176 11%, var(--canvas)) 68%, var(--surface-muted)); }
+.home-header { position: relative; z-index: 1; display: grid; align-content: center; gap: 18px; min-height: clamp(130px, 19vh, 168px); padding: 20px 3.5%; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(115deg, var(--surface) 5%, color-mix(in srgb, #cfa176 11%, var(--canvas)) 68%, var(--surface-muted)); }
 .home-header::before { content: ""; position: absolute; z-index: -1; inset: 0 0 0 auto; height: 100%; max-width: 61%; aspect-ratio: 3.4; border-radius: inherit; background: url("/home-river.svg") right center / cover no-repeat; mask-image: linear-gradient(to right, transparent, black 38%); }
 :root[data-theme="dark"] .home-header::before { filter: brightness(1.2); opacity: .84; }
 .home-header time, .home-actions, .home-section-heading, .home-inbox-section, .home-extras { display: flex; align-items: center; gap: 12px; }
@@ -946,7 +946,7 @@ button.bookmark-row-folder:hover { color: var(--accent); }
 .home-recent-list { padding: 0 7px; }
 .home-recent-item { display: flex; align-items: center; gap: 15px; border-radius: 9px; padding: 0 10px; position: relative; }
 .home-recent-item + .home-recent-item::before { content: ""; position: absolute; inset: 0 10px auto 54px; border-top: 1px solid var(--border); }
-.home-recent-item > a { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-width: 0; flex: 1; min-height: clamp(46px, 7.7vh, 62px); }
+.home-recent-item > a { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-width: 0; flex: 1; min-height: clamp(46px, 6.5vh, 58px); }
 .home-recent-item strong { font-size: 16px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .home-recent-item time { color: var(--text-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 .home-recent-item button { display: grid; place-items: center; width: 34px; height: 34px; color: var(--text-muted); border-radius: 8px; cursor: pointer; }
@@ -955,7 +955,6 @@ button.bookmark-row-folder:hover { color: var(--accent); }
 .home-extras { gap: 6px; margin-inline: -8px; padding-block: 9px; }
 .home-extras button { padding-inline: 12px; min-height: 38px; font-size: 15px; font-weight: 550; }
 .home-extras svg { color: var(--accent); width: 17px; height: 17px; }
-.home-extras button:last-child { margin-left: auto; }
 .home-inbox-section a:hover, .home-recent-item button:hover, .home-welcome a:hover, .home-extras button:hover, .home-extras button[aria-expanded="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 .home-options { display: flex; flex-wrap: wrap; gap: 12px 22px; padding-block: 16px; scroll-margin-block: 16px; }
 .home-options label { display: inline-flex; align-items: center; gap: 7px; accent-color: var(--accent); }
@@ -1280,3 +1279,24 @@ button.bookmark-row-folder:hover { color: var(--accent); }
   .home-news-meta > span:first-child { max-width: 7em; }
 }
 @media (prefers-reduced-motion: reduce) { .home-news-refresh .spinning { animation: none; } }
+
+/* Keep form actions reachable when a network hint arrives or the window is short. */
+.bookmark-editor:has(.bookmark-form) { scroll-padding-bottom: 70px; }
+.bookmark-form > .bookmark-editor-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  margin: 0 -24px -24px;
+  padding: 12px 24px 16px;
+}
+.field-label > .metadata-hint:not(.warning) { color: var(--text-muted); }
+@media (max-height: 690px) {
+  .bookmark-editor:has(.bookmark-form) .bookmark-editor-header { padding-block: 10px; }
+  .bookmark-form { gap: 10px; padding-block: 12px 24px; }
+  .bookmark-form .field-label { gap: 4px; }
+  .bookmark-form .field-label :is(input, textarea) { padding-block: 7px; }
+  .bookmark-form > .bookmark-editor-actions { padding-block: 8px 12px; }
+  .import-dialog .import-preview { gap: 10px; padding-top: 12px; }
+  .import-dialog .import-checks { gap: 7px; }
+  .import-dialog { scroll-padding-bottom: 74px; }
+}

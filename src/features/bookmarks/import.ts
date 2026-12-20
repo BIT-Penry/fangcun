@@ -6,8 +6,10 @@ function directChild(element: Element, selector: string): Element | null {
 }
 
 export function parseBookmarkHtml(html: string): BookmarkImportPreview {
-  const document = new DOMParser().parseFromString(html, "text/html");
-  const root = document.querySelector("dl");
+  // Parse into inert template contents. Never mount them or load embedded images or frames.
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const root = template.content.querySelector("dl");
   if (!root) throw new Error("没有找到浏览器书签列表，请选择 Bookmark HTML 文件");
 
   const bookmarks: ImportedBookmark[] = [];

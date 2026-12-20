@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Clipboard, MessageSquareText, Plus, Search, Sparkles, Star, Tag, Trash2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -370,7 +371,7 @@ export function PromptsPage() {
   };
 
   const deletePrompt = async () => {
-    if (!draft?.id || !window.confirm(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`)) return;
+    if (!draft?.id || !await confirmAction(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`)) return;
     try {
       await repository.deletePrompt(draft.id);
       dismissEditor();
@@ -383,7 +384,7 @@ export function PromptsPage() {
   const closeEditor = useCallback(async () => {
     if (savingRef.current) return;
     if (dirtyRef.current && !latestDraft.current?.content.trim()) {
-      if (!window.confirm("正文为空，无法保存。放弃本次修改并关闭？")) return;
+      if (!await confirmAction("正文为空，无法保存。放弃本次修改并关闭？")) return;
     } else if (dirtyRef.current && !await flushPrompt()) return;
     dismissEditor();
   }, [dismissEditor, flushPrompt]);
@@ -517,7 +518,7 @@ export function PromptsPage() {
                   {saveStatus === "delete-error" && "删除失败，请重试"}
                   {saveStatus === "error" && <>保存失败，已保留当前内容
                     <button type="button" onClick={() => void flushPrompt()}>重试保存</button>
-                    <button type="button" onClick={() => { if (window.confirm("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
+                    <button type="button" onClick={async () => { if (await confirmAction("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
                   </>}
                   {saveStatus === "idle" && (draft.id ? "修改后自动保存" : "输入正文后自动保存")}
                 </span>

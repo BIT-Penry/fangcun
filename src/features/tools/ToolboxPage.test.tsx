@@ -48,6 +48,17 @@ describe("ToolboxPage", () => {
     }
   });
 
+  it("labels Windows extraction as a system workflow and lets users find it by 取字", () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      renderToolbox();
+      const link = screen.getByRole("link", { name: "打开文字识别" });
+      expect(within(link).getByText("系统提取")).toBeVisible();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "取字" } });
+      expect(screen.getByRole("link")).toHaveAttribute("href", "/tools/ocr");
+    } finally { platform.mockRestore(); }
+  });
+
   it("features reset alerts once alongside translation and formula until a tool is pinned or filtered", () => {
     renderToolbox();
     const featured = () => screen.queryByRole("region", { name: "推荐工具" });

@@ -336,6 +336,15 @@ describe("SettingsPage", () => {
     expect(screen.getByText(/备份已保存至/)).toHaveTextContent("/backup/fangcun.zip");
   });
 
+  it("shows a failed backup read-back distinctly from a successful save", async () => {
+    const user = userEvent.setup();
+    const service = createBackupService({ createBackup: vi.fn().mockRejectedValue(new Error("备份未通过读回校验，请换一个目录重新备份。")) });
+    renderSettings(vi.fn(), service, undefined, "/settings#data");
+    await user.click(screen.getByRole("button", { name: "创建数据库备份" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("未通过读回校验");
+    expect(screen.queryByText(/备份已保存至/)).toBeNull();
+  });
+
   it("shows the selected backup, local creation date and replacement scope before allowing restore", async () => {
     const user = userEvent.setup();
     const service = createBackupService();
@@ -484,6 +493,32 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("radio", { name: "快速模型" }));
     await user.click(save);
     expect(saveAiServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: "other-model", translationModel: "kimi-k2.6" }));
+  });
+
+  it("keeps a legacy HTTP profile editable while blocking validation and model discovery", async () => {
+    const user = userEvent.setup();
+    const saved = { configured: false, provider: "custom" as const, displayName: "旧服务", baseUrl: "http://host.example/v1", model: "sample" };
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({ ...saved, profileId: "old", profiles: { old: saved } });
+    const previousLoads = vi.mocked(listAiModels).mock.calls.length;
+    const previousSaves = vi.mocked(saveAiServiceConfig).mock.calls.length;
+    renderAiSettings();
+    expect(await screen.findByText("已暂停请求，原有配置已保留")).toBeVisible();
+    const url = screen.getByLabelText("Base URL");
+    expect(url).toHaveValue(saved.baseUrl);
+    expect(url).toHaveAccessibleDescription(/远程服务须改用 HTTPS/);
+    expect(screen.getByRole("button", { name: "删除 AI 服务配置" })).toBeEnabled();
+    const models = screen.getByRole("button", { name: "获取模型" });
+    const save = screen.getByRole("button", { name: "验证并启用" });
+    expect(models).toBeDisabled();
+    expect(save).toBeDisabled();
+    expect(listAiModels).toHaveBeenCalledTimes(previousLoads);
+    expect(saveAiServiceConfig).toHaveBeenCalledTimes(previousSaves);
+    await user.clear(url);
+    await user.type(url, "https://host.example/v1");
+    expect(models).toBeDisabled();
+    await user.type(screen.getByLabelText("API Key"), "test-only");
+    expect(models).toBeEnabled();
+    expect(save).toBeEnabled();
   });
 
   it("supports a custom OpenAI-compatible service", async () => {

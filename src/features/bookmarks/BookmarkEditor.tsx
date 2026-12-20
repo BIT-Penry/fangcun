@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen, Plus, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { fetchAiBookmarkMetadata, fetchBookmarkMetadata, type BookmarkMetadata } from "./metadata";
@@ -52,17 +53,27 @@ export function BookmarkEditor({
     for (const siblings of children.values()) siblings.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
     return children;
   }, [folders]);
-  const [input, setInput] = useState(() => initialInput(bookmark, folders, initialFolderId));
+  const [original] = useState(() => initialInput(bookmark, folders, initialFolderId));
+  const [input, setInput] = useState(original);
+  const dirty = JSON.stringify(original) !== JSON.stringify(input);
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => () => {
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  }, [opener]);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [browsingFolderId, setBrowsingFolderId] = useState<string | null>(bookmark?.folderId ?? null);
   const [tagQuery, setTagQuery] = useState("");
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const requestClose = async () => {
+    if (!saving && (!dirty || await confirmAction("书签尚未保存，确定放弃更改？"))) onClose();
+  };
   const [metadataStatus, setMetadataStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [metadataMessage, setMetadataMessage] = useState("");
   const [sourcePreview, setSourcePreview] = useState<BookmarkMetadata | null>(null);
   const refreshStarted = useRef(false);
+  const buttonPress = useRef(false);
   const lastFetchedUrl = useRef(bookmark?.normalizedUrl ?? "");
   const titleEdited = useRef(Boolean(bookmark?.title));
   const descriptionEdited = useRef(Boolean(bookmark?.description));
@@ -194,12 +205,36 @@ export function BookmarkEditor({
 
   return (
     <div className="dialog-backdrop">
-      <section role="dialog" aria-modal="true" aria-labelledby="bookmark-editor-title" className="bookmark-editor">
+      <section role="dialog" aria-modal="true" aria-labelledby="bookmark-editor-title" className="bookmark-editor"
+        data-unsaved={dirty || saving || undefined}
+        onPointerDownCapture={event => {
+          // Safari does not always focus buttons on click, so relatedTarget may be null.
+          buttonPress.current = Boolean((event.target as Element).closest("button"));
+        }}
+        onPointerUpCapture={() => { buttonPress.current = false; }}
+        onPointerCancel={() => { buttonPress.current = false; }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            if (tagPickerOpen) setTagPickerOpen(false);
+            else if (folderPickerOpen) setFolderPickerOpen(false);
+            else requestClose();
+          } else if (event.key === "Tab") {
+            const fields = event.currentTarget.querySelectorAll<HTMLElement>(
+              "button:enabled, input:enabled, textarea:enabled, select:enabled, a[href]");
+            const first = fields[0], last = fields[fields.length - 1];
+            if (event.target === (event.shiftKey ? first : last)) {
+              event.preventDefault();
+              (event.shiftKey ? last : first)?.focus();
+            }
+          }
+        }}>
         <header className="bookmark-editor-header">
           <div>
             <h2 id="bookmark-editor-title">{refreshOnOpen ? "更新网页信息" : bookmark ? "编辑书签" : "添加书签"}</h2>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={saving} aria-label="关闭">
+          <button type="button" className="icon-button" onClick={requestClose} disabled={saving} aria-label="关闭">
             <X aria-hidden="true" size={18} />
           </button>
         </header>
@@ -218,7 +253,7 @@ export function BookmarkEditor({
             </div>
             <input id="bookmark-url" readOnly={refreshOnOpen} autoFocus required type="url" value={input.url} placeholder="https://example.com"
               onBlur={(event) => {
-                if ((event.relatedTarget as HTMLElement | null)?.dataset.metadataAi !== "true") void loadMetadata();
+                if (!buttonPress.current && !(event.relatedTarget as HTMLElement | null)?.closest("button")) void loadMetadata();
               }}
               onChange={(event) => {
                 setInput({ ...input, url: event.target.value, faviconUrl: "" });
@@ -259,7 +294,7 @@ export function BookmarkEditor({
               <div className="bookmark-folder-picker-shell" onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFolderPickerOpen(false);
               }} onKeyDown={(event) => {
-                if (event.key === "Escape") {
+                if (event.key === "Escape" && folderPickerOpen && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   setFolderPickerOpen(false);
                 }
@@ -324,7 +359,12 @@ export function BookmarkEditor({
                   <input aria-label="搜索或新建书签标签" value={tagQuery} placeholder="搜索或新建标签"
                     aria-expanded={tagPickerOpen} aria-controls="bookmark-tag-options"
                     onFocus={() => setTagPickerOpen(true)} onChange={(event) => { setTagQuery(event.target.value); setTagPickerOpen(true); }}
-                    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} />
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                        event.preventDefault();
+                        addTag();
+                      }
+                    }} />
                 </div>
                 {tagPickerOpen && <div id="bookmark-tag-options" className="tag-options" role="group" aria-label="可用书签标签">
                   {matchingTags.map((tag) => <label key={tag} onMouseDown={(event) => event.preventDefault()}>
@@ -342,7 +382,7 @@ export function BookmarkEditor({
           {error && <p role="alert" className="form-error">{error}</p>}
 
           <footer className="bookmark-editor-actions">
-            <button type="button" className="button-secondary" onClick={onClose} disabled={saving}>取消</button>
+            <button type="button" className="button-secondary" onClick={requestClose} disabled={saving}>取消</button>
             <button type="submit" className="button-primary" disabled={saving || metadataStatus === "loading"}>
               {saving ? "保存中…" : "保存书签"}
             </button>

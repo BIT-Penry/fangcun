@@ -1,0 +1,6 @@
+.global-search .search-error { padding: 7px 10px; font-size: 14px; }
+.global-search .search-hints { flex-wrap: wrap; }
+.global-search .search-hints span:not([role]) { display: inline-flex; align-items: center; gap: 7px; margin-right: 0; }
+.global-search .search-close { display: grid; place-items: center; min-width: 40px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--text-muted); }
+.global-search .search-close kbd { padding: 2px 7px; border: 1px solid var(--border); border-radius: 5px; font: inherit; font-size: 14px; }
+.global-search .search-close:hover { color: var(--text); }

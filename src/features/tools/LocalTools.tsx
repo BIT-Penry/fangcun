@@ -1,3 +1,4 @@
+import { confirmAction } from "../../shared/confirmAction";
 import { shortcut } from "../../shared/shortcut";
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { CalendarClock, Check, Clipboard, Clock3, Copy, Download, Globe2, Palette, Pipette, RotateCcw } from "lucide-react";
@@ -53,8 +54,8 @@ function Workspace({ input, change, title, example, placeholder, outputTitle, ou
       <section>
         <header>
           <label htmlFor="utility-source">{title}</label>
-          {input ? <button type="button" onClick={() => {
-            if (!confirmClear || window.confirm("当前内容尚未保存，确定清空？")) update("");
+          {input ? <button type="button" onClick={async () => {
+            if (!confirmClear || await confirmAction("当前内容尚未保存，确定清空？")) update("");
           }}>清空</button> : <>
             <button type="button" onClick={() => update(example)}>载入示例</button>
             <button type="button" onClick={async () => {

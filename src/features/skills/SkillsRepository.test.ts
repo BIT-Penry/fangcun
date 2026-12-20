@@ -78,19 +78,36 @@ describe("SkillsRepository", () => {
   });
 
   it("creates a skill and deduplicates tags", async () => {
-    const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 });
-    const select = vi.fn().mockResolvedValue([{ id: "tag-1" }]);
+    const db = { select: vi.fn(), execute: vi.fn(), writeRecord: vi.fn() };
     const ids = ["skill-1", "tag-proposal"];
     const repository = new SkillsRepository(
-      { execute, select } as unknown as DatabasePort,
+      db,
       () => ids.shift() ?? "extra-id",
       () => "2026-08-24T00:00:00.000Z",
     );
     await expect(repository.createSkill(input)).resolves.toBe("skill-1");
-    expect(execute).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO skills"), expect.arrayContaining([
-      "skill-1", "论文精读", "读懂方法", "# Instructions",
-    ]));
-    expect(execute).toHaveBeenCalledTimes(4);
+    expect(db.writeRecord).toHaveBeenCalledExactlyOnceWith({
+      id: "skill-1", mode: "create", timestamp: "2026-08-24T00:00:00.000Z",
+      tags: [{ name: "研究", id: "tag-proposal" }],
+      data: {
+        kind: "skill", name: "论文精读", description: "读懂方法", content: "# Instructions", notes: "",
+        sourceName: "paper.zip", packageType: "zip", packageData: new Uint8Array([1, 2]),
+        coverDataUrl: null, isFavorite: true, compatibility: ["Codex"], resources: input.resources,
+      },
+    });
+    expect(db.execute).not.toHaveBeenCalled();
+  });
+
+  it("preserves the entire skill package while editing personal metadata", async () => {
+    const db = { select: vi.fn(), execute: vi.fn(), writeRecord: vi.fn() };
+    await new SkillsRepository(db).updateSkill("existing", {
+      ...input, notes: " 备注 ", packageData: archive, compatibility: ["Codex", "codex", " "],
+    });
+    expect(db.writeRecord).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: "existing", mode: "update",
+      data: expect.objectContaining({ notes: "备注", compatibility: ["codex"], packageData: archive }),
+    }));
+    expectCompleteArchive(db.writeRecord.mock.calls[0][0].data.packageData);
   });
 
   it("rejects an empty SKILL.md", async () => {

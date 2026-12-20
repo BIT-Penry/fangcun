@@ -6,7 +6,7 @@ use std::sync::{
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const POPUP: &str = "translation";
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 const SHORTCUT: &str = "CommandOrControl+Shift+T";
 #[cfg(windows)]
 const SHORTCUT: &str = "Control+Alt+T";
@@ -35,7 +35,7 @@ pub struct ShortcutStatus {
 
 #[tauri::command]
 pub fn translation_shortcut_status(app: AppHandle) -> ShortcutStatus {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(all(any(target_os = "macos", windows), not(feature = "mas-preflight")))]
     {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
         ShortcutStatus {
@@ -47,7 +47,7 @@ pub fn translation_shortcut_status(app: AppHandle) -> ShortcutStatus {
             accessibility_granted: true,
         }
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(any(not(any(target_os = "macos", windows)), feature = "mas-preflight"))]
     {
         let _ = app;
         ShortcutStatus {
@@ -58,6 +58,7 @@ pub fn translation_shortcut_status(app: AppHandle) -> ShortcutStatus {
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub fn request_translation_accessibility() -> bool {
     #[cfg(target_os = "macos")]
@@ -76,6 +77,7 @@ pub fn request_translation_accessibility() -> bool {
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 #[tauri::command]
 pub fn set_translation_shortcut(app: AppHandle, enabled: bool) -> Result<ShortcutStatus, String> {
     #[cfg(any(target_os = "macos", windows))]
@@ -143,6 +145,7 @@ pub fn set_translation_shortcut(app: AppHandle, enabled: bool) -> Result<Shortcu
     }
 }
 
+#[cfg(not(feature = "mas-preflight"))]
 pub fn restore_shortcut(app: &AppHandle) {
     #[cfg(any(target_os = "macos", windows))]
     if let Ok(path) = app.path().app_config_dir() {
@@ -199,6 +202,8 @@ pub(crate) fn show_selection_popup(app: &AppHandle, selected: Result<String, Str
 pub async fn open_translation_popup(app: AppHandle) -> Result<(), String> {
     let hint = if cfg!(windows) {
         "按 Ctrl+V 粘贴文本，然后按 Ctrl+Enter 翻译。"
+    } else if cfg!(feature = "mas-preflight") {
+        "按 ⌘V 粘贴文本，然后点击翻译。"
     } else {
         "粘贴文本后点击翻译，或在其他应用选中文字后按 ⌘⇧T。"
     };
@@ -226,7 +231,7 @@ pub fn clear_selection(app: &AppHandle) {
     }
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(all(any(target_os = "macos", windows, test), not(feature = "mas-preflight")))]
 pub(crate) fn is_meaningful_mouse_selection(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphabetic()) {
@@ -238,7 +243,7 @@ pub(crate) fn is_meaningful_mouse_selection(text: &str) -> bool {
     true
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 pub(crate) mod macos {
     use super::is_meaningful_mouse_selection;
     use core_foundation::{

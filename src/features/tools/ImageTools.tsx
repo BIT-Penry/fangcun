@@ -7,6 +7,7 @@ import { readDroppedImage, useDesktopImageDrop } from "./desktopImageDrop";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { ToolPage } from "./ToolPage";
+import { unwrapPdfText } from "../translation/translationText";
 import "./imageTools.css";
 
 const INPUT_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -175,17 +176,21 @@ function ExportButton({ data, name, format = "png" }: { data: Blob | string | un
   </>;
 }
 
-function CopyButton({ text, png }: { text?: string; png?: string }) {
+function CopyButton({ text, png, onCopied }: { text?: string; png?: string; onCopied?: () => void }) {
   const [notice, setNotice] = useState("");
-  useEffect(() => { setNotice(""); }, [text, png]);
+  const revision = useRef(0);
+  useEffect(() => { revision.current++; setNotice(""); }, [text, png]);
   const copy = async () => {
+    const current = revision.current;
     try {
       if (png) {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob(png) })]);
       } else await navigator.clipboard.writeText(text ?? "");
+      if (revision.current !== current) return;
       setNotice("已复制");
+      onCopied?.();
     } catch {
-      setNotice(png ? "复制失败，请另存图片" : "复制失败，请手动复制");
+      if (revision.current === current) setNotice(png ? "复制失败，请另存图片" : "复制失败，请手动复制");
     }
   };
   return <>
@@ -241,12 +246,63 @@ function Reader({ qr = false }: { qr?: boolean }) {
   );
 }
 
+// The NSIS build has no MSIX package identity. Keep the handoff explicit:
+// Windows extracts the text, and Fangcun only receives what the user pastes.
+function WindowsTextReview() {
+  const [text, setText] = useState("");
+  const [copied, setCopied] = useState("");
+  const [original, setOriginal] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const toggleLines = () => {
+    setNotice("");
+    if (original) {
+      setText(original);
+      setOriginal("");
+      return;
+    }
+    const merged = unwrapPdfText(text);
+    if (merged === text) { setNotice("没有可合并的断行"); return; }
+    setOriginal(text);
+    setText(merged);
+  };
+
+  return <ToolPage id="ocr" note="Windows 版未内置 OCR，可在这里校对和整理提取的文字。">
+    <div className="picture-desk windows-text-review">
+      <section className="picture-reader">
+        <div className="windows-text-guide">
+          <h2>用 Windows 11 截图工具取字</h2>
+          <p>按 <kbd>Win + Shift + T</kbd> 框选并复制文字，回到方寸按 <kbd>Ctrl + V</kbd> 粘贴。</p>
+          <details>
+            <summary>快捷键无效或无法识别？</summary>
+            <p>按 <kbd>Win + Shift + S</kbd> 截图，在截图工具中选择「文本操作」→「复制所有文本」。</p>
+            <p>找不到「文本操作」时，请更新截图工具。缺少识别语言时，在 Windows 设置的「时间和语言」中添加相应语言和 OCR 组件。也可粘贴其他工具提取的文字。</p>
+          </details>
+        </div>
+        <textarea autoFocus aria-label="校对文字" spellCheck={false} value={text}
+          data-unsaved={Boolean(text && text !== copied) || undefined}
+          placeholder="在这里粘贴文字，核对错字和换行"
+          onPaste={event => {
+            if (event.clipboardData.getData("text/plain")) return;
+            event.preventDefault();
+            setNotice("请先在截图工具中复制文字，再粘贴到这里。");
+          }}
+          onChange={event => { setText(event.target.value); setOriginal(""); setNotice(""); }} />
+        <footer>
+          {notice ? <small role="status">{notice}</small> :
+            <small>{text ? `${text.length} 字 · 离开后清空` : "仅在本机处理，离开后清空"}</small>}
+          <button type="button" className="picture-link" disabled={!original && !text.includes("\n")} onClick={toggleLines}>
+            {original ? "恢复断行" : "合并断行"}
+          </button>
+          <CopyButton text={text} onCopied={() => setCopied(text)} />
+        </footer>
+      </section>
+    </div>
+  </ToolPage>;
+}
+
 export function OcrPage() {
-  if (isWindows()) {
-    return <ToolPage id="ocr" note="Windows 暂不支持本机文字识别">
-      <p>当前版本无法在本机提取图片文字。图片不会上传。</p>
-    </ToolPage>;
-  }
+  if (isWindows()) return <WindowsTextReview />;
   return <ToolPage id="ocr" note="中英文 · 本机识别 · macOS 11 及以上"><Reader /></ToolPage>;
 }
 

@@ -1,3 +1,4 @@
+import { writeRecord } from "../../shared/db/database";
 import type { DatabasePort } from "../../shared/db/types";
 import type { Prompt, PromptInput, PromptsStore } from "./types";
 import { likePattern } from "../../shared/db/search";
@@ -19,15 +20,6 @@ interface TagRow {
 
 interface PromptSearchRow extends PromptRow {
   tag_names: string | null;
-}
-
-function cleanTags(tags: string[]): string[] {
-  const unique = new Map<string, string>();
-  for (const tag of tags) {
-    const name = tag.trim();
-    if (name) unique.set(name.toLocaleLowerCase(), name);
-  }
-  return [...unique.values()];
 }
 
 export class PromptsRepository implements PromptsStore {
@@ -68,16 +60,19 @@ export class PromptsRepository implements PromptsStore {
   }
 
   async createPrompt(input: PromptInput): Promise<string> {
+    return this.savePrompt(input);
+  }
+
+  async updatePrompt(id: string, input: PromptInput): Promise<void> {
+    await this.savePrompt(input, id);
+  }
+
+  private async savePrompt(input: PromptInput, id?: string): Promise<string> {
     if (!input.content.trim()) throw new Error("提示词正文不能为空");
-    const id = this.createId();
-    const timestamp = this.now();
-    await this.db.execute(
-      `INSERT INTO prompts(id, title, content, notes, is_favorite, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $6)`,
-      [id, input.title.trim(), input.content, input.notes, input.isFavorite ? 1 : 0, timestamp],
-    );
-    await this.replaceTags(id, input.tags, timestamp);
-    return id;
+    return writeRecord(this.db, this.createId, {
+      id, timestamp: this.now(), tags: input.tags,
+      data: { kind: "prompt", title: input.title.trim(), content: input.content, notes: input.notes, isFavorite: input.isFavorite },
+    });
   }
 
   async searchPrompts(query: string, limit = 5): Promise<Prompt[]> {
@@ -107,41 +102,7 @@ export class PromptsRepository implements PromptsStore {
     }));
   }
 
-  async updatePrompt(id: string, input: PromptInput): Promise<void> {
-    if (!input.content.trim()) throw new Error("提示词正文不能为空");
-    const timestamp = this.now();
-    const result = await this.db.execute(
-      `UPDATE prompts
-       SET title = $1, content = $2, notes = $3, is_favorite = $4, updated_at = $5
-       WHERE id = $6`,
-      [input.title.trim(), input.content, input.notes, input.isFavorite ? 1 : 0, timestamp, id],
-    );
-    if (result.rowsAffected === 0) throw new Error("要编辑的提示词不存在");
-    await this.replaceTags(id, input.tags, timestamp);
-  }
-
   async deletePrompt(id: string): Promise<void> {
     await this.db.execute("DELETE FROM prompts WHERE id = $1", [id]);
-  }
-
-  private async replaceTags(promptId: string, tags: string[], timestamp: string): Promise<void> {
-    await this.db.execute("DELETE FROM prompt_tag_links WHERE prompt_id = $1", [promptId]);
-    for (const name of cleanTags(tags)) {
-      await this.db.execute(
-        `INSERT INTO prompt_tags(id, name, color, created_at, updated_at)
-         VALUES ($1, $2, NULL, $3, $3)
-         ON CONFLICT(name) DO NOTHING`,
-        [this.createId(), name, timestamp],
-      );
-      const [tag] = await this.db.select<{ id: string }>(
-        "SELECT id FROM prompt_tags WHERE name = $1 COLLATE NOCASE LIMIT 1",
-        [name],
-      );
-      if (!tag) throw new Error("无法保存提示词标签");
-      await this.db.execute(
-        "INSERT INTO prompt_tag_links(prompt_id, tag_id) VALUES ($1, $2)",
-        [promptId, tag.id],
-      );
-    }
   }
 }

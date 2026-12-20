@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { parseBookmarkHtml } from "./import";
 
 describe("parseBookmarkHtml", () => {
+  it("keeps external HTML resources inert and ignores icon URLs during preview", () => {
+    const preview = parseBookmarkHtml(`<!DOCTYPE NETSCAPE-Bookmark-file-1><html><head>
+      <link rel="stylesheet" href="https://assets.example/style.css"></head><body>
+      <iframe src="https://assets.example/frame"></iframe>
+      <DL><DT><H3>阅读 &amp; 写作</H3><DL>
+        <DT><A ICON_URI="https://assets.example/icon.png" HREF="https://example.com/notes"><img src="https://assets.example/photo">笔记</A>
+      </DL></DL></body></html>`);
+    expect(preview.bookmarks).toEqual([{
+      url: "https://example.com/notes", normalizedUrl: "https://example.com/notes",
+      title: "笔记", folderPath: ["阅读 & 写作"],
+    }]);
+    expect(document.querySelector('[src*="assets.example"], [href*="assets.example"]')).toBeNull();
+  });
+
   it("preserves nested folder paths and ignores unsupported links", () => {
     const preview = parseBookmarkHtml(`<!DOCTYPE NETSCAPE-Bookmark-file-1>
       <DL><p>

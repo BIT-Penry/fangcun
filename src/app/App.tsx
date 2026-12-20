@@ -1,3 +1,5 @@
+import { DraftHistoryGuard } from "./useDraftGuard";
+import { macAppStore } from "../shared/distribution";
 import { BrowserRouter } from "react-router-dom";
 import { AppBootstrap } from "./AppBootstrap";
 import { AppErrorBoundary } from "./AppErrorBoundary";
@@ -19,12 +21,13 @@ function MainWindow() {
 
 export function App() {
   const query = new URLSearchParams(window.location.search);
-  const popup = query.get("selectionBar") === "1" ? <SelectionBar />
+  const popup = !macAppStore && query.get("selectionBar") === "1" ? <SelectionBar />
     : query.get("translation") === "1" ? <TranslationPage popup />
     : query.get("resetNotice") === "1" ? <DesktopNotice /> : null;
   return (
     <AppErrorBoundary>
       <BrowserRouter>
+        {!popup && <DraftHistoryGuard />}
         {popup ? <ThemeProvider>{popup}</ThemeProvider> : <MainWindow />}
       </BrowserRouter>
     </AppErrorBoundary>

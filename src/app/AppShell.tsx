@@ -1,5 +1,7 @@
+import { confirmAction } from "../shared/confirmAction";
 import { shortcut } from "../shared/shortcut";
 import { Guide, HoverTips } from "../features/guide/Guide";
+import { useDraftGuard } from "./useDraftGuard";
 import { tip } from "../features/guide/tips";
 import { UpdateNotice } from "../features/settings/Updates";
 import { ResetAlerts } from "../features/resetAlerts/ResetAlerts";
@@ -48,6 +50,7 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
   const [overlay, setOverlay] = useState(false);
   const sidebarCollapsed = narrow ? !overlay : collapsed;
   const [notice, setNotice] = useState("");
+  useDraftGuard(setNotice);
   const [skillImport, setSkillImport] = useState<{ message: string; path?: string } | null>(null);
   const navigate = useNavigate();
   const [pinnedBookmarks, setPinnedBookmarks] = useState<Awaited<ReturnType<HomeStore["pinned"]>>>([]);
@@ -141,8 +144,10 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
     const element = content.current;
     if (!element) return;
     const key = `fangcun:scroll:${location.pathname}`;
-    const saved = Number(window.sessionStorage.getItem(key) ?? 0);
-    element.scrollTop = Number.isFinite(saved) ? saved : 0;
+    try {
+      const saved = Number(window.sessionStorage.getItem(key) ?? 0);
+      element.scrollTop = Number.isFinite(saved) ? saved : 0;
+    } catch { element.scrollTop = 0; }
     return () => {
       try { window.sessionStorage.setItem(key, String(element.scrollTop)); } catch { /* non-critical UI state */ }
     };
@@ -151,12 +156,14 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
   return (
     <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}>
       {narrow && overlay && <button className="nav-shade" tabIndex={-1} aria-label="关闭侧栏" onClick={() => setOverlay(false)} />}
-      <aside className="app-sidebar" onClickCapture={(event) => {
+      <aside className="app-sidebar" onClickCapture={async (event) => {
         const link = (event.target as HTMLElement).closest("a");
         if (!link || event.defaultPrevented) return;
-        if (document.querySelector('[data-unsaved="true"]') && !window.confirm("当前内容尚未保存，确定放弃更改并离开？")) {
+        if (document.querySelector('[data-unsaved="true"]')) {
           event.preventDefault();
-          return;
+          const destination = link.getAttribute("href");
+          if (!destination || !await confirmAction("当前内容尚未保存，确定放弃更改并离开？")) return;
+          navigate(destination);
         }
         setOverlay(false);
       }}>

@@ -5,20 +5,10 @@ import { Link, useNavigate } from "react-router-dom";
 import { FeatureGuide } from "../guide/Guide";
 import { useSessionState } from "../../shared/useSessionState";
 import { CATEGORIES, matchesTool, TOOLS, type ToolId } from "./toolCatalog";
+import { PIN_KEY, readPins } from "./pins";
 import "./tools.css";
 
-const PIN_KEY = "fangcun:tools:pinned";
 const filters = ["全部工具", ...CATEGORIES];
-
-function readPins(): ToolId[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(PIN_KEY) ?? "[]");
-    if (Array.isArray(stored)) {
-      return [...new Set(stored.filter((id): id is ToolId => TOOLS.some((tool) => tool.id === id)))];
-    }
-  } catch { /* Pins are optional when storage is unavailable. */ }
-  return [];
-}
 
 export function ToolboxPage() {
   const navigate = useNavigate();
@@ -67,8 +57,9 @@ export function ToolboxPage() {
           data-guide="tool" aria-description={large ? access : `${tool.detail} · ${access}`}>
           <img src={`/tool-art/${tool.id}.svg`} alt="" draggable={false} />
           <div className="tool-copy">
-            <h2>{tool.name}{isWindows() && tool.id === "ocr" && <small className="utility-muted">暂不可用</small>}{!large && "access" in tool &&
+            <h2>{tool.name}{!large && "access" in tool &&
               <Globe2 className="tool-network" size={14} aria-hidden="true" />}</h2>
+            {isWindows() && tool.id === "ocr" && !search && <small className="utility-muted">系统提取</small>}
             <div id={`tool-${tool.id}`} className={large || search ? undefined : "sr-only"}>
               <p>{tool.detail}</p>
               <span className={large ? "tool-requirement" : "sr-only"}>{large && <Globe2 size={13} aria-hidden="true" />}{access}</span>

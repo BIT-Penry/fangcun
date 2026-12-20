@@ -115,7 +115,7 @@ describe("配色工作台", () => {
     expect(generateColorPalettes).not.toHaveBeenCalled();
   });
 
-  it("persists a snapshot on explicit save and never overwrites or deletes without confirmation", () => {
+  it("persists a snapshot on explicit save and never overwrites or deletes without confirmation", async () => {
     const { unmount } = setup();
     click("智能配色");
     change("色板名称", "实验一");
@@ -132,9 +132,9 @@ describe("配色工作台", () => {
     expect(screen.getByLabelText("本文方法")).toHaveValue("#b34527");
     click("我的色板");
     vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    click("删除色板 实验一");
+    await act(async () => { click("删除色板 实验一"); });
     expect(localStorage.getItem(PALETTE_KEY)).toBe(original);
-    click("删除色板 实验一");
+    await act(async () => { click("删除色板 实验一"); });
     expect(localStorage.getItem(PALETTE_KEY)).toBe("[]");
   });
 

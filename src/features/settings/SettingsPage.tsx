@@ -1,3 +1,5 @@
+import { confirmAction } from "../../shared/confirmAction";
+import { macAppStore } from "../../shared/distribution";
 import { isWindows } from "../../shared/platform";
 import { tip } from "../guide/tips";
 import { FeatureGuide, GuideSettings } from "../guide/Guide";
@@ -37,6 +39,14 @@ function cardId(id: string, config: AiServiceConfig) {
 const PROJECT_URL = "https://github.com/BIT-Penry/fangcun";
 const SAVE_LABEL = { idle: "", saving: "保存中…", saved: "已保存", error: "保存失败" };
 const KIMI_TEXT_MODES = [["fast", "快速模型"], ["main", "跟随主模型"], ["custom", "自定义"]] as const;
+
+function isRemoteHttp(value: string) {
+  try {
+    const { protocol, hostname } = new URL(value);
+    return protocol === "http:" && !["localhost", "localhost.", "[::1]"].includes(hostname)
+      && !/^127(?:\.\d+){3}$/.test(hostname);
+  } catch { return false; } // The backend reports malformed URLs on validation.
+}
 
 const OPTIONS: readonly { value: ThemePreference; label: string; icon: typeof Monitor }[] = [
   { value: "system", label: "跟随系统", icon: Monitor },
@@ -139,7 +149,9 @@ export function SettingsPage() {
         setAiModel(config.model);
         loadTextModel(config);
         setAiStatus("idle");
-        setAiMessage(config.configured ? `已启用 ${config.displayName}` : "尚未配置 AI 服务");
+        setAiMessage(isRemoteHttp(config.baseUrl)
+          ? "已暂停请求，原有配置已保留"
+          : config.configured ? `已启用 ${config.displayName}` : "尚未配置 AI 服务");
       })
       .catch(() => {
         if (!active) return;
@@ -236,7 +248,7 @@ export function SettingsPage() {
   };
 
   const removeAiService = async () => {
-    if (!selected || !window.confirm(`删除「${selected.config.displayName}」及其 API Key？${selected.id === savedAiConfig?.profileId ? "当前智能服务将停用。" : ""}`)) return;
+    if (!selected || !await confirmAction(`删除「${selected.config.displayName}」及其 API Key？${selected.id === savedAiConfig?.profileId ? "当前智能服务将停用。" : ""}`)) return;
     setAiStatus("saving");
     try {
       const updated = await deleteAiServiceConfig(selected.id);
@@ -284,9 +296,9 @@ export function SettingsPage() {
       }
       setBackupStatus("success");
       setBackupMessage(`备份已保存至 ${path}`);
-    } catch {
+    } catch (error) {
       setBackupStatus("error");
-      setBackupMessage("创建备份失败，请确认目标位置可写后重试");
+      setBackupMessage(error instanceof Error ? error.message : "创建备份失败，请检查可用空间和目标目录权限后重试");
     }
   };
 
@@ -319,18 +331,19 @@ export function SettingsPage() {
   };
 
   const normalizedAiBaseUrl = aiBaseUrl.trim().replace(/\/$/, "");
+  const needsHttps = aiProvider === "custom" && isRemoteHttp(normalizedAiBaseUrl);
   const canReuseAiKey = Boolean(
     selected && selected.config.provider === aiProvider
     && selected.config.baseUrl === normalizedAiBaseUrl,
   );
   const aiFormComplete = Boolean(
-    mainModel
+    !needsHttps && mainModel
     && (aiProvider !== "kimi" || textModel)
     && (aiProvider !== "custom" || (aiDisplayName.trim() && normalizedAiBaseUrl))
     && (aiKey.trim() || canReuseAiKey),
   );
   const canLoadAiModels = Boolean(
-    (aiProvider !== "custom" || (aiDisplayName.trim() && normalizedAiBaseUrl))
+    !needsHttps && (aiProvider !== "custom" || (aiDisplayName.trim() && normalizedAiBaseUrl))
     && (aiKey.trim() || canReuseAiKey),
   );
 
@@ -382,7 +395,7 @@ export function SettingsPage() {
           </div>
         </>}
 
-        {section.id === "language" && <>
+        {section.id === "language" && !macAppStore && <>
           <div className="preference-row">
             <h2>全局划词与快捷键</h2>
             <Link className="button-secondary" to="/tools/translation#selection">前往翻译<ChevronRight aria-hidden="true" size={15} /></Link>
@@ -397,6 +410,14 @@ export function SettingsPage() {
             <p>点图标或按快捷键时发送。开启划词即译或浮窗自动连读后，新选区会自动发送。</p>
           </details>
         </>}
+
+        {section.id === "language" && macAppStore && <div className="preference-row">
+          <div><h2>翻译与查词</h2>
+            <p>请将文字或截图粘贴到翻译窗口。商店版不读取其他应用中的选区。</p>
+            <p>提交翻译时，极速引擎将文字发给有道。AI 引擎将输入和已保存的翻译背景发给所选服务。</p>
+          </div>
+          <Link className="button-secondary" to="/tools/translation">前往翻译<ChevronRight size={15} aria-hidden="true" /></Link>
+        </div>}
 
         {section.id === "ai" && <>
           <div className="preference-block provider-settings">
@@ -470,8 +491,15 @@ export function SettingsPage() {
                 {aiProvider === "custom" ? <>
                   <label>服务名称<input value={aiDisplayName} placeholder="我的模型网关"
                     onChange={(event) => setAiDisplayName(event.target.value)} /></label>
-                  <label>Base URL<input value={aiBaseUrl} placeholder="https://example.com/v1" spellCheck={false}
-                    onChange={(event) => { setAiBaseUrl(event.target.value); setAiModels([]); setAiKey(""); }} /></label>
+                  <div>
+                    <label htmlFor="ai-base-url">Base URL</label>
+                    <input id="ai-base-url" value={aiBaseUrl} placeholder="https://example.com/v1" spellCheck={false}
+                      aria-invalid={needsHttps} aria-describedby="ai-url-help"
+                      onChange={(event) => { setAiBaseUrl(event.target.value); setAiModels([]); setAiKey(""); }} />
+                    <small id="ai-url-help" className={needsHttps ? "error" : undefined} aria-live="polite">
+                      {needsHttps ? "远程服务须改用 HTTPS，修改地址后请重新输入密钥。" : "仅 localhost 和本机回环地址可用 HTTP。"}
+                    </small>
+                  </div>
                 </> : null}
                 <label>API Key
                   <input data-tour="ai-key" type="password" autoComplete="new-password" value={aiKey}
@@ -586,7 +614,7 @@ export function SettingsPage() {
           <UpdateSettings version={appInfo?.version} onRetry={infoFailed ? readAppInfo : undefined} />
           <nav className="about-links" aria-label="项目与反馈">
             {([
-              [`${PROJECT_URL}/releases`, "版本说明与下载", FileText],
+              ...(!macAppStore ? [[`${PROJECT_URL}/releases`, "版本说明与下载", FileText] as const] : []),
               [PROJECT_URL, "查看源码", Code2],
               [`${PROJECT_URL}/issues/new/choose`, "反馈问题", MessageSquare],
             ] as const).map(([href, title, Icon]) => (
@@ -601,6 +629,14 @@ export function SettingsPage() {
             ))}
           </nav>
           <p id="feedback-privacy">反馈前请隐去个人信息、敏感网址和 API Key。</p>
+          <details className="about-privacy">
+            <summary>隐私与联网说明<ChevronDown size={16} aria-hidden="true" /></summary>
+            <p>书签、提示词和技能保存在本机。删除应用前请先到「数据与恢复」导出备份，备份不含 API Key。</p>
+            <p>打开网页、加载网站图标或补全资料时会访问相应网站。导入 HTML 默认只在本机处理，联网补全与 AI 简介可分别选择。</p>
+            <p>翻译和查词会把提交的内容发给有道或已选 AI 服务。AI 处理还可能包含截图、原句或翻译背景，请勿提交机密资料。可在「智能服务」删除已保存的配置。</p>
+            <p>简报、论文追踪和额度提醒会访问各自的公开来源。可在首页和提醒设置中关闭自动检查。测速和 IP 查询会让服务方看到当前网络出口。</p>
+            {!macAppStore && !windows && <p>检查更新时会连接 GitHub。可在上方关闭自动检查和下载。</p>}
+          </details>
           {linkError && <p role="alert" className="error">{linkError}</p>}
         </>}
       </section>
