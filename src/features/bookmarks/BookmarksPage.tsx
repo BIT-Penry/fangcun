@@ -39,6 +39,10 @@ type DragItem = { kind: "folder" | "bookmark"; id: string };
 type BookmarkSort = "updated-desc" | "created-desc" | "created-asc" | "title-asc" | "title-desc" | "domain-asc";
 type ImportEnrichment = "local" | "web" | BookmarkRecipient;
 
+type ImportAiServiceState =
+  | { status: "idle" | "loading" | "unconfigured" | "invalid" | "error" }
+  | { status: "ready"; recipient: BookmarkRecipient; host: string };
+
 function ImportOptions({ value, onChange, count, disabled }: {
   value: ImportEnrichment;
   onChange: (next: ImportEnrichment) => void;
@@ -46,38 +50,66 @@ function ImportOptions({ value, onChange, count, disabled }: {
   disabled: boolean;
 }) {
   const online = value !== "local";
-  const [recipient, setRecipient] = useState<BookmarkRecipient | null>(null);
-  const [hint, setHint] = useState("");
+  const [serviceState, setServiceState] = useState<ImportAiServiceState>({ status: "idle" });
+  const recipient = serviceState.status === "ready" ? serviceState.recipient : null;
   useEffect(() => {
-    if (!online) return;
+    if (!online) {
+      setServiceState({ status: "idle" });
+      return;
+    }
     let active = true;
-    setHint("正在读取本机服务设置…");
+    setServiceState({ status: "loading" });
     void getAiServiceConfig().then((config) => {
       if (!active) return;
       if (!config.configured) {
-        setHint("尚无可用的智能服务，可先在「设置」中配置。");
+        setServiceState({ status: "unconfigured" });
         return;
       }
-      const host = new URL(config.baseUrl).host;
-      setRecipient({ name: config.displayName, endpoint: config.baseUrl });
-      setHint(`将网页域名、标题、简介和正文片段发送给 ${config.displayName}（${host}），可能产生费用。`);
+      let target: URL;
+      try {
+        target = new URL(config.baseUrl);
+      } catch {
+        setServiceState({ status: "invalid" });
+        return;
+      }
+      if (!config.displayName?.trim() || !["https:", "http:"].includes(target.protocol) || target.username || target.password) {
+        setServiceState({ status: "invalid" });
+        return;
+      }
+      setServiceState({
+        status: "ready",
+        recipient: { name: config.displayName, endpoint: config.baseUrl },
+        host: target.host,
+      });
     }).catch(() => {
-      if (active) setHint("未能读取智能服务设置，仍可使用网页原始资料。");
+      if (active) setServiceState({ status: "error" });
     });
     return () => { active = false; };
   }, [online]);
 
   if (!count) return null;
+  const hint = serviceState.status === "ready"
+    ? `本次最多 ${count} 条：将网页域名、标题、简介和正文片段发送给 ${serviceState.recipient.name}（${serviceState.host}），可能产生费用。`
+    : serviceState.status === "loading"
+      ? "正在读取本机服务设置…"
+      : serviceState.status === "unconfigured"
+        ? "尚无可用的智能服务，可先在「设置」中配置。"
+        : serviceState.status === "invalid"
+          ? "无法核对接收服务，仍可使用网页原始资料。"
+          : serviceState.status === "error"
+            ? "未能读取智能服务设置，仍可使用网页原始资料。"
+            : "";
+
   return <fieldset disabled={disabled} className="import-privacy">
     <legend>导入后处理</legend>
     <p className="import-security-note">
       {online
-        ? "确认导入后再联网。含私密链接时，建议仅在本机导入。"
+        ? `确认后将最多联网补全本次 ${count} 条书签的缺失资料。含私密链接时，建议仅在本机导入。`
         : `本次 ${count} 条书签仅在本机导入，联网默认关闭。`}
     </p>
     <label className="import-enrichment-option">
       <input type="checkbox" checked={online} onChange={(event) => {
-        setRecipient(null);
+        setServiceState({ status: "idle" });
         onChange(event.target.checked ? "web" : "local");
       }} />
       <span><strong>联网补全网页资料</strong>
@@ -464,7 +496,12 @@ export function BookmarksPage() {
   const importInput = useRef<HTMLInputElement>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const [modalError, setModalError] = useState("");
-  const importDialog = useBookmarkDialog(!!importPreview, importing, () => setImportPreview(null), importButton);
+  const closeImportPreview = useCallback(() => {
+    setImportPreview(null);
+    setModalError("");
+    setEnrichAfterImport("local");
+  }, []);
+  const importDialog = useBookmarkDialog(!!importPreview, importing, closeImportPreview, importButton);
   const deleteDialog = useBookmarkDialog(!!folderDeleteRequest, deletingFolder, () => setFolderDeleteRequest(null));
   const pointerDrag = useRef<PointerDragSession | null>(null);
   const suppressDragClick = useRef(false);
@@ -488,7 +525,7 @@ export function BookmarksPage() {
     clearBookmarkRoute();
   }, [clearBookmarkRoute]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<Bookmark[] | null> => {
     setLoading(true);
     setLoadError("");
     try {
@@ -499,8 +536,10 @@ export function BookmarksPage() {
       setBookmarks(nextBookmarks);
       setFolders(nextFolders);
       setTagFilter((tag) => tag && nextBookmarks.some((bookmark) => bookmark.tags.includes(tag)) ? tag : "");
+      return nextBookmarks;
     } catch {
       setLoadError("无法读取本地书签，请重试");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -1070,13 +1109,38 @@ export function BookmarksPage() {
     }
   };
 
+  const existingImportCount = importPreview
+    ? Math.min(importPreview.existingCount, importPreview.bookmarks.length)
+    : 0;
+  const newImportCount = importPreview
+    ? Math.max(importPreview.bookmarks.length - existingImportCount, 0)
+    : 0;
+  const importTargetCount = importPreview
+    ? (importStrategy === "fill" ? importPreview.bookmarks.length : newImportCount)
+    : 0;
+
+  const selectImportStrategy = (strategy: BookmarkImportStrategy) => {
+    setImportStrategy(strategy);
+    setModalError("");
+    if (strategy === "skip" && newImportCount === 0) {
+      setEnrichAfterImport("local");
+    }
+  };
+
+  const reselectImportFile = () => {
+    if (importing || readingImport || enrichingImport) return;
+    closeImportPreview();
+    void chooseImportFile();
+  };
+
   const enrichImportedBookmarks = async (
     targets: { id: string; url: string }[],
     importSummary: string,
     mode: "web" | BookmarkRecipient,
+    currentBookmarks: Bookmark[] = bookmarks,
   ) => {
     setEnrichingImport(true);
-    const hasDescription = new Set(bookmarks.filter((item) => item.description.trim()).map((item) => item.id));
+    const hasDescription = new Set(currentBookmarks.filter((item) => item.description.trim()).map((item) => item.id));
     const showProgress = (completed: number) =>
       setImportNotice(`${importSummary}。正在补全简介与图标地址 ${completed}/${targets.length}…`);
     showProgress(0);
@@ -1112,7 +1176,8 @@ export function BookmarksPage() {
   };
 
   const importBookmarks = async () => {
-    if (!importPreview || importing) return;
+    if (!importPreview || importing || importTargetCount === 0) return;
+    const enrichmentMode = enrichAfterImport;
     setModalError("");
     setImporting(true);
     try {
@@ -1124,10 +1189,10 @@ export function BookmarksPage() {
       }
       setImportedUrls(affected);
       setImportNotice(summary);
-      setImportPreview(null);
-      await load();
-      if (enrichAfterImport !== "local" && result.enrichmentTargets.length > 0) {
-        void enrichImportedBookmarks(result.enrichmentTargets, summary, enrichAfterImport);
+      closeImportPreview();
+      const loadedBookmarks = await load();
+      if (enrichmentMode !== "local" && result.enrichmentTargets.length > 0) {
+        void enrichImportedBookmarks(result.enrichmentTargets, summary, enrichmentMode, loadedBookmarks ?? bookmarks);
       }
     } catch {
       setModalError("导入失败，未完整写入的内容已撤销，请重试");
@@ -1176,22 +1241,16 @@ export function BookmarksPage() {
       setLoadError("置顶状态没有保存，请重试");
     }
   };
-  const newImportCount = importPreview
-    ? Math.max(importPreview.bookmarks.length - importPreview.existingCount, 0)
-    : 0;
   const importActionLabel = importing
     ? "正在导入…"
-    : importPreview?.existingCount && importStrategy === "fill"
+    : existingImportCount > 0 && importStrategy === "fill"
       ? newImportCount > 0
-        ? `导入 ${newImportCount} 条并补全 ${importPreview.existingCount} 条`
-        : `补全 ${importPreview.existingCount} 条已有书签`
+        ? `导入 ${newImportCount} 条并补全 ${existingImportCount} 条`
+        : `补全 ${existingImportCount} 条已有书签`
       : newImportCount > 0
         ? `导入 ${newImportCount} 条书签`
         : "没有可导入的书签";
-  const importActionDisabled = importing
-    || !importPreview
-    || importPreview.bookmarks.length === 0
-    || (importStrategy === "skip" && newImportCount === 0);
+  const importActionDisabled = importing || !importPreview || importTargetCount === 0;
 
   return (
     <section className="bookmarks-page">
@@ -1583,7 +1642,7 @@ export function BookmarksPage() {
           <section {...importDialog} role="dialog" aria-modal="true" aria-labelledby="bookmark-import-title" className="bookmark-editor import-dialog">
             <header className="bookmark-editor-header">
               <div><h2 id="bookmark-import-title">导入检查</h2></div>
-              <button type="button" className="icon-button" onClick={() => setImportPreview(null)} disabled={importing} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
+              <button type="button" className="icon-button" onClick={closeImportPreview} disabled={importing} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
             </header>
             <div className="import-preview">
               <div className="import-overview" aria-label="导入内容统计">
@@ -1602,29 +1661,34 @@ export function BookmarksPage() {
                 </div>
                 <div className="import-check-row">
                   <Check aria-hidden="true" size={16} />
-                  <div><strong>资料库检查</strong><span>{importPreview.existingCount > 0 ? `${importPreview.existingCount} 条网址已存在于资料库` : "未发现资料库中的重复网址"}</span></div>
+                  <div><strong>资料库检查</strong><span>{existingImportCount > 0 ? `${existingImportCount} 条网址已存在于资料库` : "未发现资料库中的重复网址"}</span></div>
                 </div>
               </div>
-              {importPreview.existingCount > 0 && (
+              {existingImportCount > 0 && (
                 <fieldset>
                   <legend>如何处理资料库中已有的网址？</legend>
                   <label className="import-strategy-option">
-                    <input type="radio" name="import-strategy" disabled={importing} checked={importStrategy === "skip"} onChange={() => setImportStrategy("skip")} />
+                    <input type="radio" name="import-strategy" disabled={importing} checked={importStrategy === "skip"} onChange={() => selectImportStrategy("skip")} />
                     <span><strong>保留现有书签</strong><small>跳过这些网址，不修改资料库中的内容</small></span>
                   </label>
                   <label className="import-strategy-option">
-                    <input type="radio" name="import-strategy" disabled={importing} checked={importStrategy === "fill"} onChange={() => setImportStrategy("fill")} />
+                    <input type="radio" name="import-strategy" disabled={importing} checked={importStrategy === "fill"} onChange={() => selectImportStrategy("fill")} />
                     <span><strong>补全缺失信息</strong><small>只补空白标题和文件夹，不覆盖已有内容</small></span>
                   </label>
                 </fieldset>
               )}
               {importPreview.bookmarks.length === 0
                 ? <p className="import-security-note">请选择含有网页书签的 HTML 文件。</p>
-                : <ImportOptions value={enrichAfterImport} onChange={setEnrichAfterImport}
-                    count={importStrategy === "fill" ? importPreview.bookmarks.length : newImportCount} disabled={importing} />}
+                : importTargetCount === 0
+                  ? <p className="import-security-note">当前文件中的书签均已在资料库中，选择跳过不会修改现有内容。可切换为「补全缺失信息」或重新选择文件。</p>
+                  : <ImportOptions value={enrichAfterImport} onChange={setEnrichAfterImport}
+                      count={importTargetCount} disabled={importing} />}
               {modalError && <p role="alert" tabIndex={-1} className="form-error">{modalError}</p>}
               <footer className="bookmark-editor-actions">
-                <button type="button" className="button-secondary" onClick={() => setImportPreview(null)} disabled={importing}>取消</button>
+                <button type="button" className="button-secondary" onClick={closeImportPreview} disabled={importing}>取消</button>
+                {importTargetCount === 0 && (
+                  <button type="button" className="button-secondary" onClick={reselectImportFile} disabled={importing || readingImport || enrichingImport}>重新选择文件</button>
+                )}
                 <button type="button" className="button-primary" onClick={() => void importBookmarks()} disabled={importActionDisabled}>{importActionLabel}</button>
               </footer>
             </div>

@@ -371,4 +371,27 @@ describe("skill library update entries", () => {
     expect(screen.getByText("2 个已有 Skill · 先读取预览，确认后保存")).toBeInTheDocument();
     expect(repository.updateSkillsFromSource).not.toHaveBeenCalled();
   });
+
+  it("exposes full selected platform and tag names via title and filters accurately", async () => {
+    const user = userEvent.setup();
+    const records = [
+      { ...item("markdown-skill", "local.md"), compatibility: ["通用 Markdown"], tags: ["长标签名称测试"] },
+      { ...item("codex-skill", "local.md"), compatibility: ["Codex"], tags: ["研究"] },
+    ];
+    setup(records);
+    expect(await screen.findByRole("button", { name: "打开 markdown-skill 详情" })).toBeInTheDocument();
+    const tagSelect = screen.getByRole("combobox", { name: "按 Skill 标签筛选" });
+    const platformSelect = screen.getByRole("combobox", { name: "按兼容平台筛选" });
+    expect(tagSelect).toHaveAttribute("title", "全部标签");
+    expect(platformSelect).toHaveAttribute("title", "全部平台");
+
+    await user.selectOptions(platformSelect, "通用 Markdown");
+    expect(platformSelect).toHaveAttribute("title", "通用 Markdown");
+    expect(screen.getByRole("button", { name: "打开 markdown-skill 详情" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "打开 codex-skill 详情" })).toBeNull();
+
+    await user.selectOptions(tagSelect, "长标签名称测试");
+    expect(tagSelect).toHaveAttribute("title", "长标签名称测试");
+    expect(screen.getByRole("button", { name: "打开 markdown-skill 详情" })).toBeInTheDocument();
+  });
 });

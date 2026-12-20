@@ -829,11 +829,11 @@ button.bookmark-row-folder:hover { color: var(--accent); }
 .skill-back-button { display: inline-flex; min-height: 36px; align-items: center; gap: 7px; border: 0; border-radius: 8px; background: transparent; padding: 0 9px 0 4px; color: var(--text-muted); cursor: pointer; font-size: 12px; font-weight: 620; }
 .skill-back-button:hover { background: var(--surface-muted); color: var(--text); }
 .skill-detail-header { flex-wrap: wrap; row-gap: 10px; }
-.skill-detail-header > p { flex: 0 0 100%; margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.skill-detail-header > p { flex: 0 0 100%; gap: 12px; margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .skill-detail-header > p span { min-width: 0; max-height: 18vh; overflow: auto; }
-.skill-detail-header > p button { flex: none; min-height: 28px; }
+.skill-detail-header > p button { flex: none; min-height: 28px; padding: 0 8px; border-radius: 6px; }
+.skill-detail-header > p button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .skill-field-error { color: var(--danger); font-weight: 500; font-size: 13px; }
-.skill-editor-layout [aria-invalid="true"] { border-color: var(--danger); }
 .skill-detail-actions { display: flex; align-items: center; gap: 7px; }
 .skill-editor-layout { display: grid; min-height: calc(var(--workspace-height) - 140px); grid-template-columns: minmax(0, 1fr) 286px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .skill-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 224px; align-items: start; gap: 24px; }
@@ -903,6 +903,9 @@ button.bookmark-row-folder:hover { color: var(--accent); }
 .form-field textarea { width: 100%; border: 1px solid var(--border); border-radius: 9px; outline: 0; background: var(--surface); padding: 10px 11px; color: var(--text); font-size: 14px; font-weight: 400; line-height: 1.55; resize: vertical; }
 .form-field input:focus,
 .form-field textarea:focus { border-color: color-mix(in srgb, var(--text) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 8%, transparent); }
+.skill-editor-layout .form-field [aria-invalid="true"],
+.skill-editor-layout .form-field [aria-invalid="true"]:focus { border-color: var(--danger); }
+.skill-editor-layout .form-field [aria-invalid="true"]:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent); }
 .form-field small { color: var(--text-muted); font-size: 11px; font-weight: 400; }
 .skill-content-field textarea { min-height: 520px; font-family: var(--font-mono); font-size: 13px; line-height: 1.7; tab-size: 2; }
 .skill-field-heading { display: flex; min-height: 28px; align-items: center; justify-content: space-between; gap: 12px; }

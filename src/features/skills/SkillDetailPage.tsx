@@ -142,7 +142,15 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [message, setMessage] = useState("");
   const [fieldError, setFieldError] = useState<ReturnType<typeof skillIssue>>(null);
   const [retry, setRetry] = useState<"保存" | "导出" | null>(null);
+  const [errorSeq, setErrorSeq] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const savingRef = useRef(false);
+  const exportingRef = useRef(false);
+  const headerRef = useRef<HTMLElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const exportButton = useRef<HTMLButtonElement>(null);
+  const restoreExportFocus = useRef(false);
   useLayoutEffect(() => {
     if (!fieldError) return;
     const field = document.getElementById(`skill-${fieldError.field}-input`);
@@ -150,8 +158,22 @@ function SkillDetail({ skillId }: { skillId: string }) {
     field?.closest(".form-field")?.scrollIntoView?.({ block: "start" });
   }, [fieldError]);
   useLayoutEffect(() => {
-    if (message && status === "error") notice.current?.scrollIntoView?.({ block: "nearest" });
-  }, [message, status]);
+    if (!message || status !== "error") return;
+    notice.current?.scrollIntoView?.({ block: "nearest" });
+    if (retry && retryButton.current) {
+      const active = document.activeElement;
+      if (!active || active === document.body || headerRef.current?.contains(active)) {
+        retryButton.current.focus({ preventScroll: true });
+      }
+    }
+  }, [message, status, retry, errorSeq]);
+  useLayoutEffect(() => {
+    if (exporting || !restoreExportFocus.current) return;
+    restoreExportFocus.current = false;
+    if (document.activeElement === document.body) {
+      exportButton.current?.focus({ preventScroll: true });
+    }
+  }, [exporting]);
   const [deleting, setDeleting] = useState(false);
   const coverRequest = useRef<AbortController | null>(null);
   const coverButton = useRef<HTMLButtonElement>(null);
@@ -253,7 +275,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
   );
 
   const saveSkill = async () => {
-    if (coverRequest.current || status === "saving" || (!isNew && skill?.id !== skillId)) return;
+    if (savingRef.current || exportingRef.current || coverRequest.current || status === "saving" || (!isNew && skill?.id !== skillId)) return;
     discardSuggestion();
     const input = { ...draft, tags: parseTags(tagText) };
     const issue = skillIssue(input);
@@ -263,6 +285,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
       setStatus("idle");
       return;
     }
+    savingRef.current = true;
     setStatus("saving"); setMessage("");
     try {
       if (isNew) {
@@ -274,14 +297,17 @@ function SkillDetail({ skillId }: { skillId: string }) {
       }
       await repository.updateSkill(skillId, input);
       setMode("preview"); await load("更改已保存");
+      savingRef.current = false;
     } catch (error) {
+      savingRef.current = false;
       setRetry("保存");
       setStatus("error"); setMessage(error instanceof Error && error.message || "保存 Skill 失败，请检查本机存储空间。");
+      setErrorSeq((value) => value + 1);
     }
   };
 
   const deleteSkill = async () => {
-    if (!skillId || isNew || deleting || !await confirmAction(`删除 Skill“${draft.name || "未命名 Skill"}”？此操作无法撤销。`)) return;
+    if (!skillId || isNew || deleting || exportingRef.current || savingRef.current || !await confirmAction(`删除 Skill“${draft.name || "未命名 Skill"}”？此操作无法撤销。`)) return;
     setDeleting(true);
     setDeleteFailed(false);
     setMessage("");
@@ -303,6 +329,10 @@ function SkillDetail({ skillId }: { skillId: string }) {
   };
 
   const exportSkill = async () => {
+    if (exportingRef.current || savingRef.current || coverRequest.current || deleting) return;
+    exportingRef.current = true;
+    restoreExportFocus.current = document.activeElement === exportButton.current || document.activeElement === retryButton.current;
+    setExporting(true);
     setRetry(null);
     setStatus("idle"); setMessage("");
     try {
@@ -322,9 +352,14 @@ function SkillDetail({ skillId }: { skillId: string }) {
         ? `已导出 ${archive.filename}，并自动包含依赖：${dependencies.join("、")}`
         : `已导出 ${archive.filename}`);
     } catch (error) {
+      restoreExportFocus.current = false;
       setStatus("error");
       setRetry("导出");
       setMessage(error instanceof Error && error.message || "导出 Skill 失败，请检查目标文件夹的写入权限。");
+      setErrorSeq((value) => value + 1);
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
     }
   };
 
@@ -456,29 +491,31 @@ function SkillDetail({ skillId }: { skillId: string }) {
 
   return (
     <section className="skill-detail-page" data-unsaved={unsaved || deleting || undefined} data-save-pending={status === "saving" || deleting || undefined}>
-      <header className="skill-detail-header">
-        <button type="button" className="skill-back-button" disabled={deleting || status === "saving"} onClick={async () => {
+      <header ref={headerRef} className="skill-detail-header">
+        <button type="button" className="skill-back-button" disabled={deleting || status === "saving" || exporting} onClick={async () => {
           if (!unsaved || await confirmAction("更改尚未保存，放弃编辑并返回技能库？")) returnToLibrary();
         }}><ArrowLeft aria-hidden="true" size={17} />返回技能库</button>
         <div className="skill-detail-actions">
           {!isNew && <button type="button" className="button-secondary" onClick={() => void copyContent()}>{copied ? <Check aria-hidden="true" size={15} /> : <Clipboard aria-hidden="true" size={15} />}{copied ? "已复制" : "复制正文"}</button>}
-          {!isNew && <button type="button" className="button-secondary" disabled={deleting || status === "saving" || coverLoading} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
-          {mode === "preview" ? <button type="button" className="button-primary" disabled={deleting} onClick={() => {
+          {!isNew && <button ref={exportButton} type="button" className="button-secondary" disabled={deleting || status === "saving" || exporting || coverLoading} aria-busy={exporting || undefined} onClick={() => void exportSkill()}><Download aria-hidden="true" size={15} />导出 Skill</button>}
+          {mode === "preview" ? <button type="button" className="button-primary" disabled={deleting || exporting} onClick={() => {
             setDeleteFailed(false);
             setMode("edit");
           }}>编辑 Skill</button>
-            : <><button type="button" className="button-secondary" disabled={deleting || status === "saving"} onClick={async () => {
+            : <><button type="button" className="button-secondary" disabled={deleting || status === "saving" || exporting} onClick={async () => {
               if (changed && !await confirmAction(isNew ? "确定清空还未创建的技能内容？" : "确定放弃对这项技能的更改？")) return;
               cancelCover();
               setFieldError(null);
+              setRetry(null);
+              setStatus("idle");
               setDraft(skill ? toInput(skill) : EMPTY_INPUT); setTagText(skill?.tags.join(", ") ?? "");
               discardSuggestion(); setMode(isNew ? "edit" : "preview");
             }}>{isNew ? "重置" : "取消编辑"}</button>
-              <button type="button" className="button-primary" disabled={status === "saving" || aiAction !== "idle" || coverLoading} onClick={() => void saveSkill()}><Save aria-hidden="true" size={15} />{status === "saving" ? "正在保存" : isNew ? "创建 Skill" : "保存更改"}</button></>}
+              <button type="button" className="button-primary" disabled={status === "saving" || exporting || aiAction !== "idle" || coverLoading} onClick={() => void saveSkill()}><Save aria-hidden="true" size={15} />{status === "saving" ? "正在保存" : isNew ? "创建 Skill" : "保存更改"}</button></>}
         </div>
         {message && <p ref={notice} className={status === "error" ? "inline-error" : "skill-inline-message"} role={status === "error" ? "alert" : "status"}>
-          <span>{message}</span>
-          {status === "error" && retry && <button type="button" disabled={coverLoading || deleting || aiAction !== "idle"}
+          <span id="skill-action-notice">{message}</span>
+          {status === "error" && retry && <button ref={retryButton} type="button" aria-describedby="skill-action-notice" disabled={coverLoading || deleting || exporting || aiAction !== "idle"}
             onClick={() => void (retry === "保存" ? saveSkill() : exportSkill())}>重试{retry}</button>}
         </p>}
       </header>
@@ -510,7 +547,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
           <section><h2>来源</h2><p>{draft.sourceName || "手动创建"}</p>{resourceGroups.some(({ kind }) => kind === "script") && <small>方寸只保存脚本，不会执行。</small>}</section>
           {draft.notes && <section><h2>使用备注</h2><p>{draft.notes}</p></section>}
           {deleteFailed && <p ref={deleteError} className="inline-error" tabIndex={-1} role="alert">删除 Skill 失败，请检查资料库后重试。</p>}
-          <button type="button" className="skill-delete-button" disabled={deleting} onClick={() => void deleteSkill()}><Trash2 aria-hidden="true" size={14} />删除 Skill</button>
+          <button type="button" className="skill-delete-button" disabled={deleting || exporting} onClick={() => void deleteSkill()}><Trash2 aria-hidden="true" size={14} />删除 Skill</button>
         </aside>
       </div> : <div className="skill-editor-layout" inert={status === "saving"}
         onChangeCapture={() => { if (aiAction !== "idle" || preview || aiFeedback) discardSuggestion(); }}>

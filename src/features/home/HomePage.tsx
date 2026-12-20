@@ -358,16 +358,22 @@ export function HomePage({ repository }: { repository: HomeStore }) {
 
   useEffect(() => {
     const showQuick = () => setQuickOpen(true);
+    window.addEventListener("fangcun:quick-add", showQuick);
+    return () => {
+      window.removeEventListener("fangcun:quick-add", showQuick);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!quickOpen) return;
     const closeQuick = (event: MouseEvent) => {
       if (!quickRef.current?.contains(event.target as Node)) setQuickOpen(false);
     };
-    window.addEventListener("fangcun:quick-add", showQuick);
     document.addEventListener("mousedown", closeQuick);
     return () => {
-      window.removeEventListener("fangcun:quick-add", showQuick);
       document.removeEventListener("mousedown", closeQuick);
     };
-  }, []);
+  }, [quickOpen]);
 
   useEffect(() => {
     if (quickOpen) firstQuickActionRef.current?.focus();
@@ -526,6 +532,7 @@ export function HomePage({ repository }: { repository: HomeStore }) {
                 aria-expanded={!!pickerSide}
                 aria-label={statusEmoji ? `更换今日状态表情，当前是 ${statusEmoji}` : "选择今日状态表情"}
                 onClick={(event) => {
+                  daily.onFocus();
                   const above = event.currentTarget.getBoundingClientRect().top > window.innerHeight / 2;
                   setPickerSide(pickerSide ? null : above ? "above" : "below");
                 }}
@@ -571,29 +578,46 @@ export function HomePage({ repository }: { repository: HomeStore }) {
             </div>
             {daily.failedRead && (
               <div className="home-status-draft" role="alert">
-                今日状态读取失败
+                <span>今日状态读取失败</span>
+                {daily.hasPendingLocalEdits && (
+                  <span>{daily.hasQueuedLocalSave ? "已保留当前操作，重新读取后自动合并保存" : "已保留当前输入，重新读取后合并"}</span>
+                )}
                 <button type="button" className="home-status-preset" onClick={daily.retryRead}>重新读取</button>
               </div>
             )}
-            {daily.previous.map(([date, draft]) => (
-              <div key={date} className="home-status-draft">
-                <span role="status">
-                  {date} · {draft.emoji} {draft.words} · {draft.pending ? "正在保存" : draft.message || "未保存"}
-                </span>
-                {!draft.pending && (draft.emoji ? (
-                  <button type="button" className="home-status-preset"
-                    onClick={() => daily.save(date, draft.emoji, draft.words)}>
-                    保存到 {date}
-                  </button>
-                ) : (
-                  <details>
-                    <summary>选表情并保存到 {date}</summary>
-                    <EmojiPicker actionLabel={`保存到 ${date}`}
-                      onSelect={(emoji) => daily.save(date, emoji, draft.words)} />
-                  </details>
-                ))}
-              </div>
-            ))}
+            {daily.previous.map(([date, draft]) => {
+              const summary = [draft.emoji, draft.words].filter(Boolean).join(" ");
+              return (
+                <div key={date} className="home-status-draft">
+                  <span role="status">
+                    {date} · {summary ? `${summary} · ` : ""}{draft.pending
+                      ? "正在保存"
+                      : draft.load === "error"
+                        ? "读取失败，重试后保存"
+                        : draft.load === "loading"
+                          ? "正在读取"
+                          : draft.message || "未保存"}
+                  </span>
+                  {!draft.pending && draft.load !== "loading" && (draft.load === "error" ? (
+                    <button type="button" className="home-status-preset"
+                      onClick={() => daily.retryDate(date)}>
+                      重新读取并保存到 {date}
+                    </button>
+                  ) : draft.emoji ? (
+                    <button type="button" className="home-status-preset"
+                      onClick={() => daily.save(date, draft.emoji, draft.words)}>
+                      保存到 {date}
+                    </button>
+                  ) : (
+                    <details>
+                      <summary>选表情并保存到 {date}</summary>
+                      <EmojiPicker actionLabel={`保存到 ${date}`}
+                        onSelect={(emoji) => daily.save(date, emoji, draft.words)} />
+                    </details>
+                  ))}
+                </div>
+              );
+            })}
             {pickerSide && (
               <div className={`home-status-picker ${pickerSide}`}>
                 <EmojiPicker

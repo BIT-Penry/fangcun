@@ -707,14 +707,22 @@ describe("BookmarksPage", () => {
     const user = userEvent.setup();
     const store = createStore();
     renderPage(store);
+    const input = screen.getByLabelText("选择 Bookmark HTML 文件") as HTMLInputElement;
+    const clickSpy = vi.spyOn(input, "click");
     const html = "<DL><DT><H3>空目录</H3><DL></DL></DL>";
-    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "empty.html", { type: "text/html" }));
+    await user.upload(input, new File([html], "empty.html", { type: "text/html" }));
     const dialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
     expect(dialog.getByLabelText("导入内容统计")).toHaveTextContent("涉及 0 个文件夹");
     expect(dialog.getByText(/请选择含有网页书签的 HTML 文件/)).toBeVisible();
     expect(dialog.queryByRole("checkbox")).toBeNull();
     expect(dialog.getByRole("button", { name: "没有可导入的书签" })).toBeDisabled();
     expect(store.importBookmarks).not.toHaveBeenCalled();
+
+    clickSpy.mockClear();
+    await user.click(dialog.getByRole("button", { name: "重新选择文件" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "导入检查" })).toBeNull();
+    clickSpy.mockRestore();
   });
 
   it.each([1, 30, 31])("imports %i bookmarks locally without visiting sites or contacting AI by default", async (count) => {
@@ -908,6 +916,247 @@ describe("BookmarksPage", () => {
     expect(screen.getByRole("heading", { name: "新资料" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
     expect(screen.getByRole("heading", { name: savedBookmark.title })).toBeVisible();
+  });
+
+  it("零有效链接时隐藏联网选项、零网络请求并支持从弹窗直接重新选文件", async () => {
+    vi.stubGlobal("isTauri", true);
+    try {
+      const user = userEvent.setup();
+      const store = createStore({
+        listBookmarks: vi.fn().mockResolvedValue([]),
+        importBookmarks: vi.fn().mockResolvedValue({
+          importedCount: 1, updatedCount: 0, skippedCount: 0, enrichmentTargets: [],
+        }),
+      });
+      vi.mocked(open)
+        .mockResolvedValueOnce("/tmp/invalid-only.html")
+        .mockResolvedValueOnce("/tmp/valid.html");
+      vi.mocked(readFile)
+        .mockResolvedValueOnce(new TextEncoder().encode('<DL><DT><A HREF="ftp://example.org">旧协议</A><DT><A HREF="javascript:alert(1)">脚本</A></DL>'))
+        .mockResolvedValueOnce(new TextEncoder().encode('<DL><DT><A HREF="https://example.org/new">新书签</A></DL>'));
+      renderPage(store);
+      await user.click(await screen.findByRole("button", { name: "导入 HTML" }));
+
+      const emptyDialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+      expect(emptyDialog.getByLabelText("导入内容统计")).toHaveTextContent("0 条有效书签");
+      expect(emptyDialog.getByText("请选择含有网页书签的 HTML 文件。")).toBeVisible();
+      expect(emptyDialog.queryByRole("checkbox")).toBeNull();
+      expect(emptyDialog.queryByRole("group", { name: "导入后处理" })).toBeNull();
+      expect(emptyDialog.getByRole("button", { name: "没有可导入的书签" })).toBeDisabled();
+      expect(getAiServiceConfig).not.toHaveBeenCalled();
+      expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+      expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+      expect(store.importBookmarks).not.toHaveBeenCalled();
+
+      await user.click(emptyDialog.getByRole("button", { name: "重新选择文件" }));
+      const nextDialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(nextDialog.getByText(/本次 1 条书签仅在本机导入/)).toBeVisible();
+      expect(nextDialog.getByRole("checkbox", { name: /联网补全/ })).not.toBeChecked();
+      await user.click(nextDialog.getByRole("button", { name: "导入 1 条书签" }));
+      expect(store.importBookmarks).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ url: "https://example.org/new", title: "新书签" }),
+      ], "skip");
+      expect(getAiServiceConfig).not.toHaveBeenCalled();
+      expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+      expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("全重复跳过时显示可执行提示、支持重选文件，切回跳过后清除联网与 AI 授权", async () => {
+    vi.stubGlobal("isTauri", true);
+    try {
+      const user = userEvent.setup();
+      const store = createStore({
+        countExistingBookmarks: vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(0),
+      });
+      vi.mocked(open)
+        .mockResolvedValueOnce("/tmp/all-dup.html")
+        .mockResolvedValueOnce("/tmp/fresh.html");
+      vi.mocked(readFile)
+        .mockResolvedValueOnce(new TextEncoder().encode(
+          '<DL><DT><A HREF="https://example.org/a">A</A><DT><A HREF="https://example.org/b">B</A></DL>',
+        ))
+        .mockResolvedValueOnce(new TextEncoder().encode(
+          '<DL><DT><A HREF="https://example.org/c">C</A></DL>',
+        ));
+      renderPage(store);
+      await user.click(await screen.findByRole("button", { name: "导入 HTML" }));
+
+      const dialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+      expect(dialog.getByText(/均已在资料库中.*补全缺失信息.*重新选择文件/)).toBeVisible();
+      expect(dialog.queryByRole("checkbox")).toBeNull();
+      expect(dialog.getByRole("button", { name: "没有可导入的书签" })).toBeDisabled();
+      expect(dialog.getByRole("button", { name: "重新选择文件" })).toBeEnabled();
+      expect(getAiServiceConfig).not.toHaveBeenCalled();
+
+      await user.click(dialog.getByLabelText(/补全缺失信息/));
+      expect(dialog.queryByRole("button", { name: "重新选择文件" })).toBeNull();
+      expect(dialog.getByRole("button", { name: "补全 2 条已有书签" })).toBeEnabled();
+      expect(dialog.getByText(/本次 2 条书签仅在本机导入/)).toBeVisible();
+      await user.click(dialog.getByRole("checkbox", { name: /联网补全/ }));
+      expect(dialog.getByText(/确认后将最多联网补全本次 2 条书签/)).toBeVisible();
+      const aiBox = dialog.getByRole("checkbox", { name: /用 AI 生成缺失/ });
+      expect(aiBox).not.toBeChecked();
+      await waitFor(() => expect(aiBox).toBeEnabled());
+      expect(dialog.getByText(/本次最多 2 条：将网页域名、标题、简介和正文片段发送给 测试服务（model\.example）/)).toBeVisible();
+      await user.click(aiBox);
+      expect(aiBox).toBeChecked();
+
+      await user.click(dialog.getByLabelText(/保留现有书签/));
+      expect(dialog.queryByRole("checkbox")).toBeNull();
+      expect(dialog.getByText(/均已在资料库中.*补全缺失信息.*重新选择文件/)).toBeVisible();
+      expect(dialog.getByRole("button", { name: "没有可导入的书签" })).toBeDisabled();
+
+      await user.click(dialog.getByLabelText(/补全缺失信息/));
+      expect(dialog.getByRole("checkbox", { name: /联网补全/ })).not.toBeChecked();
+      expect(dialog.queryByRole("checkbox", { name: /用 AI 生成缺失/ })).toBeNull();
+      expect(dialog.getByText(/本次 2 条书签仅在本机导入/)).toBeVisible();
+
+      await user.click(dialog.getByLabelText(/保留现有书签/));
+      await user.click(dialog.getByRole("button", { name: "重新选择文件" }));
+      const nextDialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+      expect(nextDialog.getByRole("button", { name: "导入 1 条书签" })).toBeEnabled();
+      expect(nextDialog.getByRole("checkbox", { name: /联网补全/ })).not.toBeChecked();
+      expect(store.importBookmarks).not.toHaveBeenCalled();
+      expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+      expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["skip", "fill"] as const)("部分重复反复切换策略后，显示数、联网与 AI 发送范围和实际执行条数一致（%s）", async (finalStrategy) => {
+    const user = userEvent.setup();
+    const existingWithoutDesc: Bookmark = { ...savedBookmark, description: "", faviconUrl: null };
+    const newUrl1 = "https://example.org/new-1";
+    const newUrl2 = "https://example.org/new-2";
+    const importBookmarks = vi.fn().mockImplementation(async (_items, strategy) => {
+      if (strategy === "skip") {
+        return {
+          importedCount: 2, updatedCount: 0, skippedCount: 1,
+          enrichmentTargets: [
+            { id: "new-1", url: newUrl1 },
+            { id: "new-2", url: newUrl2 },
+          ],
+        };
+      }
+      return {
+        importedCount: 2, updatedCount: 1, skippedCount: 0,
+        enrichmentTargets: [
+          { id: existingWithoutDesc.id, url: existingWithoutDesc.url },
+          { id: "new-1", url: newUrl1 },
+          { id: "new-2", url: newUrl2 },
+        ],
+      };
+    });
+    vi.mocked(fetchImportBookmarkMetadata).mockResolvedValue({
+      title: null, description: "AI 简介", faviconUrl: null, aiEnhanced: true, warning: null,
+    });
+    const store = createStore({
+      listBookmarks: vi.fn().mockResolvedValue([existingWithoutDesc]),
+      countExistingBookmarks: vi.fn().mockResolvedValue(1),
+      importBookmarks,
+    });
+    renderPage(store);
+    await screen.findByRole("heading", { name: existingWithoutDesc.title });
+
+    const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>
+      <DT><A HREF="${existingWithoutDesc.url}">已有</A>
+      <DT><A HREF="${newUrl1}">新资料一</A>
+      <DT><A HREF="${newUrl2}">新资料二</A>
+    </DL>`;
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "partial.html", { type: "text/html" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+
+    expect(dialog.getByText(/本次 2 条书签仅在本机导入/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "导入 2 条书签" })).toBeEnabled();
+
+    await user.click(dialog.getByLabelText(/补全缺失信息/));
+    expect(dialog.getByText(/本次 3 条书签仅在本机导入/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "导入 2 条并补全 1 条" })).toBeEnabled();
+
+    await user.click(dialog.getByLabelText(/保留现有书签/));
+    expect(dialog.getByText(/本次 2 条书签仅在本机导入/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "导入 2 条书签" })).toBeEnabled();
+
+    await user.click(dialog.getByRole("checkbox", { name: /联网补全/ }));
+    expect(dialog.getByText(/确认后将最多联网补全本次 2 条书签/)).toBeVisible();
+    const aiBox = dialog.getByRole("checkbox", { name: /用 AI 生成缺失/ });
+    await waitFor(() => expect(aiBox).toBeEnabled());
+    expect(dialog.getByText(/本次最多 2 条：将网页域名、标题、简介和正文片段发送给 测试服务（model\.example）/)).toBeVisible();
+    await user.click(aiBox);
+
+    await user.click(dialog.getByLabelText(/补全缺失信息/));
+    expect(dialog.getByRole("button", { name: "导入 2 条并补全 1 条" })).toBeEnabled();
+    expect(dialog.getByText(/确认后将最多联网补全本次 3 条书签/)).toBeVisible();
+    expect(dialog.getByText(/本次最多 3 条：将网页域名、标题、简介和正文片段发送给 测试服务（model\.example）/)).toBeVisible();
+
+    await user.click(dialog.getByLabelText(/保留现有书签/));
+    expect(dialog.getByRole("button", { name: "导入 2 条书签" })).toBeEnabled();
+    expect(dialog.getByText(/确认后将最多联网补全本次 2 条书签/)).toBeVisible();
+    expect(dialog.getByText(/本次最多 2 条：将网页域名、标题、简介和正文片段发送给 测试服务（model\.example）/)).toBeVisible();
+
+    if (finalStrategy === "fill") {
+      await user.click(dialog.getByLabelText(/补全缺失信息/));
+    }
+
+    expect(getAiServiceConfig).toHaveBeenCalledTimes(1);
+    expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+
+    const expectedCount = finalStrategy === "fill" ? 3 : 2;
+    const submitLabel = finalStrategy === "fill" ? "导入 2 条并补全 1 条" : "导入 2 条书签";
+    await user.click(dialog.getByRole("button", { name: submitLabel }));
+
+    await waitFor(() => expect(importBookmarks).toHaveBeenCalledTimes(1));
+    expect(importBookmarks).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ url: existingWithoutDesc.url }),
+      expect.objectContaining({ url: newUrl1 }),
+      expect.objectContaining({ url: newUrl2 }),
+    ]), finalStrategy);
+    expect(importBookmarks.mock.calls[0][0]).toHaveLength(3);
+
+    await waitFor(() => expect(fetchImportBookmarkMetadata).toHaveBeenCalledTimes(expectedCount));
+    const fetchedUrls = vi.mocked(fetchImportBookmarkMetadata).mock.calls.map(([url]) => url);
+    if (finalStrategy === "skip") {
+      expect(fetchedUrls).toEqual([newUrl1, newUrl2]);
+    } else {
+      expect(fetchedUrls).toEqual([existingWithoutDesc.url, newUrl1, newUrl2]);
+    }
+    expect(fetchBookmarkMetadata).not.toHaveBeenCalled();
+  });
+
+  it("无法核对 AI 接收地址时禁用 AI 选项，仍可仅用网页资料补全", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getAiServiceConfig).mockResolvedValueOnce({
+      configured: true,
+      provider: "custom",
+      displayName: "测试服务",
+      baseUrl: "https://user:secret@model.example/v1",
+      model: "sample",
+    });
+    vi.mocked(fetchBookmarkMetadata).mockResolvedValueOnce({
+      title: null, description: "网页简介", faviconUrl: null, aiEnhanced: false, warning: null,
+    });
+    const store = createStore({
+      importBookmarks: vi.fn().mockResolvedValue({
+        importedCount: 1, updatedCount: 0, skippedCount: 0,
+        enrichmentTargets: [{ id: "new-1", url: "https://example.org/docs" }],
+      }),
+    });
+    renderPage(store);
+    const html = '<DL><DT><A HREF="https://example.org/docs">文档</A></DL>';
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "docs.html", { type: "text/html" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+    await user.click(dialog.getByRole("checkbox", { name: /联网补全/ }));
+    expect(await dialog.findByText(/无法核对接收服务/)).toBeVisible();
+    expect(dialog.getByRole("checkbox", { name: /用 AI 生成缺失/ })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "导入 1 条书签" }));
+    await waitFor(() => expect(fetchBookmarkMetadata).toHaveBeenCalledExactlyOnceWith("https://example.org/docs"));
+    expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
   });
 
   it("shows a field-level error for unsupported URLs", async () => {

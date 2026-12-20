@@ -75,11 +75,135 @@ describe("SkillDetailPage validation", () => {
     expect(error.closest("header")).toBeTruthy();
     expect(body).toHaveValue("待保存的内容");
     expect(body.closest("[data-unsaved=true]")).toBeTruthy();
-    await user.click(within(error).getByRole("button", { name: "重试" + action }));
+    const retryButton = within(error).getByRole("button", { name: "重试" + action });
+    expect(retryButton).toHaveFocus();
+    expect(retryButton).toHaveAccessibleDescription("磁盘空间不足");
+    await user.click(retryButton);
     expect(saving ? store.updateSkill : writeFile).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
     vi.mocked(save).mockReset();
     vi.mocked(writeFile).mockReset();
+  });
+
+  it.each(["保存", "导出"])("%s失败后键盘直接重试只提交一次，连续失败仍聚焦重试且保留草稿", async action => {
+    const store = setup();
+    const user = userEvent.setup();
+    const saving = action === "保存";
+    let finishSecond!: () => void;
+    let failSecond!: (reason: Error) => void;
+    const secondAttempt = new Promise<void>((resolve, reject) => { finishSecond = resolve; failSecond = reject; });
+    if (saving) {
+      vi.mocked(store.updateSkill)
+        .mockRejectedValueOnce(new Error("写入超时"))
+        .mockReturnValueOnce(secondAttempt)
+        .mockResolvedValueOnce(undefined);
+    } else {
+      vi.mocked(save).mockResolvedValue("example.zip");
+      vi.mocked(writeFile)
+        .mockRejectedValueOnce(new Error("写入超时"))
+        .mockReturnValueOnce(secondAttempt)
+        .mockResolvedValueOnce(undefined);
+    }
+    await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    const nameField = screen.getByRole("textbox", { name: "名称" });
+    const bodyField = screen.getByRole("textbox", { name: "SKILL.md" });
+    fireEvent.change(nameField, { target: { value: "修改后标题" } });
+    fireEvent.change(bodyField, { target: { value: "待保留草稿正文" } });
+
+    const trigger = screen.getByRole("button", { name: saving ? "保存更改" : "导出 Skill" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+
+    const retry1 = await screen.findByRole("button", { name: "重试" + action });
+    expect(retry1).toHaveFocus();
+    expect(nameField).toHaveValue("修改后标题");
+    expect(bodyField).toHaveValue("待保留草稿正文");
+
+    // Rapid synchronous click + keyboard activation must submit strictly once while in flight.
+    act(() => {
+      fireEvent.click(retry1);
+      fireEvent.click(retry1);
+      fireEvent.click(trigger);
+    });
+    const spy = saving ? store.updateSkill : writeFile;
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    expect(trigger).toBeDisabled();
+
+    // Failing again with the exact same error message keeps focus on retry button and preserves draft.
+    await act(async () => {
+      failSecond(new Error("写入超时"));
+      await secondAttempt.catch(() => {});
+    });
+    const retry2 = await screen.findByRole("button", { name: "重试" + action });
+    expect(retry2).toHaveFocus();
+    expect(nameField).toHaveValue("修改后标题");
+    expect(bodyField).toHaveValue("待保留草稿正文");
+
+    // Third attempt triggered directly via keyboard Enter succeeds with a single submission.
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("alert")).toBeNull();
+    void finishSecond;
+    vi.mocked(save).mockReset();
+    vi.mocked(writeFile).mockReset();
+  });
+
+  it("保存失败后取消编辑会清除错误状态，重新编辑不残留旧重试按钮", async () => {
+    const store = setup();
+    const user = userEvent.setup();
+    vi.mocked(store.updateSkill).mockRejectedValueOnce(new Error("磁盘已满"));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "SKILL.md" }), { target: { value: "临时内容" } });
+      await user.click(screen.getByRole("button", { name: "保存更改" }));
+      expect(await screen.findByRole("button", { name: "重试保存" })).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "取消编辑" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("button", { name: "重试保存" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "编辑 Skill" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("新建 Skill 保存失败后保留草稿且键盘重试只创建一次", async () => {
+    const user = userEvent.setup();
+    let finishRetry!: (id: string) => void;
+    const retryPending = new Promise<string>((resolve) => { finishRetry = resolve; });
+    const repository: SkillsStore = {
+      getSkill: vi.fn().mockResolvedValue({ ...skill, id: "created-1", name: "新建技能", content: "# 新建正文" }),
+      listSkills: vi.fn().mockResolvedValue([]),
+      updateSkillsFromSource: vi.fn(),
+      createSkill: vi.fn().mockRejectedValueOnce(new Error("写入失败")).mockReturnValueOnce(retryPending),
+      updateSkill: vi.fn(),
+      deleteSkill: vi.fn(),
+      searchSkills: vi.fn(),
+    };
+    render(<MemoryRouter initialEntries={["/skills/new"]}><SkillsProvider repository={repository}>
+      <Routes><Route path="/skills/:skillId" element={<SkillDetailPage />} /></Routes>
+    </SkillsProvider></MemoryRouter>);
+
+    const nameField = screen.getByRole("textbox", { name: "名称" });
+    const bodyField = screen.getByRole("textbox", { name: "SKILL.md" });
+    fireEvent.change(nameField, { target: { value: "新建技能" } });
+    fireEvent.change(bodyField, { target: { value: "# 新建正文" } });
+    await user.click(screen.getByRole("button", { name: "创建 Skill" }));
+
+    const retryButton = await screen.findByRole("button", { name: "重试保存" });
+    expect(retryButton).toHaveFocus();
+    expect(nameField).toHaveValue("新建技能");
+    expect(bodyField).toHaveValue("# 新建正文");
+
+    act(() => {
+      fireEvent.click(retryButton);
+      fireEvent.click(retryButton);
+    });
+    expect(repository.createSkill).toHaveBeenCalledTimes(2);
+
+    await act(async () => { finishRetry("created-1"); await retryPending; });
+    expect(await screen.findByRole("heading", { name: "新建技能" })).toBeInTheDocument();
   });
 });
 

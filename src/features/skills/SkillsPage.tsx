@@ -520,14 +520,14 @@ export function SkillsPage() {
         </label>
         <label className="filter-field">
           <Tag aria-hidden="true" size={15} /><span className="sr-only">按标签筛选</span>
-          <select aria-label="按 Skill 标签筛选" value={tagFilter} onChange={(event) => setTagFilter(event.target.value)}>
+          <select aria-label="按 Skill 标签筛选" title={tagFilter || "全部标签"} value={tagFilter} onChange={(event) => setTagFilter(event.target.value)}>
             <option value="">全部标签</option>
             {allTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
           </select>
         </label>
-        <label className="filter-field">
+        <label className="filter-field skill-platform-filter">
           <Box aria-hidden="true" size={15} /><span className="sr-only">按兼容平台筛选</span>
-          <select aria-label="按兼容平台筛选" value={compatibilityFilter} onChange={(event) => setCompatibilityFilter(event.target.value)}>
+          <select aria-label="按兼容平台筛选" title={compatibilityFilter || "全部平台"} value={compatibilityFilter} onChange={(event) => setCompatibilityFilter(event.target.value)}>
             <option value="">全部平台</option>
             {allCompatibility.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
