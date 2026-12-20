@@ -163,8 +163,8 @@ function Open-FangcunBookmarkFile([string]$path) {
         if ($dialog.Current.ProcessId -ne $app.Id -or $dialog.Current.ClassName -cne '#32770') {
             throw 'Unexpected bookmark picker process or window class'
         }
-        # Only the file name edit within the common dialog's file name host qualifies.
-        # A generic Edit lookup could instead target Explorer's search field.
+        # The common dialog may expose Value on the editable combo itself, on
+        # its inner edit, or on both. Never target a generic Explorer search box.
         $id = [AutomationElement]::AutomationIdProperty
         $hostElement = $dialog.FindFirst([TreeScope]::Descendants, [PropertyCondition]::new($id, 'FileNameControlHost'))
         if (!$hostElement) {
@@ -172,17 +172,28 @@ function Open-FangcunBookmarkFile([string]$path) {
         }
         $last = "File name host=$([bool]$hostElement)"
         if (!$hostElement) { continue }
-        $editType = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit)
-        $edits = $hostElement.FindAll([TreeScope]::Descendants, $editType)
-        $last += ", file name edits=$($edits.Count)"
-        if ($edits.Count -ne 1) { continue }
-        $field = $edits[0]
-        $value = $null
-        if ($hostElement.Current.ProcessId -ne $app.Id -or $field.Current.ProcessId -ne $app.Id -or
-            !$field.Current.IsEnabled -or $field.Current.IsOffscreen -or
-            !$field.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -or $value.Current.IsReadOnly) {
-            throw 'Unverified file name control in bookmark picker'
+        if ($hostElement.Current.ProcessId -ne $app.Id) { throw 'Unexpected file name host process' }
+        $controls = $hostElement.FindAll([TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)
+        $edits = @()
+        $combos = @()
+        $last += ", open=$([FangcunTaskDialog]::FileButtonState($picker, 1))"
+        foreach ($control in $controls) {
+            $info = $control.Current
+            $pattern = $null
+            $writable = $control.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$pattern) -and !$pattern.Current.IsReadOnly
+            $last += ", type=$($info.ControlType.Id)/$($info.ClassName)/writable=$writable"
+            if (!$writable -or !$info.IsEnabled -or $info.IsOffscreen -or $info.ProcessId -ne $app.Id) { continue }
+            if ($info.ControlType.Id -eq [ControlType]::Edit.Id -or $info.ClassName -ceq 'Edit') {
+                $edits += $pattern
+            } elseif ($info.ControlType.Id -eq [ControlType]::ComboBox.Id -or
+                $info.AutomationId -cin '1148', 'FileNameControlHost') {
+                $combos += $pattern
+            }
         }
+        $last += ", writable file name edits=$($edits.Count), combo boxes=$($combos.Count)"
+        if ($edits.Count -eq 1) { $value = $edits[0] }
+        elseif ($edits.Count -eq 0 -and $combos.Count -eq 1) { $value = $combos[0] }
+        else { continue }
         if (!(Test-FangcunBookmarkPicker $picker)) { throw 'Bookmark picker changed before input' }
         $value.SetValue($path)
         $openButton = Get-FangcunFileButton $picker 1
