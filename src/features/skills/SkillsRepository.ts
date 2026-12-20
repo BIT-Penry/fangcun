@@ -1,6 +1,7 @@
 import { uniqueNames, writeRecord } from "../../shared/db/database";
 import { likePattern } from "../../shared/db/search";
 import type { DatabasePort } from "../../shared/db/types";
+import { skillIssue } from "./skillValidation";
 import type { ListSkillsOptions, Skill, SkillInput, SkillSourceUpdate, SkillsStore } from "./types";
 
 interface SkillRow {
@@ -110,8 +111,8 @@ export class SkillsRepository implements SkillsStore {
   }
 
   private async saveSkill(input: SkillInput, id?: string): Promise<string> {
-    if (!input.name.trim()) throw new Error("Skill 名称不能为空");
-    if (!input.content.trim()) throw new Error("SKILL.md 内容不能为空");
+    const issue = skillIssue(input);
+    if (issue) throw new Error(issue.message);
     return writeRecord(this.db, this.createId, {
       id, timestamp: this.now(), tags: input.tags,
       data: {

@@ -17,6 +17,7 @@ import { useSkillsStore } from "./SkillsContext";
 import type { Skill, SkillInput, SkillResourceSummary } from "./types";
 import { formatSkillContent, generateSkillDescription, generateSkillTags } from "../../shared/aiService";
 import { confirmSkillAi } from "./confirmSkillAi";
+import { skillIssue } from "./skillValidation";
 
 type AiPreview =
   | { kind: "formatting" | "describing"; text: string }
@@ -139,6 +140,18 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [mode, setMode] = useState<"preview" | "edit">(isNew ? "edit" : "preview");
   const [status, setStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">(isNew ? "idle" : "loading");
   const [message, setMessage] = useState("");
+  const [fieldError, setFieldError] = useState<ReturnType<typeof skillIssue>>(null);
+  const [retry, setRetry] = useState<"保存" | "导出" | null>(null);
+  const notice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (!fieldError) return;
+    const field = document.getElementById(`skill-${fieldError.field}-input`);
+    field?.focus({ preventScroll: true });
+    field?.closest(".form-field")?.scrollIntoView?.({ block: "start" });
+  }, [fieldError]);
+  useLayoutEffect(() => {
+    if (message && status === "error") notice.current?.scrollIntoView?.({ block: "nearest" });
+  }, [message, status]);
   const [deleting, setDeleting] = useState(false);
   const coverRequest = useRef<AbortController | null>(null);
   const coverButton = useRef<HTMLButtonElement>(null);
@@ -243,6 +256,13 @@ function SkillDetail({ skillId }: { skillId: string }) {
     if (coverRequest.current || status === "saving" || (!isNew && skill?.id !== skillId)) return;
     discardSuggestion();
     const input = { ...draft, tags: parseTags(tagText) };
+    const issue = skillIssue(input);
+    setFieldError(issue);
+    setRetry(null);
+    if (issue) {
+      setStatus("idle");
+      return;
+    }
     setStatus("saving"); setMessage("");
     try {
       if (isNew) {
@@ -255,7 +275,8 @@ function SkillDetail({ skillId }: { skillId: string }) {
       await repository.updateSkill(skillId, input);
       setMode("preview"); await load("更改已保存");
     } catch (error) {
-      setStatus("error"); setMessage(error instanceof Error ? error.message : "保存 Skill 失败");
+      setRetry("保存");
+      setStatus("error"); setMessage(error instanceof Error && error.message || "保存 Skill 失败，请检查本机存储空间。");
     }
   };
 
@@ -278,10 +299,11 @@ function SkillDetail({ skillId }: { skillId: string }) {
     try {
       await navigator.clipboard.writeText(draft.content);
       setCopied(true); window.setTimeout(() => setCopied(false), 1500);
-    } catch { setMessage("无法访问剪贴板"); }
+    } catch { setRetry(null); setStatus("error"); setMessage("无法访问剪贴板"); }
   };
 
   const exportSkill = async () => {
+    setRetry(null);
     setStatus("idle"); setMessage("");
     try {
       const current: Skill = skill ?? {
@@ -301,7 +323,8 @@ function SkillDetail({ skillId }: { skillId: string }) {
         : `已导出 ${archive.filename}`);
     } catch (error) {
       setStatus("error");
-      setMessage(error instanceof Error ? error.message : "导出 Skill 失败");
+      setRetry("导出");
+      setMessage(error instanceof Error && error.message || "导出 Skill 失败，请检查目标文件夹的写入权限。");
     }
   };
 
@@ -447,13 +470,18 @@ function SkillDetail({ skillId }: { skillId: string }) {
             : <><button type="button" className="button-secondary" disabled={deleting || status === "saving"} onClick={async () => {
               if (changed && !await confirmAction(isNew ? "确定清空还未创建的技能内容？" : "确定放弃对这项技能的更改？")) return;
               cancelCover();
+              setFieldError(null);
               setDraft(skill ? toInput(skill) : EMPTY_INPUT); setTagText(skill?.tags.join(", ") ?? "");
               discardSuggestion(); setMode(isNew ? "edit" : "preview");
             }}>{isNew ? "重置" : "取消编辑"}</button>
               <button type="button" className="button-primary" disabled={status === "saving" || aiAction !== "idle" || coverLoading} onClick={() => void saveSkill()}><Save aria-hidden="true" size={15} />{status === "saving" ? "正在保存" : isNew ? "创建 Skill" : "保存更改"}</button></>}
         </div>
+        {message && <p ref={notice} className={status === "error" ? "inline-error" : "skill-inline-message"} role={status === "error" ? "alert" : "status"}>
+          <span>{message}</span>
+          {status === "error" && retry && <button type="button" disabled={coverLoading || deleting || aiAction !== "idle"}
+            onClick={() => void (retry === "保存" ? saveSkill() : exportSkill())}>重试{retry}</button>}
+        </p>}
       </header>
-      {message && <p className={status === "error" ? "inline-error" : "skill-inline-message"} role={status === "error" ? "alert" : "status"}>{message}</p>}
 
       {mode === "preview" ? <div className="skill-detail-layout">
         <article className="skill-document">
@@ -493,7 +521,17 @@ function SkillDetail({ skillId }: { skillId: string }) {
             <p id="skill-format-scope">校正格式会发送完整正文。</p>
             <p id="skill-tags-scope">推荐标签会发送名称前 100 字、简介前 300 字、正文前 1,500 字和前 100 个标签。</p>
           </details>
-          <label className="form-field"><span>名称</span><input value={draft.name} placeholder="例如：论文精读" onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} /></label>
+          <div className="form-field">
+            <label htmlFor="skill-name-input">名称</label>
+            <input id="skill-name-input" value={draft.name} placeholder="例如：论文精读"
+              aria-invalid={fieldError?.field === "name" || undefined}
+              aria-describedby={fieldError?.field === "name" ? "skill-name-error" : undefined}
+              onChange={(event) => {
+                if (fieldError?.field === "name" && event.target.value.trim()) setFieldError(null);
+                setDraft((current) => ({ ...current, name: event.target.value }));
+              }} />
+            {fieldError?.field === "name" && <span id="skill-name-error" className="skill-field-error" role="alert">{fieldError.message}</span>}
+          </div>
           <div className="form-field">
             <span className="skill-field-heading">
               <label htmlFor="skill-description-input">简介</label>
@@ -524,6 +562,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
               </button>
             </span>
             {feedback("formatting")}
+            {fieldError?.field === "content" && <span id="skill-content-error" className="skill-field-error" role="alert">{fieldError.message}</span>}
             {preview?.kind === "formatting" && <section ref={previewRegion} tabIndex={-1} className="skill-format-preview" aria-label="格式校正预览">
               <span><strong>格式校正预览</strong><small>下方保留原文，应用后可继续编辑</small></span>
               <pre tabIndex={0} aria-label="校正后的正文">{preview.text}</pre>
@@ -536,7 +575,12 @@ function SkillDetail({ skillId }: { skillId: string }) {
               </span>
             </section>}
             <textarea id="skill-content-input" value={draft.content} spellCheck={false}
-              onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))} />
+              aria-invalid={fieldError?.field === "content" || undefined}
+              aria-describedby={fieldError?.field === "content" ? "skill-content-error" : undefined}
+              onChange={(event) => {
+                if (fieldError?.field === "content" && event.target.value.trim()) setFieldError(null);
+                setDraft((current) => ({ ...current, content: event.target.value }));
+              }} />
           </div>
         </div>
         <aside className="skill-editor-sidebar">

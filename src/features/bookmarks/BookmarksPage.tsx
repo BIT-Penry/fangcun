@@ -67,6 +67,7 @@ function ImportOptions({ value, onChange, count, disabled }: {
     return () => { active = false; };
   }, [online]);
 
+  if (!count) return null;
   return <fieldset disabled={disabled} className="import-privacy">
     <legend>导入后处理</legend>
     <p className="import-security-note">
@@ -1617,8 +1618,10 @@ export function BookmarksPage() {
                   </label>
                 </fieldset>
               )}
-              <ImportOptions value={enrichAfterImport} onChange={setEnrichAfterImport}
-                count={importPreview.bookmarks.length} disabled={importing} />
+              {importPreview.bookmarks.length === 0
+                ? <p className="import-security-note">请选择含有网页书签的 HTML 文件。</p>
+                : <ImportOptions value={enrichAfterImport} onChange={setEnrichAfterImport}
+                    count={importStrategy === "fill" ? importPreview.bookmarks.length : newImportCount} disabled={importing} />}
               {modalError && <p role="alert" tabIndex={-1} className="form-error">{modalError}</p>}
               <footer className="bookmark-editor-actions">
                 <button type="button" className="button-secondary" onClick={() => setImportPreview(null)} disabled={importing}>取消</button>

@@ -43,3 +43,18 @@
 @media (max-width: 720px) {
   .layout-controls { grid-template-columns: minmax(0, 1fr); }
 }
+
+.home-status-draft {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.home-status-draft summary, .home-status-draft button { color: var(--accent); cursor: pointer; }
+.home-status-draft .emoji-picker { margin-top: 8px; }

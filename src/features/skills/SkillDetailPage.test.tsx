@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { open } from "@tauri-apps/plugin-dialog";
-import { readFile, stat } from "@tauri-apps/plugin-fs";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { readFile, stat, writeFile } from "@tauri-apps/plugin-fs";
 import { formatSkillContent, generateSkillDescription, generateSkillTags } from "../../shared/aiService";
 import { confirmSkillAi } from "./confirmSkillAi";
 import { SkillDetailPage } from "./SkillDetailPage";
@@ -35,6 +35,53 @@ function setup(content = skill.content, getSkill = vi.fn().mockResolvedValue({ .
   </SkillsProvider></MemoryRouter>);
   return repository;
 }
+
+describe("SkillDetailPage validation", () => {
+  it.each([["名称", "Skill 名称不能为空"], ["SKILL.md", "SKILL.md 内容不能为空"]])("把 %s 错误关联到当前字段，修正后能保存", async (label, message) => {
+    const store = setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    const field = screen.getByRole("textbox", { name: label });
+    fireEvent.change(field, { target: { value: "  " } });
+    const submit = screen.getByRole("button", { name: "保存更改" });
+    await user.click(submit);
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(message);
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(store.updateSkill).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "已修改" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(submit);
+    expect(store.updateSkill).toHaveBeenCalledOnce();
+  });
+
+  it.each(["保存", "导出"])("%s失败时操作区提示错误，保留草稿并可重试", async action => {
+    const store = setup();
+    const user = userEvent.setup();
+    const saving = action === "保存";
+    const failure = new Error("磁盘空间不足");
+    if (saving) vi.mocked(store.updateSkill).mockRejectedValueOnce(failure);
+    else {
+      vi.mocked(save).mockResolvedValue("example.zip");
+      vi.mocked(writeFile).mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
+    }
+    await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    const body = screen.getByRole("textbox", { name: "SKILL.md" });
+    fireEvent.change(body, { target: { value: "待保存的内容" } });
+    await user.click(screen.getByRole("button", { name: saving ? "保存更改" : "导出 Skill" }));
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("磁盘空间不足");
+    expect(error.closest("header")).toBeTruthy();
+    expect(body).toHaveValue("待保存的内容");
+    expect(body.closest("[data-unsaved=true]")).toBeTruthy();
+    await user.click(within(error).getByRole("button", { name: "重试" + action }));
+    expect(saving ? store.updateSkill : writeFile).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.mocked(save).mockReset();
+    vi.mocked(writeFile).mockReset();
+  });
+});
 
 describe("SkillDetailPage cover", () => {
   const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), c => c.charCodeAt(0));

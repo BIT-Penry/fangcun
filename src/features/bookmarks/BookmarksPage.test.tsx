@@ -703,6 +703,20 @@ describe("BookmarksPage", () => {
     ], "skip");
   });
 
+  it("仅有空目录时提示重新选择文件，禁用导入并隐藏联网处理", async () => {
+    const user = userEvent.setup();
+    const store = createStore();
+    renderPage(store);
+    const html = "<DL><DT><H3>空目录</H3><DL></DL></DL>";
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "empty.html", { type: "text/html" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "导入检查" }));
+    expect(dialog.getByLabelText("导入内容统计")).toHaveTextContent("涉及 0 个文件夹");
+    expect(dialog.getByText(/请选择含有网页书签的 HTML 文件/)).toBeVisible();
+    expect(dialog.queryByRole("checkbox")).toBeNull();
+    expect(dialog.getByRole("button", { name: "没有可导入的书签" })).toBeDisabled();
+    expect(store.importBookmarks).not.toHaveBeenCalled();
+  });
+
   it.each([1, 30, 31])("imports %i bookmarks locally without visiting sites or contacting AI by default", async (count) => {
     const user = userEvent.setup();
     const store = createStore({
@@ -792,9 +806,11 @@ describe("BookmarksPage", () => {
     expect(within(dialog).getByRole("group", { name: "如何处理资料库中已有的网址？" })).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/保留现有书签/)).toBeChecked();
     expect(within(dialog).getByRole("button", { name: "没有可导入的书签" })).toBeDisabled();
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
 
     await user.click(within(dialog).getByLabelText(/补全缺失信息/));
     expect(within(dialog).getByRole("button", { name: "补全 1 条已有书签" })).toBeEnabled();
+    expect(within(dialog).getByRole("checkbox", { name: /联网补全/ })).not.toBeChecked();
   });
 
   it("does not ask AI about an existing bookmark that only needs an icon", async () => {
@@ -882,6 +898,10 @@ describe("BookmarksPage", () => {
     const html = `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="${savedBookmark.url}">已有</A><DT><A HREF="${imported.url}">新资料</A></DL>`;
     await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "bookmarks.html", { type: "text/html" }));
     const dialog = await screen.findByRole("dialog", { name: "导入检查" });
+    expect(within(dialog).getByText(/本次 1 条书签仅在本机导入/)).toBeVisible();
+    await user.click(within(dialog).getByLabelText(/补全缺失信息/));
+    expect(within(dialog).getByText(/本次 2 条书签仅在本机导入/)).toBeVisible();
+    await user.click(within(dialog).getByLabelText(/保留现有书签/));
     await user.click(within(dialog).getByRole("button", { name: "导入 1 条书签" }));
     await user.click(await screen.findByRole("button", { name: "查看本次导入" }));
     expect(screen.queryByRole("heading", { name: savedBookmark.title })).toBeNull();

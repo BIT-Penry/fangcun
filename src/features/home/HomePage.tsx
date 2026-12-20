@@ -47,7 +47,7 @@ import { PaperTracker } from "../papers/PaperTracker";
 import { HomeLayout, PinnedTools } from "./HomeLayout";
 import { HomeResetSummary } from "../resetAlerts/ResetAlerts";
 import { EmojiPicker } from "../status/EmojiPicker";
-import { useStatusStore } from "../status/StatusContext";
+import { useDailyStatus } from "./useDailyStatus";
 
 const NEWS_STORE_LIMIT = 8;
 const AI_INPUT_LIMIT = 12;
@@ -129,7 +129,9 @@ function topicToneClass(topic: NewsTopic): string {
 }
 
 export function HomePage({ repository }: { repository: HomeStore }) {
-  const today = localDateKey();
+  const daily = useDailyStatus();
+  const { today, statusDirty, savingStatus } = daily;
+  const { emoji: statusEmoji, words: statusWords, message: statusMessage } = daily.status;
   const date = parseLocalDate(today);
   const bookmarksRepository = useBookmarksStore();
   const [options, setOptions] = useState(readOptions);
@@ -151,7 +153,6 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const [actionNote, setActionNote] = useState("");
   const quickRef = useRef<HTMLDivElement>(null);
   const newsRepository = useNewsStore();
-  const statusRepository = useStatusStore();
   const { preference: browserPreference } = useBrowserPreference();
   const navigate = useNavigate();
   const openPage = async (destination: string) => {
@@ -178,36 +179,21 @@ export function HomePage({ repository }: { repository: HomeStore }) {
   const [savingNewsId, setSavingNewsId] = useState<string | null>(null);
   const [sessionSavedUrls, setSessionSavedUrls] = useState<Set<string>>(() => new Set());
 
-  const [statusEmoji, setStatusEmoji] = useState("");
-  const [statusWords, setStatusWords] = useState("");
-  const [savedStatus, setSavedStatus] = useState<{ emoji: string; words: string } | null>(null);
-  const statusWrites = useRef(Promise.resolve());
-  const statusEdited = useRef(false);
-  const [savingStatus, setSavingStatus] = useState(false);
-  const statusDirty = statusEmoji !== (savedStatus?.emoji ?? "") || statusWords.trim() !== (savedStatus?.words ?? "");
   const [pickerSide, setPickerSide] = useState<"above" | "below" | null>(null);
-  const [statusMessage, setStatusMessage] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [recent, pending, nextStatus] = await Promise.all([
-        repository.recent(), repository.counts(), statusRepository.getStatus(today),
-      ]);
+      const [recent, pending] = await Promise.all([repository.recent(), repository.counts()]);
       setRecentItems(recent);
       setCounts(pending);
-      if (!statusEdited.current) {
-        setStatusEmoji(nextStatus?.emoji ?? "");
-        setStatusWords(nextStatus?.words ?? "");
-        setSavedStatus(nextStatus ? { emoji: nextStatus.emoji, words: nextStatus.words } : null);
-      }
     } catch {
       setError("首页内容暂时无法读取");
     } finally {
       setLoading(false);
     }
-  }, [repository, statusRepository, today]);
+  }, [repository]);
 
   const loadNews = useCallback((force: boolean): Promise<void> => {
     if (!force && newsInFlightRef.current) {
@@ -416,34 +402,6 @@ export function HomePage({ repository }: { repository: HomeStore }) {
     }
   }, [loadNews, refreshing]);
 
-  const saveStatus = (emoji: string, words: string) => {
-    const trimmed = words.trim();
-    if (!emoji) {
-      setStatusMessage(trimmed ? "先选一个表情" : "");
-      return;
-    }
-    if (!savingStatus && savedStatus?.emoji === emoji && savedStatus.words === trimmed) {
-      setStatusMessage("");
-      return;
-    }
-    statusEdited.current = true;
-    setStatusMessage("");
-    setSavingStatus(true);
-    // Blur and a preset click can occur together. Commit in that order.
-    const write = statusWrites.current.then(async () => {
-      try {
-        await statusRepository.saveStatus(today, emoji, trimmed);
-        setSavedStatus({ emoji, words: trimmed });
-        if (statusWrites.current === write) statusEdited.current = false;
-      } catch {
-        if (statusWrites.current === write) setStatusMessage("状态没有保存，请重试");
-      } finally {
-        if (statusWrites.current === write) setSavingStatus(false);
-      }
-    });
-    statusWrites.current = write;
-  };
-
   const savedUrlSet = useMemo(() => new Set([...existingUrls, ...sessionSavedUrls]), [existingUrls, sessionSavedUrls]);
 
   const saveNewsToBookmarks = useCallback(async (item: NewsItem) => {
@@ -581,12 +539,9 @@ export function HomePage({ repository }: { repository: HomeStore }) {
                   maxLength={STATUS_WORDS_MAX}
                   placeholder={statusEmoji ? "今天在做什么？" : "先选表情，再写今日状态"}
                   aria-label="今日状态描述"
-                  onChange={(event) => {
-                    statusEdited.current = true;
-                    setStatusWords(event.target.value);
-                    setStatusMessage("");
-                  }}
-                  onBlur={() => void saveStatus(statusEmoji, statusWords)}
+                  onFocus={daily.onFocus}
+                  onChange={(event) => daily.editWords(event.target.value)}
+                  onBlur={daily.onBlur}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
                   }}
@@ -604,11 +559,8 @@ export function HomePage({ repository }: { repository: HomeStore }) {
                     aria-pressed={isActive}
                     className={isActive ? "home-status-preset active" : "home-status-preset"}
                     onClick={() => {
-                      const nextEmoji = statusEmoji && !PRESET_EMOJIS.has(statusEmoji) ? statusEmoji : preset.emoji;
-                      setStatusEmoji(nextEmoji);
-                      setStatusWords(preset.words);
+                      daily.choosePreset(preset, PRESET_EMOJIS);
                       setPickerSide(null);
-                      void saveStatus(nextEmoji, preset.words);
                     }}
                   >
                     <span aria-hidden="true">{preset.emoji}</span>
@@ -617,14 +569,38 @@ export function HomePage({ repository }: { repository: HomeStore }) {
                 );
               })}
             </div>
+            {daily.failedRead && (
+              <div className="home-status-draft" role="alert">
+                今日状态读取失败
+                <button type="button" className="home-status-preset" onClick={daily.retryRead}>重新读取</button>
+              </div>
+            )}
+            {daily.previous.map(([date, draft]) => (
+              <div key={date} className="home-status-draft">
+                <span role="status">
+                  {date} · {draft.emoji} {draft.words} · {draft.pending ? "正在保存" : draft.message || "未保存"}
+                </span>
+                {!draft.pending && (draft.emoji ? (
+                  <button type="button" className="home-status-preset"
+                    onClick={() => daily.save(date, draft.emoji, draft.words)}>
+                    保存到 {date}
+                  </button>
+                ) : (
+                  <details>
+                    <summary>选表情并保存到 {date}</summary>
+                    <EmojiPicker actionLabel={`保存到 ${date}`}
+                      onSelect={(emoji) => daily.save(date, emoji, draft.words)} />
+                  </details>
+                ))}
+              </div>
+            ))}
             {pickerSide && (
               <div className={`home-status-picker ${pickerSide}`}>
                 <EmojiPicker
                   actionLabel="设为今日状态"
                   onSelect={(value) => {
-                    setStatusEmoji(value);
+                    daily.chooseEmoji(value);
                     setPickerSide(null);
-                    void saveStatus(value, statusWords);
                   }}
                 />
               </div>

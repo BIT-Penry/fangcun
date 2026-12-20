@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -363,6 +363,93 @@ describe("HomePage", () => {
       }),
     );
     expect(await screen.findByRole("button", { name: "已存入书签" })).toBeDisabled();
+  });
+
+  describe("跨午夜的今日状态", () => {
+    const before = new Date(2026, 11, 20, 23, 59, 57);
+    const after = new Date(2026, 11, 21, 0, 1, 7);
+    const words = () => screen.getByLabelText("今日状态描述");
+    const nextStatus = { date: "2026-12-21", emoji: "🌲", words: "今日已存", updatedAt: "" };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(before);
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("没有重新渲染或收到唤醒事件时，首个快捷状态仍按点击时的本地日期写入", async () => {
+      const { status } = renderHome();
+      fireEvent.click(screen.getByRole("button", { name: "调策略" }));
+      await waitFor(() => expect(status.saveStatus).toHaveBeenCalledWith("2026-12-20", "🤖", "调策略"));
+      vi.setSystemTime(after);
+      fireEvent.click(screen.getByRole("button", { name: "专注开发" }));
+      await waitFor(() => expect(status.saveStatus).toHaveBeenLastCalledWith("2026-12-21", "💻", "专注开发"));
+      expect(words()).toHaveValue("专注开发");
+      expect(words().closest("[data-unsaved]")).toBeNull();
+    });
+
+    it("无需操作，午夜切换日期和已有状态", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(before);
+      const status = createStatusStore();
+      vi.mocked(status.getStatus).mockResolvedValueOnce(null).mockResolvedValueOnce(nextStatus);
+      renderHome({ status });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(status.getStatus).toHaveBeenLastCalledWith("2026-12-20");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+      expect(status.getStatus).toHaveBeenLastCalledWith("2026-12-21");
+      expect(words()).toHaveValue("今日已存");
+      expect(status.saveStatus).not.toHaveBeenCalled();
+    });
+
+    it("恢复窗口后，延迟到达的昨日读取不会覆盖今天", async () => {
+      const status = createStatusStore(nextStatus);
+      let resolve!: (value: DailyStatus) => void;
+      vi.mocked(status.getStatus).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+      renderHome({ status });
+      vi.setSystemTime(after);
+      fireEvent(window, new Event("focus"));
+      await waitFor(() => expect(words()).toHaveValue("今日已存"));
+      await act(async () => resolve({ ...nextStatus, date: "2026-12-20", words: "昨日已存" }));
+      expect(words()).toHaveValue("今日已存");
+    });
+
+    it("迟到的保存完成不清除昨日新草稿，今日读取后仍可明确保存回原日", async () => {
+      const status = createStatusStore(nextStatus);
+      vi.mocked(status.getStatus).mockResolvedValueOnce(null);
+      let resolve!: () => void;
+      vi.mocked(status.saveStatus).mockReturnValueOnce(new Promise<void>(done => { resolve = done; }));
+      renderHome({ status });
+      fireEvent.click(screen.getByRole("button", { name: "调策略" }));
+      fireEvent.change(words(), { target: { value: "手写旧稿" } });
+      vi.setSystemTime(after);
+      fireEvent.blur(words());
+      await act(async () => resolve());
+      await waitFor(() => expect(words()).toHaveValue("今日已存"));
+      expect(status.saveStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/手写旧稿/)).toBeVisible();
+      expect(words().closest("[data-unsaved]")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "保存到 2026-12-20" }));
+      await waitFor(() => expect(words().closest("[data-unsaved]")).toBeNull());
+      expect(status.saveStatus).toHaveBeenLastCalledWith("2026-12-20", "🤖", "手写旧稿");
+      expect(words()).toHaveValue("今日已存");
+    });
+
+    it("昨日写入失败可重试，今日仍能独立保存", async () => {
+      const status = createStatusStore();
+      let reject!: (value: Error) => void;
+      vi.mocked(status.saveStatus).mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail; }));
+      renderHome({ status });
+      fireEvent.click(screen.getByRole("button", { name: "调策略" }));
+      await waitFor(() => expect(status.saveStatus).toHaveBeenCalledTimes(1));
+      vi.setSystemTime(after);
+      fireEvent(document, new Event("visibilitychange"));
+      fireEvent.click(screen.getByRole("button", { name: "专注开发" }));
+      await act(async () => reject(new Error("busy")));
+      expect(await screen.findByText(/状态没有保存，请重试/)).toBeVisible();
+      expect(status.saveStatus).toHaveBeenLastCalledWith("2026-12-21", "💻", "专注开发");
+      expect(words()).toHaveValue("专注开发");
+      expect(words().closest("[data-unsaved]")).not.toBeNull();
+    });
   });
 
   it("saves today's status with an emoji and a few words", async () => {
