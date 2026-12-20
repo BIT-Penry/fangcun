@@ -1,5 +1,5 @@
 import { confirmAction } from "../../shared/confirmAction";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import {
@@ -22,12 +22,32 @@ import { hasSkillSource } from "./sourceUpdate";
 import { SkillSourceUpdatePanel } from "./SkillSourceUpdatePanel";
 import "./skills.css";
 
+export const SKILL_CARD_BATCH_SIZE = 60;
+export const SKILL_COLLECTION_BATCH_SIZE = 30;
+const EMPTY_SKILLS: Skill[] = [];
+const zhCollator = new Intl.Collator("zh-CN");
+
+function initialSkillBatchCount(anchorIndex: unknown): number {
+  if (typeof anchorIndex === "number" && Number.isFinite(anchorIndex) && anchorIndex >= SKILL_CARD_BATCH_SIZE - 1) {
+    return Math.ceil((anchorIndex + 2) / SKILL_CARD_BATCH_SIZE) * SKILL_CARD_BATCH_SIZE;
+  }
+  return SKILL_CARD_BATCH_SIZE;
+}
+
 function notifyImport(message: string, path?: string) {
   window.dispatchEvent(new CustomEvent("fangcun:skill-import", { detail: { message, path } }));
 }
 
-function resourceCount(skill: Skill, kind: "script" | "reference" | "asset"): number {
-  return skill.resources.filter((resource) => resource.kind === kind).length;
+function countSkillResources(skill: Skill): { scripts: number; references: number; assets: number } {
+  let scripts = 0;
+  let references = 0;
+  let assets = 0;
+  for (const resource of skill.resources) {
+    if (resource.kind === "script") scripts++;
+    else if (resource.kind === "reference") references++;
+    else if (resource.kind === "asset") assets++;
+  }
+  return { scripts, references, assets };
 }
 
 async function suggestedTagMap(
@@ -59,19 +79,17 @@ function SkillOrigin({ sourceName, updatedAt }: Pick<Skill, "sourceName" | "upda
   </span>;
 }
 
-function SkillCard({ skill, copied, onCopy, onExport, onOpen, onUpdate }: {
+const SkillCard = memo(function SkillCard({ skill, copied, onCopy, onExport, onOpen, onUpdate }: {
   skill: Skill;
   copied: boolean;
-  onCopy: () => void;
-  onExport: () => void;
+  onCopy: (skill: Skill) => void;
+  onExport: (skill: Skill) => void;
   onOpen: (button: HTMLButtonElement) => void;
-  onUpdate: () => void;
+  onUpdate: (skill: Skill) => void;
 }) {
   const [more, setMore] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const scripts = resourceCount(skill, "script");
-  const references = resourceCount(skill, "reference");
-  const assets = resourceCount(skill, "asset");
+  const { scripts, references, assets } = countSkillResources(skill);
   const platform = skill.compatibility.find((name) => name !== "通用 Markdown");
   return <article className="skill-card">
     <button type="button" className="skill-card-summary" data-skill-id={skill.id} onClick={(event) => onOpen(event.currentTarget)} aria-label={`打开 ${skill.name} 详情`}>
@@ -95,13 +113,13 @@ function SkillCard({ skill, copied, onCopy, onExport, onOpen, onUpdate }: {
     </div>}
     <SkillOrigin sourceName={skill.sourceName} updatedAt={skill.updatedAt} />
     <div className="skill-card-actions">
-      <button type="button" onClick={onCopy} aria-label={`复制 ${skill.name} 正文`}>
+      <button type="button" onClick={() => { onCopy(skill); }} aria-label={`复制 ${skill.name} 正文`}>
         {copied ? <Check aria-hidden="true" size={14} /> : <Clipboard aria-hidden="true" size={14} />}
         {copied ? "已复制" : "复制"}
       </button>
-      <button type="button" onClick={onExport} aria-label={`导出 ${skill.name}`}><Download aria-hidden="true" size={14} />导出</button>
+      <button type="button" onClick={() => { onExport(skill); }} aria-label={`导出 ${skill.name}`}><Download aria-hidden="true" size={14} />导出</button>
       {hasSkillSource(skill.sourceName)
-        ? <button type="button" className="skill-card-open" onClick={onUpdate} aria-label={`更新 ${skill.name}`}><RefreshCw aria-hidden="true" size={14} />更新</button>
+        ? <button type="button" className="skill-card-open" onClick={() => { onUpdate(skill); }} aria-label={`更新 ${skill.name}`}><RefreshCw aria-hidden="true" size={14} />更新</button>
         : <div className="skill-more" onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMore(false);
           }} onKeyDown={(event) => {
@@ -112,18 +130,22 @@ function SkillCard({ skill, copied, onCopy, onExport, onOpen, onUpdate }: {
               <MoreHorizontal aria-hidden="true" size={17} />
             </button>
             {more && <button type="button" className="skill-associate" aria-label={`关联来源 ${skill.name}`}
-              onMouseDown={(event) => event.preventDefault()} onClick={() => { setMore(false); onUpdate(); }}>
+              onMouseDown={(event) => event.preventDefault()} onClick={() => { setMore(false); onUpdate(skill); }}>
               <Link2 aria-hidden="true" size={14} />关联来源
             </button>}
           </div>}
     </div>
   </article>;
-}
+});
 
-function CollectionCard({ collection, onOpen, onUpdate }: { collection: SkillCollection; onOpen: () => void; onUpdate: () => void }) {
+const CollectionCard = memo(function CollectionCard({ collection, onOpen, onUpdate }: {
+  collection: SkillCollection;
+  onOpen: (sourceName: string) => void;
+  onUpdate: (sourceName: string) => void;
+}) {
   const resources = collection.skills.reduce((total, skill) => total + skill.resources.length, 0);
   return <article className="skill-collection-card">
-    <button type="button" className="skill-collection-card-main" onClick={onOpen} aria-label={`打开合集 ${collection.name}`}>
+    <button type="button" className="skill-collection-card-main" onClick={() => onOpen(collection.sourceName)} aria-label={`打开合集 ${collection.name}`}>
       <span className="skill-collection-icon" aria-hidden="true"><FolderOpen size={21} /></span>
       <span className="skill-collection-info">
         <span className="skill-collection-title">{collection.name}</span>
@@ -132,9 +154,9 @@ function CollectionCard({ collection, onOpen, onUpdate }: { collection: SkillCol
       </span>
       <span className="skill-collection-preview"><span>{collection.skills.slice(0, 3).map((skill) => skill.name).join(" · ")}</span><small>查看合集<ChevronRight aria-hidden="true" size={14} /></small></span>
     </button>
-    <button type="button" className="skill-collection-update" onClick={onUpdate} aria-label={`更新合集 ${collection.name}`}><RefreshCw aria-hidden="true" size={15} />更新</button>
+    <button type="button" className="skill-collection-update" onClick={() => onUpdate(collection.sourceName)} aria-label={`更新合集 ${collection.name}`}><RefreshCw aria-hidden="true" size={15} />更新</button>
   </article>;
-}
+});
 
 const githubSteps = { reading: "正在读取", confirming: "等待确认", tagging: "正在推荐", saving: "正在保存" };
 
@@ -196,41 +218,145 @@ export function SkillsPage() {
     return () => window.removeEventListener("fangcun:quick-add", startNew);
   }, [startNew]);
 
-  const allTags = useMemo(() => [...new Set(skills.flatMap((skill) => skill.tags))]
-    .sort((left, right) => left.localeCompare(right, "zh-CN")), [skills]);
-  const allCompatibility = useMemo(() => [...new Set(skills.flatMap((skill) => skill.compatibility))]
-    .sort((left, right) => left.localeCompare(right, "zh-CN")), [skills]);
+  const allTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const skill of skills) {
+      for (const tag of skill.tags) tags.add(tag);
+    }
+    return [...tags].sort(zhCollator.compare);
+  }, [skills]);
+  const allCompatibility = useMemo(() => {
+    const platforms = new Set<string>();
+    for (const skill of skills) {
+      for (const platform of skill.compatibility) platforms.add(platform);
+    }
+    return [...platforms].sort(zhCollator.compare);
+  }, [skills]);
   const groupedLibrary = useMemo(() => groupSkillsBySource(skills), [skills]);
-  const selectedCollection = useMemo(() => groupedLibrary.collections
-    .find((collection) => collection.sourceName === selectedCollectionSource) ?? null,
-  [groupedLibrary.collections, selectedCollectionSource]);
+  const collectionsBySource = useMemo(
+    () => new Map(groupedLibrary.collections.map((collection) => [collection.sourceName, collection])),
+    [groupedLibrary.collections],
+  );
+  const selectedCollection = selectedCollectionSource
+    ? (collectionsBySource.get(selectedCollectionSource) ?? null)
+    : null;
+  const normalizedSearch = search.trim().toLocaleLowerCase();
   const filterSkill = useCallback((skill: Skill, includeSearch = true) => {
-    const needle = search.trim().toLocaleLowerCase();
-    const matchesSearch = !includeSearch || !needle || [skill.name, skill.description, skill.content, skill.notes, ...skill.tags]
-      .some((value) => value.toLocaleLowerCase().includes(needle));
-    return matchesSearch
-      && (!tagFilter || skill.tags.includes(tagFilter))
-      && (!compatibilityFilter || skill.compatibility.includes(compatibilityFilter))
-      && (!favoriteOnly || skill.isFavorite);
-  }, [compatibilityFilter, favoriteOnly, search, tagFilter]);
-  const visibleCollections = useMemo(() => groupedLibrary.collections.flatMap((collection) => {
-    const collectionMatchesSearch = search.trim() && [collection.name, collection.sourceName]
-      .some((value) => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
-    const memberSkills = collection.skills.filter((skill) => filterSkill(skill, !collectionMatchesSearch));
-    return memberSkills.length ? [{ ...collection, skills: memberSkills }] : [];
-  }), [filterSkill, groupedLibrary.collections, search]);
+    if (favoriteOnly && !skill.isFavorite) return false;
+    if (tagFilter && !skill.tags.includes(tagFilter)) return false;
+    if (compatibilityFilter && !skill.compatibility.includes(compatibilityFilter)) return false;
+    if (!includeSearch || !normalizedSearch) return true;
+    return skill.name.toLocaleLowerCase().includes(normalizedSearch)
+      || skill.description.toLocaleLowerCase().includes(normalizedSearch)
+      || skill.content.toLocaleLowerCase().includes(normalizedSearch)
+      || skill.notes.toLocaleLowerCase().includes(normalizedSearch)
+      || skill.tags.some((tag) => tag.toLocaleLowerCase().includes(normalizedSearch));
+  }, [compatibilityFilter, favoriteOnly, normalizedSearch, tagFilter]);
+  const visibleCollections = useMemo(() => {
+    const matched: SkillCollection[] = [];
+    for (const collection of groupedLibrary.collections) {
+      const collectionMatchesSearch = Boolean(normalizedSearch) && (
+        collection.name.toLocaleLowerCase().includes(normalizedSearch)
+        || collection.sourceName.toLocaleLowerCase().includes(normalizedSearch)
+      );
+      const memberSkills = collection.skills.filter((skill) => filterSkill(skill, !collectionMatchesSearch));
+      if (memberSkills.length) matched.push({ ...collection, skills: memberSkills });
+    }
+    return matched;
+  }, [filterSkill, groupedLibrary.collections, normalizedSearch]);
   const visibleSingles = useMemo(() => groupedLibrary.singles.filter((skill) => filterSkill(skill)),
     [filterSkill, groupedLibrary.singles]);
-  const visibleSkills = visibleCollections.find((collection) => collection.sourceName === selectedCollectionSource)?.skills ?? [];
+  const visibleSkills = useMemo(() => {
+    if (!selectedCollectionSource) return EMPTY_SKILLS;
+    return visibleCollections.find((collection) => collection.sourceName === selectedCollectionSource)?.skills ?? EMPTY_SKILLS;
+  }, [selectedCollectionSource, visibleCollections]);
 
-  const openSkill = (button: HTMLButtonElement) => {
+  const filterKey = `${selectedCollectionSource}\0${normalizedSearch}\0${tagFilter}\0${compatibilityFilter}\0${favoriteOnly}`;
+  const [skillBatch, setSkillBatch] = useState<{ filterKey: string; count: number }>(() => ({
+    filterKey,
+    count: initialSkillBatchCount(state?.skillAnchor?.index),
+  }));
+  const [collectionBatch, setCollectionBatch] = useState<{ filterKey: string; count: number }>(() => ({
+    filterKey,
+    count: SKILL_COLLECTION_BATCH_SIZE,
+  }));
+  const visibleSkillCount = skillBatch.filterKey === filterKey ? skillBatch.count : SKILL_CARD_BATCH_SIZE;
+  const visibleCollectionCount = collectionBatch.filterKey === filterKey ? collectionBatch.count : SKILL_COLLECTION_BATCH_SIZE;
+
+  useEffect(() => {
+    setSkillBatch((current) => current.filterKey === filterKey ? current : { filterKey, count: SKILL_CARD_BATCH_SIZE });
+    setCollectionBatch((current) => current.filterKey === filterKey ? current : { filterKey, count: SKILL_COLLECTION_BATCH_SIZE });
+  }, [filterKey]);
+
+  const loadMoreSkills = useCallback(() => {
+    setSkillBatch((current) => ({
+      filterKey,
+      count: (current.filterKey === filterKey ? current.count : SKILL_CARD_BATCH_SIZE) + SKILL_CARD_BATCH_SIZE,
+    }));
+  }, [filterKey]);
+
+  const loadMoreCollections = useCallback(() => {
+    setCollectionBatch((current) => ({
+      filterKey,
+      count: (current.filterKey === filterKey ? current.count : SKILL_COLLECTION_BATCH_SIZE) + SKILL_COLLECTION_BATCH_SIZE,
+    }));
+  }, [filterKey]);
+
+  const renderedSkills = useMemo(
+    () => visibleSkills.slice(0, visibleSkillCount),
+    [visibleSkills, visibleSkillCount],
+  );
+  const renderedSingles = useMemo(
+    () => visibleSingles.slice(0, visibleSkillCount),
+    [visibleSingles, visibleSkillCount],
+  );
+  const renderedCollections = useMemo(
+    () => visibleCollections.slice(0, visibleCollectionCount),
+    [visibleCollections, visibleCollectionCount],
+  );
+  const remainingSkillCount = selectedCollection
+    ? Math.max(visibleSkills.length - renderedSkills.length, 0)
+    : Math.max(visibleSingles.length - renderedSingles.length, 0);
+  const remainingCollectionCount = !selectedCollection
+    ? Math.max(visibleCollections.length - renderedCollections.length, 0)
+    : 0;
+
+  const loadMoreSkillsRef = useRef<HTMLButtonElement>(null);
+  const loadMoreCollectionsRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const target = loadMoreSkillsRef.current;
+    if (readFailed || status === "loading" || !target || remainingSkillCount === 0 || typeof IntersectionObserver === "undefined") return;
+    const root = library.current?.closest<HTMLElement>(".app-content") ?? null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMoreSkills();
+    }, { root, rootMargin: "500px 0px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [loadMoreSkills, readFailed, remainingSkillCount, selectedCollectionSource, status]);
+
+  useEffect(() => {
+    const target = loadMoreCollectionsRef.current;
+    if (
+      readFailed || status === "loading" || selectedCollection || visibleSingles.length > 0
+      || !target || remainingCollectionCount === 0 || typeof IntersectionObserver === "undefined"
+    ) return;
+    const root = library.current?.closest<HTMLElement>(".app-content") ?? null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMoreCollections();
+    }, { root, rootMargin: "500px 0px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [loadMoreCollections, readFailed, remainingCollectionCount, selectedCollection, status, visibleSingles.length]);
+
+  const openSkill = useCallback((button: HTMLButtonElement) => {
     const cards = Array.from(library.current!.querySelectorAll<HTMLButtonElement>("[data-skill-id]"));
     const index = cards.indexOf(button);
     const offset = button.getBoundingClientRect().top - (button.closest(".app-content")?.getBoundingClientRect().top ?? 0);
     const neighbor = (cards[index + 1] ?? cards[index - 1])?.dataset.skillId;
     const id = button.dataset.skillId!;
     navigate(`/skills/${encodeURIComponent(id)}`, { state: { skillAnchor: { id, neighbor, offset, index } } });
-  };
+  }, [navigate]);
 
   useLayoutEffect(() => {
     const anchor = returnTarget.current;
@@ -419,7 +545,7 @@ export function SkillsPage() {
     }
   };
 
-  const copyContent = async (skill: Skill) => {
+  const copyContent = useCallback(async (skill: Skill) => {
     if (copyTimer.current) clearTimeout(copyTimer.current);
     try {
       await navigator.clipboard.writeText(skill.content);
@@ -428,9 +554,9 @@ export function SkillsPage() {
     } catch {
       setMessage("无法访问剪贴板，请打开详情后手动复制");
     }
-  };
+  }, []);
 
-  const saveArchive = async (archive: SkillExportArchive, label: string, primaryNames: string[]) => {
+  const saveArchive = useCallback(async (archive: SkillExportArchive, label: string, primaryNames: string[]) => {
     if (archive.missingDependencies.length && !await confirmAction(
       `未找到依赖：${archive.missingDependencies.join("、")}。继续导出可能导致 Skill 不完整，是否继续？`,
     )) return;
@@ -445,19 +571,26 @@ export function SkillsPage() {
     setMessage(dependencies.length
       ? `已导出“${label}”，并自动包含依赖：${dependencies.join("、")}`
       : `已导出“${label}”`);
-  };
+  }, []);
 
-  const exportSkill = async (skill: Skill) => {
+  const exportSkill = useCallback(async (skill: Skill) => {
     setStatus("idle"); setMessage("");
     try {
-      const library = await repository.listSkills({ includePackageData: true });
-      const fullSkill = library.find((item) => item.id === skill.id) ?? skill;
-      await saveArchive(buildSkillExport(fullSkill, library), skill.name, [skill.name]);
+      const allSkills = await repository.listSkills({ includePackageData: true });
+      const fullSkill = allSkills.find((item) => item.id === skill.id) ?? skill;
+      await saveArchive(buildSkillExport(fullSkill, allSkills), skill.name, [skill.name]);
     } catch (error) {
       setStatus("error");
       setMessage(error instanceof Error ? error.message : "导出 Skill 失败");
     }
-  };
+  }, [repository, saveArchive]);
+
+  const openSingleUpdate = useCallback((skill: Skill) => setUpdateTargets([skill]), []);
+  const openCollection = useCallback((sourceName: string) => setSelectedCollectionSource(sourceName), [setSelectedCollectionSource]);
+  const openCollectionUpdate = useCallback((sourceName: string) => {
+    const collection = collectionsBySource.get(sourceName);
+    if (collection) setUpdateTargets(collection.skills);
+  }, [collectionsBySource]);
 
   const exportCollection = async (collection: SkillCollection) => {
     setStatus("idle"); setMessage("");
@@ -584,24 +717,39 @@ export function SkillsPage() {
         {!filtering && <div><button type="button" className="button-secondary" disabled={githubLoading} onClick={() => void importSkill()} title="导入 SKILL.md 或 ZIP 文件"><Upload aria-hidden="true" size={15} />导入 Skill</button><button type="button" className="button-primary" onClick={startNew}><Plus aria-hidden="true" size={15} />新建 Skill</button></div>}
       </div>}
       {!readFailed && status !== "loading" && totalVisible > 0 && selectedCollection && <div className="skill-card-grid">
-        {visibleSkills.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}
-          onCopy={() => void copyContent(skill)} onExport={() => void exportSkill(skill)}
-          onUpdate={() => setUpdateTargets([skill])} onOpen={openSkill} />)}
+        {renderedSkills.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}
+          onCopy={copyContent} onExport={exportSkill}
+          onUpdate={openSingleUpdate} onOpen={openSkill} />)}
+        {remainingSkillCount > 0 && <button ref={loadMoreSkillsRef} type="button" className="skill-load-more" onClick={loadMoreSkills}>
+          <span className="skill-load-more-progress">已显示 {renderedSkills.length} / {visibleSkills.length} 个技能</span>
+          {" · "}
+          <span className="skill-load-more-action">加载更多</span>
+        </button>}
       </div>}
       {!readFailed && status !== "loading" && totalVisible > 0 && !selectedCollection && <div className="skill-library-sections">
         {visibleCollections.length > 0 && <section>
           {mixedLibrary && <header className="skill-library-section-title"><h2>技能合集</h2><span>同一来源的 Skill 已自动收纳</span></header>}
           <div className="skill-collection-grid">
-            {visibleCollections.map((collection) => <CollectionCard key={collection.sourceName} collection={collection}
-              onUpdate={() => setUpdateTargets(groupedLibrary.collections.find((item) => item.sourceName === collection.sourceName)!.skills)} onOpen={() => setSelectedCollectionSource(collection.sourceName)} />)}
+            {renderedCollections.map((collection) => <CollectionCard key={collection.sourceName} collection={collection}
+              onUpdate={openCollectionUpdate} onOpen={openCollection} />)}
+            {remainingCollectionCount > 0 && <button ref={loadMoreCollectionsRef} type="button" className="skill-load-more" onClick={loadMoreCollections}>
+              <span className="skill-load-more-progress">已显示 {renderedCollections.length} / {visibleCollections.length} 个合集</span>
+              {" · "}
+              <span className="skill-load-more-action">加载更多</span>
+            </button>}
           </div>
         </section>}
         {visibleSingles.length > 0 && <section>
           {mixedLibrary && <header className="skill-library-section-title"><h2>独立 Skill</h2><span>自己创建或单独导入</span></header>}
           <div className="skill-card-grid">
-            {visibleSingles.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}
-              onCopy={() => void copyContent(skill)} onExport={() => void exportSkill(skill)}
-              onUpdate={() => setUpdateTargets([skill])} onOpen={openSkill} />)}
+            {renderedSingles.map((skill) => <SkillCard key={skill.id} skill={skill} copied={copiedId === skill.id}
+              onCopy={copyContent} onExport={exportSkill}
+              onUpdate={openSingleUpdate} onOpen={openSkill} />)}
+            {remainingSkillCount > 0 && <button ref={loadMoreSkillsRef} type="button" className="skill-load-more" onClick={loadMoreSkills}>
+              <span className="skill-load-more-progress">已显示 {renderedSingles.length} / {visibleSingles.length} 个技能</span>
+              {" · "}
+              <span className="skill-load-more-action">加载更多</span>
+            </button>}
           </div>
         </section>}
       </div>}

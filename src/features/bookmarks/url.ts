@@ -5,7 +5,7 @@ export class BookmarkUrlError extends Error {
   }
 }
 
-export function normalizeBookmarkUrl(input: string): string {
+function parseBookmarkUrl(input: string): URL {
   let url: URL;
   try {
     url = new URL(input.trim());
@@ -21,9 +21,13 @@ export function normalizeBookmarkUrl(input: string): string {
   if ((url.protocol === "http:" && url.port === "80") || (url.protocol === "https:" && url.port === "443")) {
     url.port = "";
   }
-  return url.toString();
+  return url;
+}
+
+export function normalizeBookmarkUrl(input: string): string {
+  return parseBookmarkUrl(input).toString();
 }
 
 export function bookmarkHostname(input: string): string {
-  return new URL(normalizeBookmarkUrl(input)).hostname;
+  return parseBookmarkUrl(input).hostname;
 }

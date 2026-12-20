@@ -32,4 +32,20 @@ describe("TranslationResult", () => {
     expect(container.querySelectorAll(".katex").length).toBeGreaterThanOrEqual(2);
     expect(container.querySelector(".katex-error")).toBeNull();
   });
+  it("renders unified KaTeX 0.18 classes in both translation and dictionary modes", () => {
+    const formula = "公式\n\n$$\n\\frac{\\overline{x} + \\sqrt[3]{y}}{2}\n$$\n\n与行内 $x_t^2$";
+    for (const dictionary of [false, true]) {
+      const { container, unmount } = render(<TranslationResult dictionary={dictionary} busy={false} text={formula} />);
+      expect(container.querySelector(".katex-display .katex")).not.toBeNull();
+      expect(container.querySelector(".katex .katex-base")).not.toBeNull();
+      expect(container.querySelector(".katex .katex-strut")).not.toBeNull();
+      expect(container.querySelector(".katex .katex-sizing")).not.toBeNull();
+      expect(container.querySelector(".katex .katex-overline")).not.toBeNull();
+      expect(container.querySelector(".katex .katex-root")).not.toBeNull();
+      expect(container.querySelector(".katex .base, .katex .strut, .katex .sizing, .katex .overline, .katex .root")).toBeNull();
+      expect(container.querySelector(".katex-error")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      unmount();
+    }
+  });
 });

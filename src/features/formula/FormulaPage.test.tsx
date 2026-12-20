@@ -223,6 +223,9 @@ describe("FormulaPage", () => {
     await waitFor(() => expect(recognizeFormula).toHaveBeenCalledWith(expect.stringMatching(/^data:image\/png;base64,/)));
     expect(await screen.findByLabelText("LaTeX 源码")).toHaveValue("\\frac{a}{b}");
     expect(container.querySelector(".katex")).toBeInTheDocument();
+    expect(container.querySelector(".katex .katex-base")).toBeInTheDocument();
+    expect(container.querySelector(".katex .katex-strut")).toBeInTheDocument();
+    expect(container.querySelector(".katex .base, .katex .strut, .katex .sizing")).toBeNull();
     await user.clear(screen.getByLabelText("LaTeX 源码"));
     await user.type(screen.getByLabelText("LaTeX 源码"), "x+1");
     expect(screen.getByLabelText("LaTeX 源码")).toHaveValue("x+1");

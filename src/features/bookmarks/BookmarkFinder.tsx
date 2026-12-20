@@ -55,22 +55,32 @@ const excerpt = (value: string, limit: number) => value.replace(/https?:\/\/\S+/
 export function shortlist(items: Bookmark[], folders: Map<string, string>, questions: string[], excluded: string[] = []) {
   const queries = questions.map(terms).filter((words) => words.length);
   if (!queries.length) return [];
-  return items.flatMap((item) => {
-    if (excluded.includes(item.id)) return [];
+  const excludedSet = excluded.length > 0 ? new Set(excluded) : null;
+  const matched: Array<{ item: Bookmark; score: number; folder: string; domain: string }> = [];
+  for (const item of items) {
+    if (excludedSet?.has(item.id)) continue;
     let domain: string;
-    try { domain = bookmarkHostname(item.url); } catch { return []; }
+    try { domain = bookmarkHostname(item.url); } catch { continue; }
     const folder = (item.folderId && folders.get(item.folderId)) || item.folderName || "";
     const primary = [item.title, domain, ...item.tags].join(" ").toLowerCase();
     const secondary = [folder, item.description].join(" ").toLowerCase();
     let score = 0;
+    let allMatched = true;
     for (const words of queries) {
-      const relevance = words.reduce((sum, match) =>
-        sum + (match(primary) ? 3 : match(secondary) ? 1 : 0), 0);
-      if (!relevance) return [];
+      let relevance = 0;
+      for (const match of words) {
+        if (match(primary)) relevance += 3;
+        else if (match(secondary)) relevance += 1;
+      }
+      if (!relevance) {
+        allMatched = false;
+        break;
+      }
       score += relevance;
     }
-    return [{ item, score, folder, domain }];
-  }).sort((a, b) => b.score - a.score).slice(0, 12).map(({ item, score, folder, domain }) => ({
+    if (allMatched) matched.push({ item, score, folder, domain });
+  }
+  return matched.sort((a, b) => b.score - a.score).slice(0, 12).map(({ item, score, folder, domain }) => ({
     id: item.id, score, data: {
       title: excerpt(item.title, 100), domain: domain.slice(0, 150), folder: excerpt(folder, 70),
       description: excerpt(item.description, 160), tags: item.tags.slice(0, 5).map((tag) => excerpt(tag, 24)),
@@ -95,7 +105,11 @@ export function BookmarkFinder({ items, folders, onOpen, initial }: {
   const lastRank = useRef<{ key: string; hits: Hit[] } | null>(null);
   const lastKeywords = useRef<{ key: string; words: string[] } | null>(null);
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
-  const candidates = rows.filter((r) => byId.has(r.id) && !excluded.includes(r.id));
+  const excludedSet = useMemo(() => new Set(excluded), [excluded]);
+  const candidates = useMemo(
+    () => rows.filter((r) => byId.has(r.id) && !excludedSet.has(r.id)),
+    [byId, excludedSet, rows],
+  );
   const results = hits.length ? hits.flatMap(({ index, reason }) => rows[index] ? [{ ...rows[index], reason }] : [])
     : candidates.map((row) => ({ ...row, reason: "" }));
 

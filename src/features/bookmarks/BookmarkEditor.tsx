@@ -4,9 +4,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen, Plus, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { fetchAiBookmarkMetadata, fetchBookmarkMetadata, type BookmarkMetadata, type BookmarkRecipient } from "./metadata";
 import type { Bookmark, BookmarkFolder, BookmarkInput } from "./types";
-import { buildBookmarkFolderOptions, folderPathById } from "./folders";
+import { buildBookmarkFolderOptions, folderPathById, groupFoldersByParent } from "./folders";
 import { normalizeBookmarkUrl } from "./url";
 import { BookmarkIconPreview } from "./BookmarkIcon";
+
+const zhCollator = new Intl.Collator("zh-CN");
 
 function initialInput(bookmark: Bookmark | null, folders: BookmarkFolder[], initialFolderId?: string): BookmarkInput {
   const folderId = bookmark ? bookmark.folderId : initialFolderId;
@@ -43,16 +45,26 @@ export function BookmarkEditor({
   aiMetadataLoader?: (url: string, recipient: BookmarkRecipient) => Promise<BookmarkMetadata>;
 }) {
   const folderOptions = useMemo(() => buildBookmarkFolderOptions(folders), [folders]);
-  const folderPaths = useMemo(() => folderPathById(folders), [folders]);
-  const foldersById = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders]);
-  const childrenByParent = useMemo(() => {
-    const children = new Map<string | null, BookmarkFolder[]>();
-    const folderIds = new Set(folders.map((folder) => folder.id));
-    for (const folder of folders) {
-      const parentId = folder.parentId && folderIds.has(folder.parentId) ? folder.parentId : null;
-      children.set(parentId, [...(children.get(parentId) ?? []), folder]);
+  const folderPaths = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const folder of folderOptions) map.set(folder.id, folder.path);
+    return map;
+  }, [folderOptions]);
+  const folderIdByPath = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const folder of folderOptions) {
+      if (!map.has(folder.path)) map.set(folder.path, folder.id);
     }
-    for (const siblings of children.values()) siblings.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+    return map;
+  }, [folderOptions]);
+  const foldersById = useMemo(() => {
+    const map = new Map<string, BookmarkFolder>();
+    for (const folder of folders) map.set(folder.id, folder);
+    return map;
+  }, [folders]);
+  const childrenByParent = useMemo(() => {
+    const children = groupFoldersByParent(folders);
+    for (const siblings of children.values()) siblings.sort((a, b) => zhCollator.compare(a.name, b.name));
     return children;
   }, [folders]);
   const [original] = useState(() => initialInput(bookmark, folders, initialFolderId));
@@ -96,7 +108,7 @@ export function BookmarkEditor({
 
   const browsingFolder = browsingFolderId ? foldersById.get(browsingFolderId) ?? null : null;
   const browsingChildren = childrenByParent.get(browsingFolderId) ?? [];
-  const selectedFolderId = folderOptions.find((folder) => folder.path === input.folderName)?.id ?? null;
+  const selectedFolderId = folderIdByPath.get(input.folderName) ?? null;
   const browsingTrail = useMemo(() => {
     const trail: BookmarkFolder[] = [];
     const visited = new Set<string>();
@@ -111,8 +123,7 @@ export function BookmarkEditor({
 
   const toggleFolderPicker = () => {
     if (!folderPickerOpen) {
-      const selected = folderOptions.find((folder) => folder.path === input.folderName);
-      setBrowsingFolderId(selected?.id ?? null);
+      setBrowsingFolderId(folderIdByPath.get(input.folderName) ?? null);
     }
     setFolderPickerOpen((open) => !open);
   };
@@ -246,10 +257,19 @@ export function BookmarkEditor({
     setTagPickerOpen(true);
   };
 
-  const matchingTags = availableTags.filter((tag) => {
-    const needle = tagQuery.trim().toLocaleLowerCase();
-    return !needle || tag.toLocaleLowerCase().includes(needle);
-  });
+  const selectedTagSet = useMemo(() => new Set(input.tags), [input.tags]);
+  const normalizedTagQuery = tagQuery.trim();
+  const matchingTags = useMemo(() => {
+    const needle = normalizedTagQuery.toLocaleLowerCase();
+    if (!needle) return availableTags;
+    return availableTags.filter((tag) => tag.toLocaleLowerCase().includes(needle));
+  }, [availableTags, normalizedTagQuery]);
+  const hasExactTagMatch = useMemo(() => {
+    if (!normalizedTagQuery) return false;
+    const needle = normalizedTagQuery.toLocaleLowerCase();
+    return availableTags.some((tag) => tag.toLocaleLowerCase() === needle)
+      || input.tags.some((tag) => tag.toLocaleLowerCase() === needle);
+  }, [availableTags, input.tags, normalizedTagQuery]);
 
   return (
     <div className="dialog-backdrop">
@@ -421,12 +441,12 @@ export function BookmarkEditor({
                 </div>
                 {tagPickerOpen && <div id="bookmark-tag-options" className="tag-options" role="group" aria-label="可用书签标签">
                   {matchingTags.map((tag) => <label key={tag} onMouseDown={(event) => event.preventDefault()}>
-                    <input type="checkbox" checked={input.tags.includes(tag)} onChange={() => toggleTag(tag)} />
+                    <input type="checkbox" checked={selectedTagSet.has(tag)} onChange={() => toggleTag(tag)} />
                     <span>{tag}</span>
                   </label>)}
-                  {tagQuery.trim() && ![...availableTags, ...input.tags].some((tag) => tag.toLocaleLowerCase() === tagQuery.trim().toLocaleLowerCase()) &&
-                    <button type="button" className="create-tag-option" onMouseDown={(event) => event.preventDefault()} onClick={addTag}><Plus aria-hidden="true" size={13} />创建“{tagQuery.trim()}”</button>}
-                  {matchingTags.length === 0 && !tagQuery.trim() && <p>暂无标签</p>}
+                  {normalizedTagQuery && !hasExactTagMatch &&
+                    <button type="button" className="create-tag-option" onMouseDown={(event) => event.preventDefault()} onClick={addTag}><Plus aria-hidden="true" size={13} />创建“{normalizedTagQuery}”</button>}
+                  {matchingTags.length === 0 && !normalizedTagQuery && <p>暂无标签</p>}
                 </div>}
               </div>
             </div>

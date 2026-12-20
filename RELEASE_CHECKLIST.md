@@ -73,6 +73,7 @@
 | 第十三轮 Mac 原生与 MAS 预检 | MAS 预检（Rust 147 项通过、4 项公网跳过）实测内核 `sandbox_check == 1`、零应用侧沙盒拒绝、无站外更新与私有面板；独立与预检包验证 WKWebView R12-01..04、Dock/⌘Q/⌘W/红灯焦点返回、前台计算器下真实跨应用桌面浮窗、去重、静音、实遇 429 退避与坏缓存恢复。真实休眠/时区、VoiceOver 与正式签名待验 | [原生记录](docs/qa/native.md) |
 | 第十三轮更新与资料保护 | Rust 定向 95/95、前端 11 文件 111/111 及恢复专项 1/1 通过；U1 实测 187.34 s 超时阈值、断流/429/缺长度/坏签/暂停续传/安装失败重试与文案审计；D1/D2/R1/C02/C08 通过三版迁移、17 类坏包拒绝、安全副本损坏拦截、28 份只读库校验、WAL 回滚、技能 PNG 逐字节保真与旧远程 HTTP 拦截 | [升级与恢复记录](docs/qa/upgrade.md)、`output/goal/round13-updater/REPORT.md` |
 | 第十三轮长稳与性能 | 120–240 轮浏览器压测与 V8 快照差值证明第 5 轮堆增长属有界 JIT 与 Blink 缓存（应用侧泄漏 0 B）；Mac 实测主进程 + WebKit 3 辅助进程空闲 111.12 / 105.17 MiB、活跃 284.70 MiB、静置 30 s 回收至 174.71 MiB；新发现 R13-01（`SkillsPage` 5k 未分批 2.97 s）、R13-02（`BookmarksPage:832` 未归类 $O(N^2)$）与 R13-03（重复 KaTeX） | [长时运行](docs/qa/soak.md)、[启动与检索](docs/qa/startup.md)、`output/goal/round13-perf/REPORT.md` |
+| 第十四轮性能与打包优化 | `npx --yes pnpm@10 install --frozen-lockfile`、类型检查、生产构建与许可核对（557 项、缺失 0，移除 `katex@0.16.47`）全部通过；前端仓库 70 文件 791 项通过（含本机未跟踪 `u1_frontend_recovery.test.tsx` 共 71 文件 792 项），`src-tauri/` 无改动未重跑 Rust（沿用第 13 轮 162/4 基线）。同环境基准关闭 R13-01（5k 技能加载 2,965.0 → 443.4 ms、DOM −98.7%）、R13-02（5k 未归类书签加载 770.3 → 486.8 ms、清筛选 p95 179.3 → 48.7 ms、目录视图分批）与 R13-03（KaTeX 统一 0.18.4，净省 261.13 kB 原始 / 76.58 kB gzip-9 并修复 CSS 类名错配）；原生 WKWebView/WebView2 与更新锁文件后的 Windows CI 待补测 | [第 14 轮评审](docs/qa/review-14.md)、[启动与检索](docs/qa/startup.md)、`output/goal/round14-perf/bench-results/bench-round14.json` |
 
 ## 独立评审门槛
 
@@ -93,5 +94,6 @@
 | [11](docs/qa/review-11.md) | 92 | 88 | 89 | 89 | 94 | 82 | 59 | 86.55，未通过 |
 | [12](docs/qa/review-12.md) | 93 | 89 | 82 | 79 | 94 | 82 | 59 | 84.05，未通过 |
 | [13](docs/qa/review-13.md) | 96 | 91 | 90 | 86 | 96 | 86 | 62 | 88.40，未通过 |
+| [14](docs/qa/review-14.md) | 97 | 93 | 90 | 94 | 96 | 85 | 62 | 90.15，未通过 |
 
 只有经明确授权才可正式提交商店或发布新版。验收未完成前保留回退与排查证据，完成后清理本轮可再生临时副本并复核。

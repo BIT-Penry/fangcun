@@ -84,7 +84,14 @@ export class SkillsRepository implements SkillsStore {
        JOIN skill_tags t ON t.id = l.tag_id ORDER BY t.name COLLATE NOCASE`,
     );
     const tags = new Map<string, string[]>();
-    for (const row of tagRows) tags.set(row.skill_id, [...(tags.get(row.skill_id) ?? []), row.name]);
+    for (const row of tagRows) {
+      let list = tags.get(row.skill_id);
+      if (!list) {
+        list = [];
+        tags.set(row.skill_id, list);
+      }
+      list.push(row.name);
+    }
     return rows.map((row) => rowToSkill(row, tags.get(row.id) ?? []));
   }
 

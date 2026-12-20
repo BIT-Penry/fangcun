@@ -19,8 +19,26 @@ import { bookmarkHostname, normalizeBookmarkUrl } from "./url";
 import { openExternalUrl } from "../../shared/openExternal";
 import { useSessionState } from "../../shared/useSessionState";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
-import { folderPathById } from "./folders";
+import {
+  collectDescendantFolderIds,
+  computeFolderBookmarkCounts,
+  folderPathById,
+  groupBookmarksByFolder,
+  groupFoldersByParent,
+} from "./folders";
 import "./bookmarkImport.css";
+
+const ZH_COLLATOR = new Intl.Collator("zh-CN");
+const TITLE_COLLATOR = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+const DOMAIN_COLLATOR = new Intl.Collator("en", { sensitivity: "base" });
+const EMPTY_BOOKMARKS: Bookmark[] = [];
+const EMPTY_FOLDERS: BookmarkFolder[] = [];
+const EMPTY_BOOKMARKS_BY_FOLDER: ReadonlyMap<string | null, Bookmark[]> = new Map();
+const EMPTY_FOLDER_COUNTS: ReadonlyMap<string, number> = new Map();
+
+function compareIsoTimestamp(left: string, right: string): number {
+  return left === right ? 0 : left < right ? -1 : 1;
+}
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
@@ -252,6 +270,7 @@ function BookmarkRow({
 function BookmarkCard({
   bookmark, folderPath, copied, onOpen, onCopy, onTogglePin, onSelectFolder, onEdit, onRefresh, onDelete,
 }: BookmarkCardProps) {
+  const domain = bookmarkHostname(bookmark.url);
   const isPinned = Boolean(bookmark.pinnedAt);
   const visibleTags = bookmark.tags.slice(0, 3);
   const overflowTagCount = bookmark.tags.length - visibleTags.length;
@@ -260,9 +279,9 @@ function BookmarkCard({
     <article className={isPinned ? "bookmark-card pinned" : "bookmark-card"}>
       <div className="bookmark-card-heading">
         <LocalBookmarkIcon src={bookmark.faviconUrl} className="bookmark-favicon"
-          fallback={<span className="bookmark-favicon-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>} />
+          fallback={<span className="bookmark-favicon-fallback">{domain.slice(0, 1).toUpperCase()}</span>} />
         <div className="bookmark-card-main">
-          <div className="bookmark-domain">{bookmarkHostname(bookmark.url)}</div>
+          <div className="bookmark-domain">{domain}</div>
           <h2 title={bookmark.title}>{bookmark.title}</h2>
         </div>
         <button
@@ -311,8 +330,8 @@ function FolderTreeNode({
   onToggle, onSelect, onContextMenu, onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
 }: {
   folder: BookmarkFolder;
-  childrenByParent: Map<string | null, BookmarkFolder[]>;
-  counts: Map<string, number>;
+  childrenByParent: ReadonlyMap<string | null, BookmarkFolder[]>;
+  counts: ReadonlyMap<string, number>;
   expandedIds: Set<string>;
   selectedId: string;
   draggedItem: DragItem | null;
@@ -545,6 +564,12 @@ export function BookmarksPage() {
     }
   }, [repository, setTagFilter]);
 
+  const bookmarksById = useMemo(() => {
+    const map = new Map<string, Bookmark>();
+    for (const bookmark of bookmarks) map.set(bookmark.id, bookmark);
+    return map;
+  }, [bookmarks]);
+
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!routeBookmarkId) {
@@ -553,10 +578,10 @@ export function BookmarksPage() {
     }
     if (loading || loadError || handledRouteBookmarkId.current === routeBookmarkId) return;
     handledRouteBookmarkId.current = routeBookmarkId;
-    const target = bookmarks.find((bookmark) => bookmark.id === routeBookmarkId);
+    const target = bookmarksById.get(routeBookmarkId);
     if (target) setEditor(target);
     else setLoadError("没有找到所选书签");
-  }, [bookmarks, loading, loadError, routeBookmarkId]);
+  }, [bookmarksById, loading, loadError, routeBookmarkId]);
   useEffect(() => {
     const openEditor = () => setEditor("new");
     window.addEventListener("fangcun:quick-add", openEditor);
@@ -614,28 +639,35 @@ export function BookmarksPage() {
     };
   }, [closeFolderContextMenu, folderContextMenu]);
 
-  const tags = useMemo(
-    () => [...new Set(bookmarks.flatMap((bookmark) => bookmark.tags))]
-      .sort((a, b) => a.localeCompare(b, "zh-CN")),
-    [bookmarks],
-  );
+  const tags = useMemo(() => {
+    const unique = new Set<string>();
+    for (const bookmark of bookmarks) {
+      for (const tag of bookmark.tags) unique.add(tag);
+    }
+    return [...unique].sort(ZH_COLLATOR.compare);
+  }, [bookmarks]);
   const hasTags = tags.length > 0;
   const folderPaths = useMemo(() => folderPathById(folders), [folders]);
+  const foldersById = useMemo(() => {
+    const map = new Map<string, BookmarkFolder>();
+    for (const folder of folders) map.set(folder.id, folder);
+    return map;
+  }, [folders]);
+  const childrenByParent = useMemo(() => groupFoldersByParent(folders), [folders]);
   const activeFolderId = useMemo(() => {
-    if (selectedFolderId && folders.some((folder) => folder.id === selectedFolderId)) return selectedFolderId;
-    if (folderFilter && folders.some((folder) => folder.id === folderFilter)) return folderFilter;
+    if (selectedFolderId && foldersById.has(selectedFolderId)) return selectedFolderId;
+    if (folderFilter && foldersById.has(folderFilter)) return folderFilter;
     return "";
-  }, [folderFilter, folders, selectedFolderId]);
+  }, [folderFilter, foldersById, selectedFolderId]);
   const expandAncestorsOf = useCallback((folderId: string) => {
     if (!folderId) return;
-    const byId = new Map(folders.map((item) => [item.id, item]));
     const ancestors: string[] = [];
     const seen = new Set<string>();
-    let cursor = byId.get(folderId)?.parentId ?? null;
+    let cursor = foldersById.get(folderId)?.parentId ?? null;
     while (cursor && !seen.has(cursor)) {
       seen.add(cursor);
       ancestors.push(cursor);
-      cursor = byId.get(cursor)?.parentId ?? null;
+      cursor = foldersById.get(cursor)?.parentId ?? null;
     }
     if (ancestors.length > 0) {
       setExpandedFolderIds((current) => {
@@ -644,7 +676,7 @@ export function BookmarksPage() {
         return next;
       });
     }
-  }, [folders]);
+  }, [foldersById]);
   const syncFolderSelection = useCallback((nextId: string) => {
     setFolderFilter(nextId);
     setSelectedFolderId(nextId === ROOT_DROP_TARGET ? "" : nextId);
@@ -735,57 +767,54 @@ export function BookmarksPage() {
     setRouteParams({}, { replace: true });
   }, [routeParams, setRouteParams, setSearch, setTagFilter, setView, syncFolderSelection, loading, readingImport, enrichingImport, chooseImportFile]);
 
-  const descendantFolderIds = useMemo(() => {
-    if (!activeFolderId) return null;
-    const ids = new Set([activeFolderId]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const folder of folders) {
-        if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-          ids.add(folder.id);
-          changed = true;
-        }
-      }
-    }
-    return ids;
-  }, [activeFolderId, folders]);
+  const descendantFolderIds = useMemo(
+    () => (activeFolderId ? collectDescendantFolderIds(activeFolderId, childrenByParent) : null),
+    [activeFolderId, childrenByParent],
+  );
 
   const sortBookmarks = useCallback((items: Bookmark[]) => {
-    const titleCompare = (left: Bookmark, right: Bookmark) => left.title.localeCompare(right.title, "zh-CN", {
-      numeric: true,
-      sensitivity: "base",
-    });
+    const titleCompare = (left: Bookmark, right: Bookmark) => TITLE_COLLATOR.compare(left.title, right.title);
+    if (sort === "domain-asc") {
+      const domains = new Map<Bookmark, string>();
+      for (const item of items) domains.set(item, bookmarkHostname(item.url));
+      return [...items].sort((left, right) =>
+        DOMAIN_COLLATOR.compare(domains.get(left) ?? "", domains.get(right) ?? "") || titleCompare(left, right),
+      );
+    }
     return [...items].sort((left, right) => {
       switch (sort) {
-        case "created-desc": return right.createdAt.localeCompare(left.createdAt) || titleCompare(left, right);
-        case "created-asc": return left.createdAt.localeCompare(right.createdAt) || titleCompare(left, right);
+        case "created-desc": return compareIsoTimestamp(right.createdAt, left.createdAt) || titleCompare(left, right);
+        case "created-asc": return compareIsoTimestamp(left.createdAt, right.createdAt) || titleCompare(left, right);
         case "title-asc": return titleCompare(left, right);
         case "title-desc": return titleCompare(right, left);
-        case "domain-asc": return bookmarkHostname(left.url).localeCompare(bookmarkHostname(right.url), "en", { sensitivity: "base" }) || titleCompare(left, right);
-        default: return right.updatedAt.localeCompare(left.updatedAt) || titleCompare(left, right);
+        default: return compareIsoTimestamp(right.updatedAt, left.updatedAt) || titleCompare(left, right);
       }
     });
   }, [sort]);
+  const sortedBookmarks = useMemo(() => sortBookmarks(bookmarks), [bookmarks, sortBookmarks]);
   const hasQueryFilter = Boolean(search.trim() || tagFilter || unfiled || onlyImported);
   const sortedQueryBookmarks = useMemo(() => {
+    if (!hasQueryFilter) return sortedBookmarks;
     const needle = search.trim().toLocaleLowerCase();
-    const matched = bookmarks.filter((bookmark) => {
+    return sortedBookmarks.filter((bookmark) => {
       if (unfiled && bookmark.folderId) return false;
       if (onlyImported && !importedUrls.has(bookmark.normalizedUrl)) return false;
-      const matchesSearch = !needle || [
-        bookmark.title,
-        bookmark.description,
-        bookmark.url,
-        bookmark.folderName ?? "",
-        bookmark.folderId ? (folderPaths.get(bookmark.folderId) ?? "") : "",
-        ...bookmark.tags,
-      ].some((value) => value.toLocaleLowerCase().includes(needle));
-      const matchesTag = !tagFilter || bookmark.tags.includes(tagFilter);
-      return matchesSearch && matchesTag;
+      if (tagFilter && !bookmark.tags.includes(tagFilter)) return false;
+      if (!needle) return true;
+      if (bookmark.title.toLocaleLowerCase().includes(needle)) return true;
+      if (bookmark.description.toLocaleLowerCase().includes(needle)) return true;
+      if (bookmark.url.toLocaleLowerCase().includes(needle)) return true;
+      if (bookmark.folderName && bookmark.folderName.toLocaleLowerCase().includes(needle)) return true;
+      if (bookmark.folderId) {
+        const folderPath = folderPaths.get(bookmark.folderId);
+        if (folderPath && folderPath.toLocaleLowerCase().includes(needle)) return true;
+      }
+      for (const tag of bookmark.tags) {
+        if (tag.toLocaleLowerCase().includes(needle)) return true;
+      }
+      return false;
     });
-    return sortBookmarks(matched);
-  }, [bookmarks, folderPaths, search, sortBookmarks, tagFilter, unfiled, onlyImported, importedUrls]);
+  }, [folderPaths, hasQueryFilter, importedUrls, onlyImported, search, sortedBookmarks, tagFilter, unfiled]);
   const sortedVisibleBookmarks = useMemo(() => {
     if (!descendantFolderIds) return sortedQueryBookmarks;
     return sortedQueryBookmarks.filter(
@@ -795,60 +824,19 @@ export function BookmarksPage() {
   const visibleBookmarks = sortedVisibleBookmarks;
   const createdBookmark = createdUrl && bookmarks.find((item) => item.normalizedUrl === createdUrl);
   useEffect(() => { setCreatedUrl(""); }, [search, tagFilter, folderFilter, onlyImported]);
-  const renderedBookmarks = useMemo(
-    () => sortedVisibleBookmarks.slice(0, visibleCardCount),
-    [sortedVisibleBookmarks, visibleCardCount],
+
+  const bookmarksByFolder = useMemo(
+    () => (view === "folders" ? groupBookmarksByFolder(sortedQueryBookmarks) : EMPTY_BOOKMARKS_BY_FOLDER),
+    [sortedQueryBookmarks, view],
   );
-  const remainingBookmarkCount = Math.max(sortedVisibleBookmarks.length - renderedBookmarks.length, 0);
-
-  useEffect(() => {
-    setVisibleCardCount(BOOKMARK_CARD_BATCH_SIZE);
-  }, [activeFolderId, search, sort, tagFilter, unfiled, onlyImported, view]);
-
-  useEffect(() => {
-    const target = loadMoreCards.current;
-    if (view !== "links" || !target || remainingBookmarkCount === 0 || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisibleCardCount((count) => count + BOOKMARK_CARD_BATCH_SIZE);
-      }
-    }, { rootMargin: "500px 0px" });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [remainingBookmarkCount, view]);
-
-  const childrenByParent = useMemo(() => {
-    const map = new Map<string | null, BookmarkFolder[]>();
-    const folderIds = new Set(folders.map((folder) => folder.id));
-    for (const folder of folders) {
-      const parent = folder.parentId && folderIds.has(folder.parentId) ? folder.parentId : null;
-      map.set(parent, [...(map.get(parent) ?? []), folder]);
-    }
-    return map;
-  }, [folders]);
-  const bookmarksByFolder = useMemo(() => {
-    const map = new Map<string | null, Bookmark[]>();
-    for (const bookmark of sortedQueryBookmarks) {
-      map.set(bookmark.folderId, [...(map.get(bookmark.folderId) ?? []), bookmark]);
-    }
-    return map;
-  }, [sortedQueryBookmarks]);
-  const folderBookmarkCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    const count = (id: string, seen = new Set<string>()): number => {
-      if (seen.has(id)) return 0;
-      const nextSeen = new Set(seen).add(id);
-      const total = (bookmarksByFolder.get(id)?.length ?? 0)
-        + (childrenByParent.get(id) ?? []).reduce((sum, child) => sum + count(child.id, nextSeen), 0);
-      counts.set(id, total);
-      return total;
-    };
-    folders.forEach((folder) => count(folder.id));
-    return counts;
-  }, [bookmarksByFolder, childrenByParent, folders]);
-  const activeFolder = folders.find((folder) => folder.id === activeFolderId) ?? null;
+  const folderBookmarkCounts = useMemo(
+    () => (view === "folders"
+      ? computeFolderBookmarkCounts(folders, childrenByParent, bookmarksByFolder)
+      : EMPTY_FOLDER_COUNTS),
+    [bookmarksByFolder, childrenByParent, folders, view],
+  );
+  const activeFolder = activeFolderId ? foldersById.get(activeFolderId) ?? null : null;
   const activeFolderTrail = useMemo(() => {
-    const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
     const trail: BookmarkFolder[] = [];
     const visited = new Set<string>();
     let folder = activeFolder;
@@ -858,16 +846,49 @@ export function BookmarksPage() {
       folder = folder.parentId ? foldersById.get(folder.parentId) ?? null : null;
     }
     return trail;
-  }, [activeFolder, folders]);
+  }, [activeFolder, foldersById]);
   const folderViewFolders = useMemo(() => {
-    const directChildren = childrenByParent.get(activeFolderId || null) ?? [];
+    if (view !== "folders") return EMPTY_FOLDERS;
+    const directChildren = childrenByParent.get(activeFolderId || null) ?? EMPTY_FOLDERS;
     if (!hasQueryFilter) return directChildren;
     return directChildren.filter((folder) => (folderBookmarkCounts.get(folder.id) ?? 0) > 0);
-  }, [activeFolderId, childrenByParent, folderBookmarkCounts, hasQueryFilter]);
-  const folderViewBookmarks = useMemo(
-    () => (hasQueryFilter ? sortedVisibleBookmarks : (bookmarksByFolder.get(activeFolderId || null) ?? [])),
-    [activeFolderId, bookmarksByFolder, hasQueryFilter, sortedVisibleBookmarks],
+  }, [activeFolderId, childrenByParent, folderBookmarkCounts, hasQueryFilter, view]);
+  const folderViewBookmarks = useMemo(() => {
+    if (view !== "folders") return EMPTY_BOOKMARKS;
+    return hasQueryFilter ? sortedVisibleBookmarks : (bookmarksByFolder.get(activeFolderId || null) ?? EMPTY_BOOKMARKS);
+  }, [activeFolderId, bookmarksByFolder, hasQueryFilter, sortedVisibleBookmarks, view]);
+
+  const renderedBookmarks = useMemo(
+    () => (view === "links" ? sortedVisibleBookmarks.slice(0, visibleCardCount) : EMPTY_BOOKMARKS),
+    [sortedVisibleBookmarks, view, visibleCardCount],
   );
+  const remainingBookmarkCount = view === "links"
+    ? Math.max(sortedVisibleBookmarks.length - renderedBookmarks.length, 0)
+    : 0;
+  const renderedFolderBookmarks = useMemo(
+    () => (view === "folders" ? folderViewBookmarks.slice(0, visibleCardCount) : EMPTY_BOOKMARKS),
+    [folderViewBookmarks, view, visibleCardCount],
+  );
+  const remainingFolderBookmarkCount = view === "folders"
+    ? Math.max(folderViewBookmarks.length - renderedFolderBookmarks.length, 0)
+    : 0;
+  const activeRemainingBookmarkCount = view === "folders" ? remainingFolderBookmarkCount : remainingBookmarkCount;
+
+  useEffect(() => {
+    setVisibleCardCount(BOOKMARK_CARD_BATCH_SIZE);
+  }, [activeFolderId, search, sort, tagFilter, unfiled, onlyImported, view]);
+
+  useEffect(() => {
+    const target = loadMoreCards.current;
+    if (!target || activeRemainingBookmarkCount === 0 || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisibleCardCount((count) => count + BOOKMARK_CARD_BATCH_SIZE);
+      }
+    }, { rootMargin: "500px 0px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [activeRemainingBookmarkCount, view]);
 
   const toggleFolder = (id: string) => {
     setExpandedFolderIds((current) => {
@@ -885,14 +906,17 @@ export function BookmarksPage() {
 
   const canDropItem = (item: DragItem, targetFolderId: string | null): boolean => {
     if (item.kind === "bookmark") {
-      return bookmarks.some((bookmark) => bookmark.id === item.id && bookmark.folderId !== targetFolderId);
+      const bookmark = bookmarksById.get(item.id);
+      return bookmark !== undefined && bookmark.folderId !== targetFolderId;
     }
-    const source = folders.find((folder) => folder.id === item.id);
+    const source = foldersById.get(item.id);
     if (!source || source.id === targetFolderId || source.parentId === targetFolderId) return false;
+    const visited = new Set<string>();
     let cursor = targetFolderId;
-    while (cursor) {
+    while (cursor && !visited.has(cursor)) {
       if (cursor === source.id) return false;
-      cursor = folders.find((folder) => folder.id === cursor)?.parentId ?? null;
+      visited.add(cursor);
+      cursor = foldersById.get(cursor)?.parentId ?? null;
     }
     return true;
   };
@@ -988,18 +1012,12 @@ export function BookmarksPage() {
   };
 
   const requestFolderDeletion = (folderId: string) => {
-    const folder = folders.find((item) => item.id === folderId);
+    const folder = foldersById.get(folderId);
     if (!folder) return;
-    const descendantIds = new Set([folder.id]);
-    const pending = [folder.id];
-    while (pending.length > 0) {
-      const parentId = pending.pop();
-      if (!parentId) continue;
-      for (const child of childrenByParent.get(parentId) ?? []) {
-        if (descendantIds.has(child.id)) continue;
-        descendantIds.add(child.id);
-        pending.push(child.id);
-      }
+    const descendantIds = collectDescendantFolderIds(folder.id, childrenByParent);
+    let bookmarkCount = 0;
+    for (const bookmark of bookmarks) {
+      if (bookmark.folderId && descendantIds.has(bookmark.folderId)) bookmarkCount += 1;
     }
     setFolderDeleteConfirmed(false);
     setModalError("");
@@ -1009,7 +1027,7 @@ export function BookmarksPage() {
       parentId: folder.parentId,
       descendantIds,
       childCount: Math.max(descendantIds.size - 1, 0),
-      bookmarkCount: bookmarks.filter((bookmark) => bookmark.folderId && descendantIds.has(bookmark.folderId)).length,
+      bookmarkCount,
     });
   };
 
@@ -1140,7 +1158,10 @@ export function BookmarksPage() {
     currentBookmarks: Bookmark[] = bookmarks,
   ) => {
     setEnrichingImport(true);
-    const hasDescription = new Set(currentBookmarks.filter((item) => item.description.trim()).map((item) => item.id));
+    const hasDescription = new Set<string>();
+    for (const item of currentBookmarks) {
+      if (item.description.trim()) hasDescription.add(item.id);
+    }
     const showProgress = (completed: number) =>
       setImportNotice(`${importSummary}。正在补全简介与图标地址 ${completed}/${targets.length}…`);
     showProgress(0);
@@ -1223,7 +1244,7 @@ export function BookmarksPage() {
   const filtering = Boolean(hasQueryFilter || activeFolderId);
   const pinnedBookmarks = useMemo(() => bookmarks
     .filter((bookmark) => Boolean(bookmark.pinnedAt))
-    .sort((left, right) => (left.pinnedAt ?? "").localeCompare(right.pinnedAt ?? "")),
+    .sort((left, right) => compareIsoTimestamp(left.pinnedAt ?? "", right.pinnedAt ?? "")),
   [bookmarks]);
 
   const togglePinBookmark = async (bookmark: Bookmark) => {
@@ -1484,7 +1505,7 @@ export function BookmarksPage() {
                 }} aria-label={`打开文件夹 ${folder.name}`} title="拖动到其他文件夹以调整层级">
                 <Folder aria-hidden="true" size={18} /><span>{folder.name}</span><small>{folderBookmarkCounts.get(folder.id) ?? 0}</small><ChevronRight aria-hidden="true" size={15} />
               </button>)}
-              {folderViewBookmarks.map((bookmark) => <FolderBookmarkRow key={bookmark.id} bookmark={bookmark}
+              {renderedFolderBookmarks.map((bookmark) => <FolderBookmarkRow key={bookmark.id} bookmark={bookmark}
                 folderBadge={hasQueryFilter && bookmark.folderId && bookmark.folderId !== activeFolderId
                   ? (folderPaths.get(bookmark.folderId) ?? bookmark.folderName ?? "")
                   : undefined}
@@ -1492,6 +1513,10 @@ export function BookmarksPage() {
                 onOpen={openBookmark} onCopy={(item) => void copyBookmark(item)} onTogglePin={(item) => void togglePinBookmark(item)} onEdit={setEditor} onRefresh={refreshBookmark}
                 onDelete={(item) => void deleteBookmark(item)} onPointerDown={beginPointerDrag}
                 onPointerMove={movePointerDrag} onPointerUp={endPointerDrag} onPointerCancel={finishDrag} />)}
+              {remainingFolderBookmarkCount > 0 && <button ref={loadMoreCards} type="button" className="bookmark-load-more"
+                onClick={() => setVisibleCardCount((count) => count + BOOKMARK_CARD_BATCH_SIZE)}>
+                继续显示 <small>还有 {remainingFolderBookmarkCount} 条</small>
+              </button>}
               {folderViewFolders.length === 0 && folderViewBookmarks.length === 0 && (
                 <p className="bookmark-folder-browser-empty">{hasQueryFilter ? "没有符合筛选条件的书签" : "这个文件夹还是空的"}</p>
               )}

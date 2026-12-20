@@ -101,6 +101,9 @@ describe("local tools", () => {
     expect(await screen.findByRole("table")).toBeVisible();
     expect(screen.getByRole("status")).not.toHaveAttribute("data-unsaved");
     expect(container.querySelector(".katex")).toBeInTheDocument();
+    expect(container.querySelector(".katex .katex-base")).toBeInTheDocument();
+    expect(container.querySelector(".katex .katex-sizing")).toBeInTheDocument();
+    expect(container.querySelector(".katex .base, .katex .sizing")).toBeNull();
     fireEvent.change(screen.getByLabelText("Markdown"), { target: {
       value: "![封面](https://example.org/a.jpg)\n\n<img src='https://example.org/b.jpg'>",
     } });

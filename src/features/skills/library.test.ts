@@ -50,4 +50,25 @@ describe("skill collections", () => {
   it("derives readable collection names", () => {
     expect(collectionNameFromSource("https://github.com/example/ai-agent-skills")).toBe("AI Agent Skills");
   });
+
+  it("groups a large 5,000-skill collection and standalone skills in linear time", () => {
+    const sourceName = "https://github.com/acme/large-skill-pack";
+    const records: Skill[] = Array.from({ length: 5_000 }, (_, index) => skill({
+      id: `packed-${index}`,
+      name: `packed-${index}`,
+      sourceName,
+      tags: index % 2 === 0 ? ["通用", "效率"] : ["通用"],
+      updatedAt: index === 4_999 ? "2026-12-20T12:00:00.000Z" : "2026-08-24T00:00:00.000Z",
+    }));
+    for (let index = 0; index < 200; index++) {
+      records.push(skill({ id: `local-${index}`, name: `local-${index}`, sourceName: "SKILL.md" }));
+    }
+
+    const result = groupSkillsBySource(records);
+    expect(result.collections).toHaveLength(1);
+    expect(result.collections[0].skills).toHaveLength(5_000);
+    expect(result.collections[0].updatedAt).toBe("2026-12-20T12:00:00.000Z");
+    expect(result.collections[0].tags).toEqual(["通用", "效率"]);
+    expect(result.singles).toHaveLength(200);
+  });
 });

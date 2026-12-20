@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { strToU8, zipSync } from "fflate";
 import { StrictMode } from "react";
@@ -6,7 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { generateSkillTags, getAiServiceConfig } from "../../shared/aiService";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SkillsPage } from "./SkillsPage";
+import { SKILL_CARD_BATCH_SIZE, SKILL_COLLECTION_BATCH_SIZE, SkillsPage } from "./SkillsPage";
 import { SkillDetailPage } from "./SkillDetailPage";
 import { fetchGithubSkill } from "./github";
 import { SkillsProvider } from "./SkillsContext";
@@ -393,5 +393,239 @@ describe("skill library update entries", () => {
     await user.selectOptions(tagSelect, "长标签名称测试");
     expect(tagSelect).toHaveAttribute("title", "长标签名称测试");
     expect(screen.getByRole("button", { name: "打开 markdown-skill 详情" })).toBeInTheDocument();
+  });
+});
+
+describe("large skill library progressive batching", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    window.sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  function makeSkills(count: number): Skill[] {
+    const half = Math.ceil(count / 2);
+    return Array.from({ length: count }, (_, index) => {
+      const id = `skill-${String(index).padStart(3, "0")}`;
+      return {
+        ...item(id, "local.md"),
+        name: index < half ? `Alpha ${id}` : `Beta ${id}`,
+        description: `第 ${index} 个技能说明`,
+        tags: index % 2 === 0 ? ["研究", "自动化"] : ["写作"],
+        compatibility: index % 2 === 0 ? ["通用 Markdown"] : ["Codex"],
+        isFavorite: index < half,
+      };
+    });
+  }
+
+  it("caps initial mounted skill cards, reports full totals, and loads remaining batches cleanly", async () => {
+    setup(makeSkills(200));
+
+    await waitFor(() => expect(document.querySelector(".bookmarks-header")).toHaveTextContent("200 条资料"));
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+
+    const loadMore = document.querySelector<HTMLButtonElement>(".skill-load-more")!;
+    expect(loadMore).not.toBeNull();
+    expect(loadMore).toHaveRole("button");
+    expect(loadMore).toHaveAttribute("type", "button");
+    expect(loadMore).toHaveAccessibleName(`已显示 ${SKILL_CARD_BATCH_SIZE} / 200 个技能 · 加载更多`);
+    fireEvent.click(loadMore);
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 2);
+    expect(loadMore).toHaveAccessibleName(`已显示 ${SKILL_CARD_BATCH_SIZE * 2} / 200 个技能 · 加载更多`);
+
+    fireEvent.click(loadMore);
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 3);
+    expect(loadMore).toHaveAccessibleName(`已显示 ${SKILL_CARD_BATCH_SIZE * 3} / 200 个技能 · 加载更多`);
+
+    fireEvent.click(loadMore);
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(200);
+    expect(document.querySelector(".skill-load-more")).toBeNull();
+  });
+
+  it("resets visible skill batch count when search changes or clears", async () => {
+    setup(makeSkills(150));
+
+    const header = document.querySelector<HTMLElement>(".bookmarks-header")!;
+    const toolbar = document.querySelector<HTMLElement>(".skill-library-toolbar")!;
+    await waitFor(() => expect(header).toHaveTextContent("150 条资料"));
+    const loadMoreButton = () => document.querySelector<HTMLButtonElement>(".skill-load-more")!;
+    fireEvent.click(loadMoreButton());
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 2);
+
+    const searchInput = within(toolbar).getByLabelText("搜索技能库");
+    fireEvent.change(searchInput, { target: { value: "Alpha" } });
+    expect(header).toHaveTextContent("75 条资料");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+    expect(loadMoreButton()).toHaveTextContent(`已显示 ${SKILL_CARD_BATCH_SIZE} / 75 个技能 · 加载更多`);
+
+    // Load all remaining Alpha matches, then clear search and confirm reset back to initial batch size.
+    fireEvent.click(loadMoreButton());
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(75);
+    expect(document.querySelector(".skill-load-more")).toBeNull();
+
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(header).toHaveTextContent("150 条资料");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+    expect(loadMoreButton()).toHaveTextContent(`已显示 ${SKILL_CARD_BATCH_SIZE} / 150 个技能 · 加载更多`);
+  });
+
+  it("resets visible skill batch count when platform, tag, favorite, or clear-filter changes", async () => {
+    setup(makeSkills(150));
+
+    const header = document.querySelector<HTMLElement>(".bookmarks-header")!;
+    const toolbar = document.querySelector<HTMLElement>(".skill-library-toolbar")!;
+    await waitFor(() => expect(header).toHaveTextContent("150 条资料"));
+    const loadMoreButton = () => document.querySelector<HTMLButtonElement>(".skill-load-more")!;
+    fireEvent.click(loadMoreButton());
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 2);
+
+    const platformSelect = within(toolbar).getByLabelText("按兼容平台筛选");
+    fireEvent.change(platformSelect, { target: { value: "通用 Markdown" } });
+    expect(platformSelect).toHaveAttribute("title", "通用 Markdown");
+    expect(header).toHaveTextContent("75 条资料");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+
+    fireEvent.click(loadMoreButton());
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(75);
+
+    const tagSelect = within(toolbar).getByLabelText("按 Skill 标签筛选");
+    fireEvent.change(tagSelect, { target: { value: "自动化" } });
+    expect(tagSelect).toHaveAttribute("title", "自动化");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+
+    fireEvent.click(within(header).getByText("清除筛选"));
+    expect(header).toHaveTextContent("150 条资料");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+
+    fireEvent.click(loadMoreButton());
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 2);
+    fireEvent.click(within(toolbar).getByText("收藏"));
+    expect(header).toHaveTextContent("75 条资料");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+    expect(loadMoreButton()).toHaveTextContent(`已显示 ${SKILL_CARD_BATCH_SIZE} / 75 个技能 · 加载更多`);
+  });
+
+  it("auto-loads batches via IntersectionObserver against .app-content and disconnects cleanly", async () => {
+    const instances: Array<{
+      callback: IntersectionObserverCallback;
+      options: IntersectionObserverInit | undefined;
+      observe: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class MockIntersectionObserver {
+      readonly observe = vi.fn();
+      readonly unobserve = vi.fn();
+      readonly disconnect = vi.fn();
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        instances.push({ callback, options, observe: this.observe, disconnect: this.disconnect });
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+
+    const store: SkillsStore = {
+      listSkills: vi.fn().mockResolvedValue(makeSkills(130)),
+      getSkill: vi.fn(), createSkill: vi.fn(), updateSkill: vi.fn(),
+      deleteSkill: vi.fn(), searchSkills: vi.fn(), updateSkillsFromSource: vi.fn(),
+    };
+    const { unmount } = render(<MemoryRouter initialEntries={["/skills"]}><SkillsProvider repository={store}>
+      <main className="app-content"><SkillsPage /></main>
+    </SkillsProvider></MemoryRouter>);
+
+    await waitFor(() => expect(document.querySelector(".bookmarks-header")).toHaveTextContent("130 条资料"));
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+    expect(instances).toHaveLength(1);
+    expect(instances[0].options?.root).toBe(document.querySelector(".app-content"));
+    expect(instances[0].observe).toHaveBeenCalledWith(document.querySelector(".skill-load-more"));
+
+    // Non-intersecting callback does not expand batches.
+    act(() => {
+      instances[0].callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+
+    // Intersecting callback advances to batch 2 and reconnects observer cleanly.
+    act(() => {
+      instances[0].callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 2);
+    expect(instances[0].disconnect).toHaveBeenCalledTimes(1);
+    expect(instances).toHaveLength(2);
+
+    // Unmounting disconnects the active observer.
+    unmount();
+    expect(instances[1].disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("batches both large collection lists and large collection detail grids", async () => {
+    const records: Skill[] = [];
+    // 40 distinct collections (2 skills each), plus make collection 0 have 130 skills total.
+    for (let c = 0; c < 40; c++) {
+      const url = `https://github.com/acme/repo-${String(c).padStart(2, "0")}`;
+      const memberCount = c === 0 ? 130 : 2;
+      for (let m = 0; m < memberCount; m++) {
+        records.push({
+          ...item(`c${c}-s${String(m).padStart(3, "0")}`, url),
+          updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 40 - c)).toISOString(),
+        });
+      }
+    }
+    setup(records);
+
+    const header = document.querySelector<HTMLElement>(".bookmarks-header")!;
+    await waitFor(() => expect(header).toHaveTextContent("40 个合集"));
+    expect(document.querySelectorAll(".skill-collection-card")).toHaveLength(SKILL_COLLECTION_BATCH_SIZE);
+
+    const collectionMore = document.querySelector<HTMLButtonElement>(".skill-load-more")!;
+    expect(collectionMore).toHaveTextContent(`已显示 ${SKILL_COLLECTION_BATCH_SIZE} / 40 个合集 · 加载更多`);
+    fireEvent.click(collectionMore);
+    expect(document.querySelectorAll(".skill-collection-card")).toHaveLength(40);
+    expect(document.querySelector(".skill-load-more")).toBeNull();
+
+    // Entering Repo 00 (130 skills) caps mounted skill cards to SKILL_CARD_BATCH_SIZE.
+    fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="打开合集 Repo 00"]')!);
+    expect(header).toHaveTextContent("130 条资料");
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+    const skillMore = document.querySelector<HTMLButtonElement>(".skill-load-more")!;
+    expect(skillMore).toHaveTextContent(`已显示 ${SKILL_CARD_BATCH_SIZE} / 130 个技能 · 加载更多`);
+    fireEvent.click(skillMore);
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE * 2);
+
+    // Exiting and re-entering the collection resets visible skill count back to the initial batch.
+    fireEvent.click(within(document.querySelector<HTMLElement>(".skill-collection-detail-heading")!).getByText("全部技能"));
+    fireEvent.click(document.querySelector<HTMLButtonElement>('button[aria-label="打开合集 Repo 00"]')!);
+    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+  });
+
+  it("restores focus when returning from a skill located beyond the first batch", async () => {
+    const records = makeSkills(130);
+    const targetSkill = records[75];
+    const store: SkillsStore = {
+      listSkills: vi.fn().mockResolvedValue(records),
+      getSkill: vi.fn().mockResolvedValue(targetSkill),
+      createSkill: vi.fn(), updateSkill: vi.fn(),
+      deleteSkill: vi.fn(), searchSkills: vi.fn(), updateSkillsFromSource: vi.fn(),
+    };
+    render(<MemoryRouter initialEntries={["/skills"]}><SkillsProvider repository={store}>
+      <main className="app-content"><Routes>
+        <Route path="/skills" element={<SkillsPage />} />
+        <Route path="/skills/:skillId" element={<SkillDetailPage />} />
+      </Routes></main>
+    </SkillsProvider></MemoryRouter>);
+
+    await waitFor(() => expect(document.querySelector(".bookmarks-header")).toHaveTextContent("130 条资料"));
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".skill-load-more")!);
+    const targetButton = document.querySelector<HTMLButtonElement>(`[data-skill-id="${targetSkill.id}"]`)!;
+    expect(targetButton).toHaveAccessibleName(`打开 ${targetSkill.name} 详情`);
+    fireEvent.click(targetButton);
+    fireEvent.click(await screen.findByText("返回技能库"));
+    await waitFor(() => {
+      const restored = document.querySelector<HTMLButtonElement>(`[data-skill-id="${targetSkill.id}"]`);
+      expect(restored).not.toBeNull();
+      expect(restored).toHaveFocus();
+    });
   });
 });

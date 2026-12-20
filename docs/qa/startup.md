@@ -93,3 +93,32 @@ MAS=1 VARIANTS=safe SCENARIOS=popup,selection node check.mjs mas
 - **KaTeX 重复打包（R13-03，零折中高收益）**：懒加载分块 `index-EotaJ3DU.js`（276.1 kB）经 `rehype-katex@7.0.1` 打入 `katex@0.16.47`，而 `dictionaryShared-B4Lb2oDK.js`（264.7 kB）直接打入 `katex@0.18.4`。首开翻译、查词或划词浮条同时加载两套（额外 609.4 kB JS）；统一至单版本可无损省去约 265 kB 原始 JS（约 79 kB gzip），使翻译首开 JS 减少约 43%。
 - **拆包结论**：不应仅为消除 Vite 500 kB 告警拆分书签、提示词、技能等主侧栏高频路由。入口纯 `ScriptDuration` 仅 26.76 ms，即使延后全部约 421 kB 非首页代码，首页启动上限收益仅约 13–24 ms，却会让主列表页首开增加 15–45 ms。后续仅值得按需延迟 `MarkdownView` 封装（220.4 kB）与低频页（`Settings`/`ImageTools`/`PaperTracker`，约 83 kB），且优先级明确排在 `SkillsPage` 分批渲染（省约 2.9 s）、`BookmarksPage.tsx:832` 去 $O(N^2)$（省 377 ms）与 KaTeX 去重（省约 265 kB）之后。
 - **未覆盖边界**：上述启动与检索样本均使用内存 SQLite，15,000 条真实磁盘 SQLite 文件冷启动 I/O 尚未实测。
+
+## 第 14 轮大资料库渲染与 KaTeX 去重前后对照（R13-01 / R13-02 / R13-03）
+
+2026-12-20，同机同环境（macOS 26.6.2 arm64、Chrome 159.0.8154.108、Node v25.1.0，内存 SQLite）对照第 13 轮与第 14 轮生产构建（入口 `dist/assets/index-CvrcFwlt.js`，834,124 B / gzip-9 266,932 B，SHA-256 `5985af5c80c1240cd31a53b5d19afc34b1b2f64db523fa40dc1cce4d06b066e0`），原始结果保存在本机 `output/goal/round14-perf/bench-results/bench-round14.json`（0 控制台/页面错误，0 外部请求，0 未处理 IPC）。
+
+### 同环境前后基准（每项最优结果加粗）
+
+| 指标 | 第 13 轮（优化前） | 第 14 轮（优化后） | 变化 |
+| --- | ---: | ---: | ---: |
+| `dictionaryShared` 分块（原始 / gzip-9） | 264,692 B / 78,827 B | **3,703 B / 2,046 B** | −98.6% / −97.4% |
+| 全部 `dist/assets/*.js`（原始 / gzip-9） | 1,548,999 B / 489,447 B | **1,293,270 B / 414,512 B** | −16.5% / −15.3% |
+| `translation_lazy` 额外加载 JS | 609,413 B | **348,286 B** | −42.8%（−261.1 kB） |
+| `skills_1000` 加载绘制 / DOM 节点 | 676.9 ms / 33,135 | **209.4 ms / 2,118** | −69.1% / −93.6% |
+| `skills_1000` 筛选 / 清筛选 p50 (p95) | 65.3 (120.2) / 482.6 (606.3) ms | **15.9 (29.8) / 48.3 (62.8) ms** | −75.7% / −90.0% p50 |
+| `skills_5000` 加载绘制 / DOM 节点 | 2,965.0 ms / 165,135 | **443.4 ms / 2,118** | −85.0% / −98.7% |
+| `skills_5000` 筛选 / 清筛选 p50 (p95) | 305.6 (323.5) / 2,549.8 (3,070.7) ms | **15.8 (16.3) / 48.8 (51.4) ms** | −94.8% / −98.1% p50 |
+| `bookmarks_5000_unfiled` 加载绘制 | 770.3 ms（1,320 DOM） | **486.8 ms**（1,320 DOM） | −36.8% |
+| `bookmarks_5000_unfiled` 清筛选 p50 / p95 | 48.1 / 179.3 ms | **47.6 / 48.7 ms** | p95 −72.8% |
+| `bookmarks_5000_20folders` 加载 / 清筛选 p50 (p95) | **392.9 ms** / 47.4 (49.0) ms | 425.0 ms / **47.1 (48.2) ms** | 持平 |
+| `bookmarks_1000_unfiled` 筛选 / 清筛选 p50 (p95) | 16.9 (26.7) / **31.5** (49.0) ms | **15.8 (16.5)** / 32.0 (**33.0**) ms | 持平 / p95 −32.7% |
+| 首页启动 `small_6x3` 绘制 p50 / `ScriptDuration` p50 | 248.6 ms / 81.31 ms | **238.4 ms / 78.04 ms** | 无退化 |
+| 首页启动 `large_5000x3` 绘制 p50 / `ScriptDuration` p50 | 231.6 ms / 80.13 ms | **221.5 ms / 76.36 ms** | 无退化 |
+| 全局搜索 15,000 条「PyTorch」绘制 p50 / p95 | 148.3 / 160.2 ms | **146.9 / 151.4 ms** | 无退化 |
+
+### 优化要点、KaTeX 样式修复与剩余边界
+
+- **大列表分批与线性分组**：`SkillsPage` 按 60 卡片 / 30 合集渐进挂载（含 `IntersectionObserver` 自动加载、同步 `filterKey` 重置及详情返回焦点恢复），同步清理 `library.ts` 与 `SkillsRepository.ts` 的 $O(N^2)$ 拷贝；`skills_5000` 点击扩批（60→120）耗时 46.8 ms（4,098 DOM），滚动自动加载至 180 条。`BookmarksPage` 将 `bookmarksByFolder` 等分组、子树与计数热点改为线性实现，并为文件夹视图增加 48 行分批渲染；`bookmarks_5000_unfiled` 切换文件夹视图 84.4 ms（48 行，1,617 DOM），点击扩批（48→96）38.8 ms（3,057 DOM），滚动自动加载至 144 行。
+- **KaTeX 去重与 0.18.4 类名错配修复**：通过 `package.json` `pnpm.overrides`（`"katex": "$katex"`）将 `rehype-katex@7.0.1` 与 `micromark-extension-math@3.1.0` 统一至 `katex@0.18.4`，移除 `katex@0.16.47`。两个懒加载分块（`index-Bs0bC-v2.js` 275.96 kB + `dictionaryShared-70GhlGcI.js` 3.70 kB = 279.66 kB / gzip-9 84.75 kB）较优化前（540.79 kB / gzip-9 161.33 kB）净省 261.13 kB 原始 JS（−48.3%）与 76.58 kB gzip-9（−47.5%）；CSS 与字体原本即单份（`index-DJRjdyo8.css` 含 1 份 `katex@0.18.4` CSS 与 20 条 `@font-face`）。统一版本同步修复了此前 0.18.4 样式表与 0.16.47 渲染输出（`.base`/`.strut`/`.sizing`/`.overline`/`.underline`/`.root` 未加 `.katex-` 前缀）之间的类名错配，Markdown、公式与翻译三页深浅主题复测均为 0 `.katex-error`、0 旧类名。
+- **未覆盖边界**：原生 macOS WKWebView 与 Windows WebView2 上的 KaTeX 0.18.4 排版与 5,000 条列表滚动性能，以及 15,000 条真实磁盘 SQLite 冷启动 I/O 仍待实机补充。

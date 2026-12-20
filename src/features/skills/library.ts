@@ -43,6 +43,8 @@ export function collectionSourceLabel(sourceName: string): string {
   }
 }
 
+const zhCollator = new Intl.Collator("zh-CN");
+
 function collectionTags(skills: Skill[]): string[] {
   const counts = new Map<string, { label: string; count: number }>();
   for (const skill of skills) {
@@ -53,7 +55,7 @@ function collectionTags(skills: Skill[]): string[] {
     }
   }
   return [...counts.values()]
-    .sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, "zh-CN"))
+    .sort((left, right) => right.count - left.count || zhCollator.compare(left.label, right.label))
     .slice(0, 2)
     .map((item) => item.label);
 }
@@ -67,7 +69,12 @@ export function groupSkillsBySource(skills: Skill[]): { collections: SkillCollec
       singles.push(skill);
       continue;
     }
-    linkGroups.set(skill.sourceName, [...(linkGroups.get(skill.sourceName) ?? []), skill]);
+    let group = linkGroups.get(skill.sourceName);
+    if (!group) {
+      group = [];
+      linkGroups.set(skill.sourceName, group);
+    }
+    group.push(skill);
   }
 
   const collections: SkillCollection[] = [];

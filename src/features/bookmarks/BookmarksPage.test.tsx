@@ -1315,4 +1315,221 @@ describe("BookmarksPage", () => {
     await user.selectOptions(screen.getByLabelText("书签排序"), "title-asc");
     expect(getRowOrder()).toEqual(["Alpha 论文", "Zeta 论文"]);
   });
+
+  it("handles 5,000 unfiled bookmarks with deterministic order and progressive batching across filter/clear and folder view", async () => {
+    const baseTime = Date.parse("2026-08-21T00:00:00.000Z");
+    const bookmarks: Bookmark[] = Array.from({ length: 5000 }, (_, index) => {
+      const stamp = new Date(baseTime - index * 60_000).toISOString();
+      const title = index < 5
+        ? `PyTorch 精选 ${String(index).padStart(2, "0")}`
+        : `未归档资料 ${String(index).padStart(4, "0")}`;
+      return {
+        ...savedBookmark,
+        id: `unfiled-${index}`,
+        url: `https://example.org/item/${index}`,
+        normalizedUrl: `https://example.org/item/${index}`,
+        title,
+        description: `第 ${index} 条未归档书签`,
+        folderId: null,
+        folderName: null,
+        tags: [],
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+    });
+
+    const { container } = renderPage(createStore({
+      listBookmarks: vi.fn().mockResolvedValue(bookmarks),
+      listFolders: vi.fn().mockResolvedValue([]),
+    }));
+
+    await screen.findByText("5000 条资料");
+    const header = container.querySelector<HTMLElement>(".bookmarks-header")!;
+    const toolbar = container.querySelector<HTMLElement>(".bookmark-toolbar")!;
+    const loadMore = () => container.querySelector<HTMLButtonElement>(".bookmark-load-more");
+    const cardTitles = () => Array.from(container.querySelectorAll(".bookmark-card h2"), (el) => el.textContent);
+    const folderRowTitles = () => Array.from(container.querySelectorAll(".bookmark-folder-link-title"), (el) => el.textContent);
+
+    expect(container.querySelectorAll(".bookmark-card")).toHaveLength(48);
+    expect(cardTitles().slice(0, 6)).toEqual([
+      "PyTorch 精选 00",
+      "PyTorch 精选 01",
+      "PyTorch 精选 02",
+      "PyTorch 精选 03",
+      "PyTorch 精选 04",
+      "未归档资料 0005",
+    ]);
+
+    expect(loadMore()).toHaveTextContent("继续显示 还有 4952 条");
+    fireEvent.click(loadMore()!);
+    expect(container.querySelectorAll(".bookmark-card")).toHaveLength(96);
+    expect(loadMore()).toHaveTextContent("继续显示 还有 4904 条");
+
+    const searchBox = within(toolbar).getByRole("searchbox", { name: "搜索书签" });
+    fireEvent.change(searchBox, { target: { value: "PyTorch 精选" } });
+    expect(within(header).getByText("5 条资料")).toBeInTheDocument();
+    expect(container.querySelectorAll(".bookmark-card")).toHaveLength(5);
+    expect(cardTitles()).toEqual([
+      "PyTorch 精选 00",
+      "PyTorch 精选 01",
+      "PyTorch 精选 02",
+      "PyTorch 精选 03",
+      "PyTorch 精选 04",
+    ]);
+    expect(loadMore()).toBeNull();
+
+    fireEvent.click(within(header).getByRole("button", { name: "清除筛选" }));
+    expect(within(header).getByText("5000 条资料")).toBeInTheDocument();
+    expect(container.querySelectorAll(".bookmark-card")).toHaveLength(48);
+    expect(cardTitles().slice(0, 6)).toEqual([
+      "PyTorch 精选 00",
+      "PyTorch 精选 01",
+      "PyTorch 精选 02",
+      "PyTorch 精选 03",
+      "PyTorch 精选 04",
+      "未归档资料 0005",
+    ]);
+    expect(loadMore()).toHaveTextContent("继续显示 还有 4952 条");
+
+    fireEvent.click(within(toolbar).getByRole("button", { name: "文件夹视图" }));
+    const sidebar = container.querySelector<HTMLElement>(".bookmark-folder-sidebar")!;
+    const browserMeta = container.querySelector<HTMLElement>(".bookmark-folder-browser-meta")!;
+    expect(within(sidebar).getByRole("button", { name: "查看全部书签" })).toHaveTextContent("5000");
+    expect(browserMeta).toHaveTextContent("0 个文件夹 · 5000 条链接");
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(48);
+    expect(folderRowTitles().slice(0, 6)).toEqual([
+      "PyTorch 精选 00",
+      "PyTorch 精选 01",
+      "PyTorch 精选 02",
+      "PyTorch 精选 03",
+      "PyTorch 精选 04",
+      "未归档资料 0005",
+    ]);
+    expect(loadMore()).toHaveTextContent("继续显示 还有 4952 条");
+
+    fireEvent.click(loadMore()!);
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(96);
+    expect(loadMore()).toHaveTextContent("继续显示 还有 4904 条");
+
+    fireEvent.change(searchBox, { target: { value: "PyTorch 精选" } });
+    expect(browserMeta).toHaveTextContent("0 个文件夹 · 5 条链接");
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(5);
+    expect(folderRowTitles()).toEqual([
+      "PyTorch 精选 00",
+      "PyTorch 精选 01",
+      "PyTorch 精选 02",
+      "PyTorch 精选 03",
+      "PyTorch 精选 04",
+    ]);
+    expect(loadMore()).toBeNull();
+
+    fireEvent.click(within(header).getByRole("button", { name: "清除筛选" }));
+    expect(browserMeta).toHaveTextContent("0 个文件夹 · 5000 条链接");
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(48);
+    expect(loadMore()).toHaveTextContent("继续显示 还有 4952 条");
+  });
+
+  it("preserves nested multi-folder grouping, counts, domain sorting, and batching under filter and clear", async () => {
+    const baseTime = Date.parse("2026-08-21T00:00:00.000Z");
+    const folders = [
+      { id: "folder-a", name: "研究 A", parentId: null },
+      { id: "folder-a1", name: "子目录 A1", parentId: "folder-a" },
+      { id: "folder-a2", name: "孙目录 A2", parentId: "folder-a1" },
+      { id: "folder-b", name: "参考 B", parentId: null },
+    ];
+    const makeBookmark = (
+      index: number,
+      folderId: string | null,
+      folderName: string | null,
+      domain: string,
+      title = `条目 ${String(index).padStart(3, "0")}`,
+    ): Bookmark => {
+      const stamp = new Date(baseTime - index * 60_000).toISOString();
+      return {
+        ...savedBookmark,
+        id: `multi-${index}`,
+        url: `https://${domain}/doc/${index}`,
+        normalizedUrl: `https://${domain}/doc/${index}`,
+        title,
+        description: `说明 ${index}`,
+        folderId,
+        folderName,
+        tags: [],
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+    };
+
+    const bookmarks: Bookmark[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      bookmarks.push(makeBookmark(bookmarks.length, "folder-a", "研究 A", i % 2 === 0 ? "zeta.example" : "beta.example"));
+    }
+    for (let i = 0; i < 30; i += 1) {
+      bookmarks.push(makeBookmark(bookmarks.length, "folder-a1", "子目录 A1", "gamma.example"));
+    }
+    for (let i = 0; i < 20; i += 1) {
+      bookmarks.push(makeBookmark(
+        bookmarks.length,
+        "folder-a2",
+        "孙目录 A2",
+        "alpha.example",
+        i === 0 ? "唯一深层论文" : `深层条目 ${String(i).padStart(2, "0")}`,
+      ));
+    }
+    for (let i = 0; i < 25; i += 1) {
+      bookmarks.push(makeBookmark(bookmarks.length, "folder-b", "参考 B", "delta.example"));
+    }
+    for (let i = 0; i < 15; i += 1) {
+      bookmarks.push(makeBookmark(bookmarks.length, null, null, "unfiled.example"));
+    }
+
+    const { container } = renderPage(createStore({
+      listBookmarks: vi.fn().mockResolvedValue(bookmarks),
+      listFolders: vi.fn().mockResolvedValue(folders),
+    }));
+
+    await screen.findByText("150 条资料");
+    const header = container.querySelector<HTMLElement>(".bookmarks-header")!;
+    const toolbar = container.querySelector<HTMLElement>(".bookmark-toolbar")!;
+    const loadMore = () => container.querySelector<HTMLButtonElement>(".bookmark-load-more");
+    expect(container.querySelectorAll(".bookmark-card")).toHaveLength(48);
+
+    const sortSelect = within(toolbar).getByLabelText("书签排序");
+    fireEvent.change(sortSelect, { target: { value: "domain-asc" } });
+    const firstDomains = Array.from(container.querySelectorAll(".bookmark-domain")).slice(0, 21).map((el) => el.textContent);
+    expect(firstDomains.slice(0, 20).every((domain) => domain === "alpha.example")).toBe(true);
+    expect(firstDomains[20]).toBe("beta.example");
+
+    fireEvent.change(sortSelect, { target: { value: "updated-desc" } });
+    fireEvent.click(within(toolbar).getByRole("button", { name: "文件夹视图" }));
+    const sidebar = container.querySelector<HTMLElement>(".bookmark-folder-sidebar")!;
+    expect(within(sidebar).getByRole("button", { name: "查看全部书签" })).toHaveTextContent("150");
+    expect(within(sidebar).getByRole("button", { name: "查看文件夹 研究 A" })).toHaveTextContent("110");
+    expect(within(sidebar).getByRole("button", { name: "查看文件夹 参考 B" })).toHaveTextContent("25");
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "展开文件夹 研究 A" }));
+    expect(within(sidebar).getByRole("button", { name: "查看文件夹 子目录 A1" })).toHaveTextContent("50");
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "查看文件夹 研究 A" }));
+    const browser = container.querySelector<HTMLElement>(".bookmark-folder-browser")!;
+    expect(within(browser).getByText("1 个文件夹 · 60 条链接")).toBeInTheDocument();
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(48);
+    expect(loadMore()).toHaveTextContent("继续显示 还有 12 条");
+
+    fireEvent.click(loadMore()!);
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(60);
+    expect(loadMore()).toBeNull();
+
+    const searchBox = within(toolbar).getByRole("searchbox", { name: "搜索书签" });
+    fireEvent.change(searchBox, { target: { value: "唯一深层论文" } });
+    expect(within(browser).getByText("1 个文件夹 · 1 条链接")).toBeInTheDocument();
+    expect(within(browser).getByRole("button", { name: "打开书签 唯一深层论文" })).toBeInTheDocument();
+    expect(within(browser).getByText("研究 A / 子目录 A1 / 孙目录 A2")).toBeInTheDocument();
+
+    fireEvent.click(within(header).getByRole("button", { name: "清除筛选" }));
+    expect(within(sidebar).getByRole("button", { name: "查看全部书签" })).toHaveTextContent("150");
+    expect(within(sidebar).getByRole("button", { name: "查看文件夹 研究 A" })).toHaveTextContent("110");
+    expect(within(browser).getByText("2 个文件夹 · 15 条链接")).toBeInTheDocument();
+    expect(container.querySelectorAll(".bookmark-folder-link-row")).toHaveLength(15);
+  });
 });

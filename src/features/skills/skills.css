@@ -41,3 +41,37 @@
 .skill-suggested-tags { margin: 0; padding: 10px 12px; font-size: 13px; font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
 .skill-suggested-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .skill-suggested-tags button { max-width: 100%; }
+.skills-page .skill-load-more {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+.skills-page .skill-load-more:hover {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.skills-page .skill-load-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.skills-page .skill-load-more-progress { font-variant-numeric: tabular-nums; }
+.skills-page .skill-load-more-action { color: var(--accent); font-weight: 650; }
+@media (prefers-reduced-motion: reduce) {
+  .skills-page .skill-load-more { transition: none; }
+}
