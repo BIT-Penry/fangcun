@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { strToU8, zipSync } from "fflate";
 import { StrictMode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -104,6 +105,72 @@ describe("GitHub skill consent and cancellation", () => {
     expect(generateSkillTags).not.toHaveBeenCalled();
   });
 
+  it("returns keyboard focus to the URL after declining the AI request", async () => {
+    const user = userEvent.setup();
+    vi.mocked(window.confirm).mockReturnValue(false);
+    setup([]);
+    await screen.findByText("技能库还是空的");
+    await user.click(screen.getByRole("button", { name: "链接导入" }));
+    const url = screen.getByLabelText("GitHub Skill 链接");
+    await user.type(url, "https://github.com/acme/reader");
+    await user.click(screen.getByRole("checkbox", { name: /使用 AI 推荐标签/ }));
+    await user.click(screen.getByRole("button", { name: "读取并导入" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("已取消");
+    expect(url).toHaveFocus();
+    expect(url).toHaveAccessibleDescription(/已取消/);
+    await user.click(screen.getByRole("button", { name: "关闭链接导入" }));
+    expect(screen.getByRole("button", { name: "链接导入" })).toHaveFocus();
+  });
+
+  it("announces failed imports even when the user has moved to search", async () => {
+    const network = pending<void>();
+    vi.mocked(fetchGithubSkill).mockReturnValueOnce(network.promise.then(() => { throw "无法连接 GitHub"; }));
+    setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    const search = screen.getByRole("searchbox", { name: "搜索技能库" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "其他内容" } });
+    await act(async () => network.finish());
+    const url = screen.getByLabelText("GitHub Skill 链接");
+    expect(screen.getByRole("alert")).toHaveTextContent(/导入失败.*无法连接 GitHub/);
+    expect(url).toHaveAccessibleDescription(/导入失败.*无法连接 GitHub/);
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("其他内容");
+    fireEvent.change(url, { target: { value: "https://github.com/acme/other" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(url).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("leaves focus in search when AI declines the previous destination", async () => {
+    const response = pending<void>();
+    vi.mocked(generateSkillTags).mockReturnValueOnce(response.promise.then(() => { throw "AI 服务已变更，请重新确认"; }));
+    setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    await waitFor(() => expect(generateSkillTags).toHaveBeenCalledTimes(1));
+    const search = screen.getByRole("searchbox", { name: "搜索技能库" });
+    search.focus();
+    await act(async () => response.finish());
+    expect(search).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(/导入失败.*AI 服务已变更/);
+  });
+
+  it("keeps focus on the opener when a closed request completes", async () => {
+    const user = userEvent.setup();
+    const load = pending<typeof source>();
+    vi.mocked(fetchGithubSkill).mockReturnValueOnce(load.promise);
+    setup([]);
+    await screen.findByText("技能库还是空的");
+    startGithubImport();
+    const toggle = screen.getByRole("button", { name: "链接导入" });
+    await user.click(screen.getByRole("button", { name: "关闭链接导入" }));
+    expect(toggle).toHaveFocus();
+    await act(async () => load.finish(source));
+    expect(toggle).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("ignores an old AI response after closing and starting another import", async () => {
     const tags = pending<{ skills: { id: string; tags: string[] }[] }>();
     const next = pending<typeof source>();
@@ -143,6 +210,8 @@ describe("GitHub skill consent and cancellation", () => {
     await screen.findByText("技能库还是空的");
     startGithubImport();
     expect(await screen.findByRole("alert")).toHaveTextContent("AI 服务已变更");
+    expect(screen.getByLabelText("GitHub Skill 链接")).toHaveAccessibleDescription(/导入失败.*AI 服务已变更/);
+    expect(screen.getByLabelText("GitHub Skill 链接")).toHaveFocus();
     expect(store.createSkill).not.toHaveBeenCalled();
     expect(screen.getByLabelText("GitHub Skill 链接")).toHaveValue("https://github.com/acme/reader");
   });

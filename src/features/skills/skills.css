@@ -18,6 +18,14 @@
 .skill-more { position: relative; margin-left: auto; }
 .skill-more .skill-associate { position: absolute; bottom: calc(100% + 4px); right: 0; padding: 8px 12px; white-space: nowrap; box-shadow: var(--soft-shadow); background: var(--surface); border: 1px solid var(--border); color: var(--text); }
 .skills-page .skill-card-skeleton { min-height: 155px; }
+.skills-page .skill-library-toolbar .filter-field { min-width: 136px; }
+.skills-page .skill-github-import { margin-bottom: 12px; }
+.skills-page .skill-github-import .icon-button { grid-row: 1; grid-column: -2; }
+.skills-page .skill-github-import input[type="url"] { font-size: 14px; }
+.skills-page .skill-github-import input[type="url"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.skills-page .skill-inline-message,
+.skills-page .skill-github-import ~ .inline-error { margin: 8px 0 14px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.skills-page .skill-github-import .skill-import-ai { text-wrap: balance; }
 .skills-page .skill-import-ai { grid-column: 2 / -1; display: flex; gap: 7px; align-items: center; color: var(--text-muted); font-size: 12px; cursor: pointer; }
 .skill-github-import .skill-import-ai input { width: auto; accent-color: var(--accent); }
 .skill-github-import .skill-import-ai input:focus-visible { outline: 2px solid var(--accent); }

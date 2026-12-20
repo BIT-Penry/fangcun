@@ -164,14 +164,38 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const [activeHeading, setActiveHeading] = useState("");
   const [aiAction, setAiAction] = useState<AiPreview["kind"] | "idle">("idle");
   const [preview, setPreview] = useState<AiPreview | null>(null);
+  const [aiFeedback, setAiFeedback] = useState<{ kind: AiPreview["kind"]; text: string; error?: boolean } | null>(null);
+  const previewRegion = useRef<HTMLElement>(null);
+  const returnField = useRef<AiPreview["kind"] | null>(null);
   const aiRequest = useRef(0);
   const aiTrigger = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => () => { aiRequest.current += 1; }, []);
+  const revealSuggestion = () => {
+    const region = previewRegion.current;
+    region?.focus({ preventScroll: true });
+    region?.scrollIntoView?.({ block: "center" });
+  };
   useLayoutEffect(() => {
     if (aiAction !== "idle") return;
-    if (document.activeElement === document.body) aiTrigger.current?.focus({ preventScroll: true });
+    const trigger = aiTrigger.current;
     aiTrigger.current = null;
-  }, [aiAction]);
+    if (trigger && (document.activeElement === document.body || document.activeElement === trigger)) {
+      if (preview) revealSuggestion();
+      else trigger.focus({ preventScroll: true });
+    }
+    const field = returnField.current;
+    if (!field) return;
+    returnField.current = null;
+    if (preview?.kind === "tagging") {
+      previewRegion.current?.querySelector<HTMLButtonElement>(".skill-suggested-tags button")?.focus();
+      return;
+    }
+    const target = document.getElementById({
+      tagging: "skill-tags", describing: "skill-description-input", formatting: "skill-content-input",
+    }[field]);
+    target?.focus({ preventScroll: true });
+    target?.closest(".form-field")?.scrollIntoView?.({ block: field === "formatting" ? "start" : "nearest" });
+  }, [aiAction, preview]);
   const original = skill ?? EMPTY_INPUT;
   const changed = mode === "edit" && (
     tagText !== original.tags.join(", ")
@@ -199,9 +223,21 @@ function SkillDetail({ skillId }: { skillId: string }) {
   const discardSuggestion = () => {
     aiRequest.current += 1;
     setPreview(null);
+    setAiFeedback(null);
     setAiAction("idle");
     setMessage("");
   };
+
+  const finishSuggestion = (text?: string) => {
+    if (!preview) return;
+    returnField.current = preview.kind;
+    discardSuggestion();
+    if (text) setAiFeedback({ kind: preview.kind, text });
+  };
+
+  const feedback = (kind: AiPreview["kind"]) => aiFeedback?.kind === kind && (
+    <span className="skill-ai-feedback" role={aiFeedback.error ? "alert" : "status"}>{aiFeedback.text}</span>
+  );
 
   const saveSkill = async () => {
     if (coverRequest.current || status === "saving" || (!isNew && skill?.id !== skillId)) return;
@@ -303,6 +339,11 @@ function SkillDetail({ skillId }: { skillId: string }) {
 
   const requestSuggestion = async (kind: AiPreview["kind"], trigger: HTMLButtonElement) => {
     if (!draft.content.trim() || aiAction !== "idle") return;
+    if (preview?.kind === kind) {
+      revealSuggestion();
+      return;
+    }
+    setAiFeedback(null);
     const request = ++aiRequest.current;
     aiTrigger.current = trigger;
     setStatus("idle"); setAiAction(kind); setPreview(null); setMessage("");
@@ -318,19 +359,18 @@ function SkillDetail({ skillId }: { skillId: string }) {
         const existing = new Set(tags.map((tag) => tag.toLocaleLowerCase()));
         const additions = result.skills[0]?.tags.filter((tag) => !existing.has(tag.toLocaleLowerCase())) ?? [];
         if (additions.length) setPreview({ kind, tags: additions });
-        else setMessage("没有新的推荐标签");
+        else setAiFeedback({ kind, text: "没有新的推荐标签" });
       } else {
         const text = kind === "describing"
           ? (await generateSkillDescription(draft.name, draft.content, recipient)).description
           : (await formatSkillContent(draft.content, recipient)).content;
         if (aiRequest.current !== request) return;
-        if (text === (kind === "describing" ? draft.description : draft.content)) setMessage("建议与当前内容相同");
+        if (text === (kind === "describing" ? draft.description : draft.content)) setAiFeedback({ kind, text: "建议与当前内容相同" });
         else setPreview({ kind, text });
       }
     } catch (error) {
       if (aiRequest.current !== request) return;
-      setStatus("error");
-      setMessage(error instanceof Error ? error.message : typeof error === "string" ? error : "生成建议失败，请重试");
+      setAiFeedback({ kind, error: true, text: error instanceof Error ? error.message : typeof error === "string" ? error : "生成建议失败，请重试" });
     } finally {
       if (aiRequest.current === request) setAiAction("idle");
     }
@@ -445,7 +485,7 @@ function SkillDetail({ skillId }: { skillId: string }) {
           <button type="button" className="skill-delete-button" disabled={deleting} onClick={() => void deleteSkill()}><Trash2 aria-hidden="true" size={14} />删除 Skill</button>
         </aside>
       </div> : <div className="skill-editor-layout" inert={status === "saving"}
-        onChangeCapture={() => { if (aiAction !== "idle" || preview) discardSuggestion(); }}>
+        onChangeCapture={() => { if (aiAction !== "idle" || preview || aiFeedback) discardSuggestion(); }}>
         <div className="skill-editor-main">
           <details className="data-disclosure">
             <summary>使用 AI 时会向服务商发送哪些内容？<ChevronDown aria-hidden="true" size={15} /></summary>
@@ -458,19 +498,20 @@ function SkillDetail({ skillId }: { skillId: string }) {
             <span className="skill-field-heading">
               <label htmlFor="skill-description-input">简介</label>
               <button type="button" aria-describedby="skill-describe-scope" onClick={event => void requestSuggestion("describing", event.currentTarget)} disabled={!draft.content.trim() || aiAction !== "idle"}>
-                <Sparkles aria-hidden="true" size={13} />{aiAction === "describing" ? "正在生成" : "AI 生成简介"}
+                <Sparkles aria-hidden="true" size={13} />{aiAction === "describing" ? "正在生成" : preview?.kind === "describing" ? "查看简介建议" : "AI 生成简介"}
               </button>
             </span>
+            {feedback("describing")}
             <textarea id="skill-description-input" rows={3} value={draft.description} placeholder="简述用途"
               onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} />
-            {preview?.kind === "describing" && <section className="skill-format-preview skill-suggestion" aria-label="简介建议">
+            {preview?.kind === "describing" && <section ref={previewRegion} tabIndex={-1} className="skill-format-preview skill-suggestion" aria-label="简介建议">
               <span><strong>建议简介</strong><small>上方保留当前简介</small></span>
               <p>{preview.text}</p>
               <span>
-                <button type="button" className="button-secondary" onClick={discardSuggestion}>保留原简介</button>
+                <button type="button" className="button-secondary" onClick={() => finishSuggestion()}>保留原简介</button>
                 <button type="button" className="button-primary" onClick={() => {
                   setDraft((current) => ({ ...current, description: preview.text }));
-                  discardSuggestion(); setMessage("已应用简介，请保存更改");
+                  finishSuggestion("已应用简介，请保存更改");
                 }}>应用简介</button>
               </span>
             </section>}
@@ -479,22 +520,23 @@ function SkillDetail({ skillId }: { skillId: string }) {
             <span className="skill-field-heading">
               <label htmlFor="skill-content-input">SKILL.md</label>
               <button type="button" aria-describedby="skill-format-scope" onClick={event => void requestSuggestion("formatting", event.currentTarget)} disabled={!draft.content.trim() || aiAction !== "idle"}>
-                <WandSparkles aria-hidden="true" size={13} />{aiAction === "formatting" ? "正在校正" : "AI 校正格式"}
+                <WandSparkles aria-hidden="true" size={13} />{aiAction === "formatting" ? "正在校正" : preview?.kind === "formatting" ? "查看校正建议" : "AI 校正格式"}
               </button>
             </span>
-            <textarea id="skill-content-input" value={draft.content} spellCheck={false}
-              onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))} />
-            {preview?.kind === "formatting" && <section className="skill-format-preview" aria-label="格式校正预览">
-              <span><strong>格式校正预览</strong><small>原正文尚未改变</small></span>
-              <pre>{preview.text}</pre>
+            {feedback("formatting")}
+            {preview?.kind === "formatting" && <section ref={previewRegion} tabIndex={-1} className="skill-format-preview" aria-label="格式校正预览">
+              <span><strong>格式校正预览</strong><small>下方保留原文，应用后可继续编辑</small></span>
+              <pre tabIndex={0} aria-label="校正后的正文">{preview.text}</pre>
               <span>
-                <button type="button" className="button-secondary" onClick={discardSuggestion}>保留原文</button>
+                <button type="button" className="button-secondary" onClick={() => finishSuggestion()}>保留原文</button>
                 <button type="button" className="button-primary" onClick={() => {
                   setDraft((current) => ({ ...current, content: preview.text }));
-                  discardSuggestion(); setMessage("已应用格式校正，请保存更改");
+                  finishSuggestion("已应用格式校正，请保存更改");
                 }}>应用校正</button>
               </span>
             </section>}
+            <textarea id="skill-content-input" value={draft.content} spellCheck={false}
+              onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))} />
           </div>
         </div>
         <aside className="skill-editor-sidebar">
@@ -518,21 +560,23 @@ function SkillDetail({ skillId }: { skillId: string }) {
             <span className="skill-field-heading">
               <label htmlFor="skill-tags">标签</label>
               <button type="button" aria-describedby="skill-tags-scope" onClick={event => void requestSuggestion("tagging", event.currentTarget)} disabled={!draft.content.trim() || aiAction !== "idle" || status === "saving"}>
-                <Sparkles aria-hidden="true" size={13} />{aiAction === "tagging" ? "正在推荐" : "AI 推荐标签"}
+                <Sparkles aria-hidden="true" size={13} />{aiAction === "tagging" ? "正在推荐" : preview?.kind === "tagging" ? "查看标签建议" : "AI 推荐标签"}
               </button>
             </span>
+            {feedback("tagging")}
             <input id="skill-tags" value={tagText} placeholder="用逗号分隔标签" onChange={(event) => setTagText(event.target.value)} />
-            {preview?.kind === "tagging" && <section className="skill-format-preview skill-suggestion" aria-label="标签建议">
+            {preview?.kind === "tagging" && <section ref={previewRegion} tabIndex={-1} className="skill-format-preview skill-suggestion" aria-label="标签建议">
               <span><strong>推荐标签</strong><small>点选要追加的标签，保留已有标签</small></span>
               <div className="skill-suggested-tags">{preview.tags.map((tag) => (
                 <button key={tag} type="button" className="button-secondary" aria-label={`追加标签 ${tag}`} onClick={() => {
                   setTagText([...parseTags(tagText), tag].join(", "));
                   const remaining = preview.tags.filter((candidate) => candidate !== tag);
                   setPreview(remaining.length ? { kind: "tagging", tags: remaining } : null);
-                  setMessage("已追加标签，请保存更改");
+                  returnField.current = "tagging";
+                  setAiFeedback({ kind: "tagging", text: "已追加标签，请保存更改" });
                 }}>+ {tag}</button>
               ))}</div>
-              <span><button type="button" className="button-secondary" onClick={discardSuggestion}>关闭建议</button></span>
+              <span><button type="button" className="button-secondary" onClick={() => finishSuggestion()}>关闭建议</button></span>
             </section>}
           </div>
           <label className="form-field"><span>使用备注</span><textarea rows={3} value={draft.notes} onChange={(event) => setDraft((current) => ({ ...current, notes: event.target.value }))} /></label>

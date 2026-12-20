@@ -680,6 +680,29 @@ describe("BookmarksPage", () => {
     expect(within(dialog).getByRole("button", { name: "导入 1 条书签" })).toBeEnabled();
   });
 
+  it("只预览有效书签涉及的文件夹，说明空目录不导入", async () => {
+    const user = userEvent.setup();
+    const store = createStore();
+    renderPage(store);
+    const html = `<DL>
+      <DT><H3>空目录</H3><DL></DL>
+      <DT><H3>资料</H3><DD>说明<DL><DT><A HREF="https://example.org/first">课程</A>
+        <DT><H3></H3><DL><DT><A HREF="https://example.org/second">文献</A></DL>
+      </DL>
+    </DL>`;
+    await user.upload(screen.getByLabelText("选择 Bookmark HTML 文件"), new File([html], "bookmarks.html", { type: "text/html" }));
+    const dialog = await screen.findByRole("dialog", { name: "导入检查" });
+    const counts = within(dialog).getByLabelText("导入内容统计");
+    expect(counts).toHaveTextContent("2 条有效书签");
+    expect(counts).toHaveTextContent("涉及 1 个文件夹（含上级）");
+    expect(counts).toHaveTextContent("不导入空文件夹");
+    await user.click(within(dialog).getByRole("button", { name: "导入 2 条书签" }));
+    expect(store.importBookmarks).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ title: "课程", folderPath: ["资料"] }),
+      expect.objectContaining({ title: "文献", folderPath: ["资料"] }),
+    ], "skip");
+  });
+
   it.each([1, 30, 31])("imports %i bookmarks locally without visiting sites or contacting AI by default", async (count) => {
     const user = userEvent.setup();
     const store = createStore({

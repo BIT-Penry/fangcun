@@ -518,6 +518,162 @@ describe("arXiv subscriptions", () => {
     expect(readCache(readTopics()).read).toEqual(["2512.00312v1"]);
   });
 
+  it("空日刊保留同一订阅的近期相关论文和解读，完整检索恢复后只展示精确命中", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 19, 15));
+      localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+      vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, displayName: "模型 A" } as AiServiceConfig);
+      const suggestion = entry(1, 1, "2512.00888").replace("Navigation &amp; Mapping", "UAV navigation");
+      vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(suggestion))
+        .mockResolvedValueOnce(explanation).mockResolvedValueOnce(daily()).mockResolvedValueOnce(feed(entry(1)));
+      const view = renderTracker();
+      await userEvent.click(await screen.findByText("UAV navigation"));
+      await userEvent.click(button("AI 解读"));
+      expect(await screen.findByText(explanation.takeaway)).toBeVisible();
+      view.unmount();
+
+      vi.setSystemTime(Date.now() + 86_400_000);
+      renderTracker();
+      expect(await screen.findByText("重试完整检索")).toBeVisible();
+      const cache = readCache(readTopics());
+      expect(cache.feeds.one.papers).toEqual([]);
+      expect(cache.feeds.one.related).toEqual(parsePapers(feed(suggestion)));
+      expect(cache.explanations["2512.00888v1"]).toEqual(explanation);
+      expect(screen.getByText(explanation.takeaway)).toBeVisible();
+      expect(cache.read).toEqual([]);
+      expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+      expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
+        "fetch_arxiv_papers", "fetch_arxiv_papers", "explain_paper", "fetch_arxiv_papers",
+      ]);
+
+      await userEvent.click(button("重试完整检索"));
+      expect(await screen.findByText(title)).toBeVisible();
+      expect(screen.queryByText("UAV navigation")).toBeNull();
+      expect(readCache(readTopics()).feeds.one.related).toBeUndefined();
+      expect(localStorage.getItem(UNREAD_KEY)).toBe("1");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("日刊相关论文排在缓存前，按编号保留最高版本并限制为五篇", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+    const previous = [1, 3, 1, 1, 1].map((version, i) => entry(version, 1 + i, "2612.0000" + i)
+      .replace("Navigation &amp; Mapping", "UAV navigation " + i));
+    const published = new Date().toISOString();
+    const latest = daily("New UAV navigation", "Other UAV navigation", "New drone navigation")
+      .replace(/Visual-navigation tasks\./g, "Planning tasks.").replace("2612.00002", "2612.00009")
+      .replace(/<published>[^<]+/g, "<published>" + published);
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(...previous)).mockResolvedValueOnce(latest);
+    renderTracker();
+    await screen.findByText(/5 篇相关论文/);
+    await userEvent.click(button("刷新论文"));
+    expect(await screen.findByText("重试完整检索")).toBeVisible();
+    expect(readCache(readTopics()).feeds.one.related?.map(p => p.id + "v" + p.version)).toEqual([
+      "2612.00000v2", "2612.00001v3", "2612.00009v2", "2612.00002v1", "2612.00003v1",
+    ]);
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+  });
+
+  it("缩短时间窗剔除过期相关论文，改变关键词后不再复用旧推荐", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+    const recent = entry(1).replace("Navigation &amp; Mapping", "UAV navigation");
+    const older = entry(1, 4, "2512.00888").replace("Navigation &amp; Mapping", "Drone navigation");
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(recent, older))
+      .mockResolvedValueOnce(daily()).mockResolvedValueOnce(daily());
+    renderTracker();
+    await screen.findByText(/2 篇相关论文/);
+    await userEvent.click(button("编辑订阅"));
+    await userEvent.click(button("3 天"));
+    await userEvent.click(button("保存并检索"));
+    expect(await screen.findByText("重试完整检索")).toBeVisible();
+    expect(readCache(readTopics()).feeds.one.related).toEqual(parsePapers(feed(recent)));
+    await userEvent.click(button("编辑订阅"));
+    fireEvent.change(screen.getByLabelText("英文关键词"), { target: { value: "robot" } });
+    await userEvent.click(button("保存并检索"));
+    expect(await screen.findByText("重试完整检索")).toBeVisible();
+    expect(readCache(readTopics()).feeds.one.related).toEqual([]);
+    expect(screen.queryByText("UAV navigation")).toBeNull();
+  });
+
+  it("完整检索先返回零条时保留解读，补查同一版本沿用，修订版不复用", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+    vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: true, displayName: "模型 A" } as AiServiceConfig);
+    let finish!: (value: string) => void;
+    const suggestion = entry(1).replace("Navigation &amp; Mapping", "UAV navigation");
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(suggestion)).mockResolvedValueOnce(explanation)
+      .mockResolvedValueOnce(feed()).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(suggestion.replace("00312v1", "00312v2")));
+    renderTracker();
+    await userEvent.click(await screen.findByText("UAV navigation"));
+    await userEvent.click(button("AI 解读"));
+    expect(await screen.findByText(explanation.takeaway)).toBeVisible();
+    await userEvent.click(button("刷新论文"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(5));
+    expect(screen.getByText(explanation.takeaway)).toBeVisible();
+    expect(readCache(readTopics()).explanations["2512.00312v1"]).toEqual(explanation);
+    await act(async () => finish(feed(suggestion)));
+    expect(screen.getByText(explanation.takeaway)).toBeVisible();
+    expect(readCache(readTopics()).explanations["2512.00312v1"]).toEqual(explanation);
+    await userEvent.click(button("刷新论文"));
+    expect(await screen.findByText("修订 v2")).toBeVisible();
+    expect(screen.queryByText(explanation.takeaway)).toBeNull();
+    expect(readCache(readTopics()).explanations).toEqual({});
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "explain_paper")).toHaveLength(1);
+    expect(localStorage.getItem(UNREAD_KEY)).toBe("0");
+  });
+
+  it("补查失败可重试，部分返回保留相关缓存，完整补查无结果才清空", async () => {
+    localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 7 }]));
+    const fresh = daily("Drone navigation").replace("Visual-navigation tasks.", "Planning tasks.");
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(entry(1)))
+      .mockResolvedValueOnce(feed()).mockRejectedValueOnce("arXiv 繁忙")
+      .mockResolvedValueOnce(feed()).mockResolvedValueOnce(fresh)
+      .mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed());
+    renderTracker();
+    await screen.findByText(title);
+    await userEvent.click(button("刷新论文"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("arXiv 繁忙");
+    expect(screen.getByText(title)).toBeVisible();
+    expect(invoke).toHaveBeenCalledTimes(4);
+    await userEvent.click(button("刷新论文"));
+    expect(await screen.findByText("Drone navigation")).toBeVisible();
+    expect(screen.getByText(title)).toBeVisible();
+    expect(invoke).toHaveBeenCalledTimes(6);
+    await userEvent.click(button("刷新论文"));
+    expect(await screen.findByText("近 7 天无相关论文")).toBeVisible();
+    expect(readCache(readTopics()).feeds.one.related).toEqual([]);
+    expect(invoke).toHaveBeenCalledTimes(8);
+  });
+
+  it("全部视图刷新后仅在打开相应订阅时补查，途中切换订阅不重复请求或串入结果", async () => {
+    const subs = [{ ...topic, id: "one", days: 7 }, { ...topic, id: "two", name: "机器人", days: 7, keywords: "robot" }];
+    localStorage.setItem(TOPICS_KEY, JSON.stringify(subs));
+    const suggestion = entry(1).replace("Navigation &amp; Mapping", "UAV navigation");
+    let finish!: (value: string) => void;
+    vi.mocked(invoke).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed(suggestion))
+      .mockResolvedValueOnce(feed()).mockResolvedValueOnce(feed())
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderTracker();
+    await screen.findByText("这段时间暂无匹配论文");
+    await userEvent.click(button("导航"));
+    await screen.findByText("UAV navigation");
+    await userEvent.click(button("全部"));
+    await userEvent.click(button("刷新论文"));
+    await waitFor(() => expect(button("刷新论文")).toBeEnabled());
+    expect(invoke).toHaveBeenCalledTimes(5);
+    expect(screen.queryByText("UAV navigation")).toBeNull();
+    await userEvent.click(button("导航"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(6));
+    expect(screen.getByText("UAV navigation")).toBeVisible();
+    await userEvent.click(button("机器人"));
+    await act(async () => finish(feed(suggestion)));
+    expect(screen.queryByText("UAV navigation")).toBeNull();
+    expect(readCache(readTopics()).feeds.two.related).toBeUndefined();
+    await userEvent.click(button("导航"));
+    expect(screen.getByText("UAV navigation")).toBeVisible();
+    expect(invoke).toHaveBeenCalledTimes(6);
+  });
+
   it("ranks title matches before newer abstract-only suggestions and caches the ranking", async () => {
     localStorage.setItem(TOPICS_KEY, JSON.stringify([{ ...topic, id: "one", days: 14 }]));
     const recent = entry(1).replace("Navigation &amp; Mapping", "Aerial tasks").replace("We study", "UAV");

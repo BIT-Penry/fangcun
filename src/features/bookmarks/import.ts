@@ -13,7 +13,7 @@ export function parseBookmarkHtml(html: string): BookmarkImportPreview {
   if (!root) throw new Error("没有找到浏览器书签列表，请选择 Bookmark HTML 文件");
 
   const bookmarks: ImportedBookmark[] = [];
-  const folderPaths: string[][] = [];
+  const occupiedPaths = new Set<string[]>();
   const seen = new Set<string>();
   let invalidCount = 0;
   let duplicateInFileCount = 0;
@@ -33,6 +33,7 @@ export function parseBookmarkHtml(html: string): BookmarkImportPreview {
         title: anchor.textContent?.trim() || new URL(normalizedUrl).hostname,
         folderPath: path,
       });
+      occupiedPaths.add(path);
     } catch {
       invalidCount += 1;
     }
@@ -48,7 +49,6 @@ export function parseBookmarkHtml(html: string): BookmarkImportPreview {
       if (entry.tagName === "DT") {
         const name = directChild(entry, "h3")?.textContent?.trim();
         pendingPath = name ? [...path, name] : path;
-        if (name) folderPaths.push(pendingPath);
         const anchor = directChild(entry, "a");
         if (anchor) addBookmark(anchor, path);
       }
@@ -66,5 +66,15 @@ export function parseBookmarkHtml(html: string): BookmarkImportPreview {
   };
 
   parseList(root, []);
-  return { bookmarks, folderPaths, invalidCount, duplicateInFileCount, existingCount: 0 };
+  // The importer creates only paths carried by valid links. Match its lowercase
+  // lookup per parent without treating separators inside names as path boundaries.
+  const folders = new Map<string, string[]>();
+  for (const path of occupiedPaths) {
+    const names = path.map(name => name.toLowerCase());
+    for (let depth = 1; depth <= path.length; depth++) {
+      const key = JSON.stringify(names.slice(0, depth));
+      if (!folders.has(key)) folders.set(key, path.slice(0, depth));
+    }
+  }
+  return { bookmarks, folderPaths: [...folders.values()], invalidCount, duplicateInFileCount, existingCount: 0 };
 }

@@ -49,6 +49,31 @@ describe("parseBookmarkHtml", () => {
     expect(preview.duplicateInFileCount).toBe(1);
   });
 
+  it("忽略空目录、只含无效链接和仅含文件内重复网址的路径", () => {
+    const preview = parseBookmarkHtml(`<DL>
+      <DT><H3>空目录</H3><DL><DT><H3>空子目录</H3><DL></DL></DL>
+      <DT><H3>资料</H3><DD>说明<DL><DT><A HREF="https://example.org/docs">课程</A></DL>
+      <DT><H3>无效</H3><DL><DT><A HREF="ftp://example.org">旧文件</A></DL>
+      <DT><H3>重复</H3><DL><DT><A HREF="https://example.org/docs#ref">副本</A></DL>
+    </DL>`);
+    expect(preview.folderPaths).toEqual([["资料"]]);
+    expect(preview.invalidCount).toBe(1);
+    expect(preview.duplicateInFileCount).toBe(1);
+  });
+
+  it("按完整路径合并同名文件夹，保留上级、不同父目录和名称中的分隔符", () => {
+    const preview = parseBookmarkHtml(`<DL>
+      <DT><H3>Docs</H3><DL><DT><H3>论文</H3><DL><DT><A HREF="https://example.org/a">甲</A></DL></DL>
+      <DT><H3> docs </H3><DL><DT><H3>论文</H3><DL><DT><A HREF="https://example.org/b">乙</A></DL></DL>
+      <DT><H3>参考</H3><DL><DT><H3>论文</H3><DL><DT><A HREF="https://example.org/c">丙</A></DL></DL>
+      <DT><H3>Docs/论文</H3><DL><DT><A HREF="https://example.org/d">丁</A></DL>
+    </DL>`);
+    expect(preview.folderPaths).toEqual([["Docs"], ["Docs", "论文"], ["参考"], ["参考", "论文"], ["Docs/论文"]]);
+    expect(preview.bookmarks.map(item => item.folderPath)).toEqual([
+      ["Docs", "论文"], ["docs", "论文"], ["参考", "论文"], ["Docs/论文"],
+    ]);
+  });
+
   it.each([
     ["<H3></H3>", []],
     ["<H3>  </H3><DD>说明", []],

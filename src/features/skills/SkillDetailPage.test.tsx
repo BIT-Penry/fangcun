@@ -193,8 +193,11 @@ describe("SkillDetailPage reader", () => {
     expect(generateSkillTags).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "AI 推荐标签" }));
     expect(tags).toHaveValue("科研,写作，校正");
+    expect(screen.getByRole("region", { name: "标签建议" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "追加标签 论文" }));
+    expect(screen.getByRole("button", { name: "追加标签 阅读" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "关闭建议" }));
+    expect(tags).toHaveFocus();
     expect(tags).toHaveValue("科研, 写作, 校正, 论文");
     expect(store.updateSkill).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "保存更改" }));
@@ -231,10 +234,12 @@ describe("SkillDetailPage reader", () => {
     expect(screen.getByText("AI 给出的简介")).toBeInTheDocument();
     expect(field).toHaveValue(skill.description);
     await user.click(screen.getByRole("button", { name: "保留原简介" }));
+    expect(field).toHaveFocus();
     expect(screen.queryByText("AI 给出的简介")).toBeNull();
     expect(field).toHaveValue(skill.description);
     await user.click(generate);
     await user.click(screen.getByRole("button", { name: "应用简介" }));
+    expect(field).toHaveFocus();
     expect(field).toHaveValue("AI 给出的简介");
     expect(store.updateSkill).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "保存更改" }));
@@ -286,7 +291,32 @@ describe("SkillDetailPage reader", () => {
     await user.click(screen.getByRole("button", { name: "AI 校正格式" }));
     expect(formatSkillContent).toHaveBeenCalledWith(skill.content, recipient);
     expect(await screen.findByRole("region", { name: "格式校正预览" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "格式校正预览" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "查看校正建议" }));
+    expect(formatSkillContent).toHaveBeenCalledTimes(1);
+    expect(confirmSkillAi).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "应用校正" }));
+    expect(screen.getByDisplayValue("新格式")).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("已应用格式校正，请保存更改");
     expect(store.updateSkill).not.toHaveBeenCalled();
+  });
+
+  it("阅读其他字段时结果不抢焦点，查看已有建议不再请求服务", async () => {
+    vi.clearAllMocks();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    vi.mocked(generateSkillDescription).mockReturnValueOnce(pending.then(() => ({ description: "建议文案" })));
+    setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "编辑 Skill" }));
+    await user.click(screen.getByRole("button", { name: "AI 生成简介" }));
+    const name = screen.getByLabelText("名称");
+    name.focus();
+    await act(async () => { finish(); await pending; });
+    expect(name).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "查看简介建议" }));
+    expect(screen.getByRole("region", { name: "简介建议" })).toHaveFocus();
+    expect(generateSkillDescription).toHaveBeenCalledOnce();
   });
 
   it("drops pending suggestions when the user types a description or tag", async () => {

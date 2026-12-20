@@ -1587,7 +1587,8 @@ export function BookmarksPage() {
             <div className="import-preview">
               <div className="import-overview" aria-label="导入内容统计">
                 <span><strong>{importPreview.bookmarks.length}</strong> 条有效书签</span>
-                <span><strong>{importPreview.folderPaths.length}</strong> 个文件夹</span>
+                <span>涉及 <strong>{importPreview.folderPaths.length}</strong> 个文件夹（含上级）</span>
+                <span>不导入空文件夹</span>
               </div>
               <div className="import-checks" aria-label="自动处理结果">
                 <div className="import-check-row">

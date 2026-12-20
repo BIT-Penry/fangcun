@@ -10,7 +10,7 @@ import { useBookmarksStore } from "../bookmarks/BookmarksContext";
 import { DuplicateBookmarkError } from "../bookmarks/BookmarksRepository";
 import type { HomeStore } from "../home/HomeRepository";
 import { compactCache, readCache, readTopics, TOPICS_KEY, writeCache } from "./paperStorage";
-import { buildQuery, explainPaper, fetchPapers, latestPapers, paperKey, paperUrl, rankRelated, relatedKeywords, type Explanation, type Paper, type Subscription } from "./papers";
+import { buildQuery, explainPaper, fetchPapers, latestPapers, mergeRelated, paperKey, paperUrl, rankRelated, relatedKeywords, type Explanation, type Paper, type Subscription } from "./papers";
 import { TopicEditor } from "./TopicEditor";
 import "./papers.css";
 
@@ -104,7 +104,7 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
   const attempted = useRef(new WeakSet());
   useEffect(() => {
     if (!shown || editing || refreshing || !selected || !feed || feed.date !== localDateKey()
-      || feed.partial || feed.papers.length || feed.related || failures[selected.id]
+      || feed.partial || feed.papers.length || (feed.related && !feed.retryAt) || failures[selected.id]
       || relatedKeywords(selected.keywords) === selected.keywords || attempted.current.has(feed)) return;
     attempted.current.add(feed);
     void findRelated(selected);
@@ -120,9 +120,13 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
         setError("仅查到最新一期，未找到相关论文");
         return;
       }
-      setCache((current) => ({ ...current, feeds: {
-        ...current.feeds, [topic.id]: { ...current.feeds[topic.id], related, relatedPartial: result.partial },
-      } }));
+      setCache((current) => {
+        const previous = current.feeds[topic.id];
+        const suggestions = result.partial ? mergeRelated(topic, related, previous.related ?? []) : related;
+        return compactCache({ ...current, feeds: {
+          ...current.feeds, [topic.id]: { ...previous, related: suggestions, relatedPartial: result.partial, retryAt: undefined },
+        } });
+      });
     } catch (cause) {
       setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "相关论文检索失败");
     } finally { setRefreshing(""); }
@@ -134,10 +138,18 @@ function PaperLibrary({ initial, shown, repository, onSaved, onUnreadChange }: T
       if (!mounted.current) return;
       setRefreshing(topic.id);
       try {
-        const results = await fetchPapers(topic, reset ? [] : cache.feeds[topic.id]?.papers);
+        const previous = reset ? undefined : cache.feeds[topic.id];
+        const results = await fetchPapers(topic, previous?.papers);
+        // An empty exact search says nothing about the broader query. Keep its
+        // cache until refreshed, and only run that query on the selected topic.
+        if (!results.papers.length && previous?.related?.length) {
+          const related = mergeRelated(topic, results.related ?? [], previous.related);
+          if (related.length) results.related = related;
+        }
+        const retryAt = results.partial ? Date.now() + 15 * 60_000 : results.related?.length ? Date.now() : undefined;
         setCache((current) => compactCache({
           ...current, feeds: { ...current.feeds, [topic.id]: {
-            date: localDateKey(), ...results, retryAt: results.partial ? Date.now() + 15 * 60_000 : undefined,
+            date: localDateKey(), ...results, retryAt,
           } },
         }));
         setFailures((current) => ({ ...current, [topic.id]: "" }));

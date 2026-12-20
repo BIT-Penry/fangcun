@@ -104,13 +104,17 @@ export function parsePapers(xml: string): Paper[] {
   return parseFeed(xml).papers;
 }
 
-export function latestPapers(papers: Paper[]) {
+function newestVersions(papers: Paper[]) {
   const byId = new Map<string, Paper>();
   for (const paper of papers) {
     const existing = byId.get(paper.id);
     if (!existing || existing.version < paper.version) byId.set(paper.id, paper);
   }
-  return [...byId.values()].sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  return [...byId.values()];
+}
+
+export function latestPapers(papers: Paper[]) {
+  return newestVersions(papers).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
 }
 
 // Keep every keyword group, but allow shorter phrases in suggestions only.
@@ -119,6 +123,14 @@ export function relatedKeywords(keywords: string) {
 }
 
 const normalize = (text: string) => " " + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
+
+const relatedLimit = 5;
+
+export function mergeRelated(topic: Subscription, fresh: Paper[], cached: Paper[]) {
+  const since = Date.now() - topic.days * 86_400_000;
+  const recent = cached.filter((paper) => Date.parse(paper.updated) >= since);
+  return newestVersions([...fresh, ...recent]).slice(0, relatedLimit);
+}
 
 export function rankRelated(papers: Paper[], topic: Subscription) {
   const groups = topic.keywords.split("\n").map(splitList).filter((group) => group.length);
@@ -133,7 +145,7 @@ export function rankRelated(papers: Paper[], topic: Subscription) {
         : summary.includes(exact) ? 2 : summary.includes(shorter) ? 1 : 0;
     })), 0);
     return { paper, score };
-  }).sort((a, b) => b.score - a.score).slice(0, 5).map(({ paper }) => paper);
+  }).sort((a, b) => b.score - a.score).slice(0, relatedLimit).map(({ paper }) => paper);
 }
 
 // Daily category feeds have no keyword search. Keep OR within a line and AND between lines.
