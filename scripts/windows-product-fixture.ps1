@@ -23,12 +23,53 @@ function Get-FangcunEditor([string]$label) {
 
 function Assert-FangcunText([string]$label, [string]$expected) {
     $field = Get-FangcunEditor $label
+    $actual = ''
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
-        $actual = $field.GetCurrentPattern([ValuePattern]::Pattern).Current.Value
+        $raw = $field.GetCurrentPattern([ValuePattern]::Pattern).Current.Value
+        $actual = if ($null -eq $raw) { '' } else { $raw }
         if (($actual -replace "`r", '') -ceq $expected) { return }
         Start-Sleep -Milliseconds 100
     }
-    throw "Unexpected field value: $label"
+    throw "Unexpected field value: $label (actualLength=$($actual.Length), focused=$($field.Current.HasKeyboardFocus))"
+}
+
+function Focus-FangcunEditor([string]$label) {
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        if ($app.HasExited) { throw "Preview exited while focusing editor: $label" }
+        [uint32]$winPid = 0
+        $null = [PreviewWindow]::GetWindowThreadProcessId($handle, [ref]$winPid)
+        if ($winPid -ne $app.Id -or [PreviewWindow]::GetForegroundWindow() -ne $handle) {
+            throw "Preview window lost foreground before focusing: $label"
+        }
+        $editor = Get-FangcunEditor $label
+        if ($editor.Current.HasKeyboardFocus) { return $editor }
+        try { $editor.SetFocus() } catch {}
+        Start-Sleep -Milliseconds 120
+        if ($editor.Current.HasKeyboardFocus) { return $editor }
+        # WebView2 may ignore UIA SetFocus right after route mount; click inside the verified editor box.
+        if ($attempt -ge 2) {
+            $rect = $editor.Current.BoundingRectangle
+            if (!$editor.Current.IsOffscreen -and $rect.Width -gt 4 -and $rect.Height -gt 4) {
+                $point = [Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
+                if ($window.Current.BoundingRectangle.Contains($point.X, $point.Y) -and
+                    [PreviewWindow]::GetForegroundWindow() -eq $handle) {
+                    [Windows.Forms.Cursor]::Position = $point
+                    Start-Sleep -Milliseconds 60
+                    [PreviewWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+                    try {
+                        Start-Sleep -Milliseconds 80
+                    } finally {
+                        [PreviewWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                    }
+                    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(2, 2)
+                    Start-Sleep -Milliseconds 120
+                    if ($editor.Current.HasKeyboardFocus) { return $editor }
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Editor did not acquire keyboard focus: $label"
 }
 
 function Set-FangcunText([string]$label, [string]$text) {
@@ -551,10 +592,12 @@ function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureN
 
 # Exercise the editing handoff with synthetic text. No external OCR or screenshot permission.
 Invoke-FangcunControl '打开文字识别'
-$editor = Get-FangcunEditor '校对文字'
-$editor.SetFocus()
-if ([PreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'OCR editor did not receive focus' }
+$editor = Focus-FangcunEditor '校对文字'
 [Windows.Forms.Clipboard]::SetText("方寸`r`n校对")
+if ([Windows.Forms.Clipboard]::GetText() -cne "方寸`r`n校对") { throw 'Synthetic OCR clipboard text was not set' }
+if ([PreviewWindow]::GetForegroundWindow() -ne $handle -or !$editor.Current.HasKeyboardFocus) {
+    $editor = Focus-FangcunEditor '校对文字'
+}
 [Windows.Forms.SendKeys]::SendWait('^v')
 Assert-FangcunText '校对文字' "方寸`n校对"
 Invoke-FangcunControl '合并断行'
