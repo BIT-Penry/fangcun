@@ -235,3 +235,40 @@ Invoke-FangcunControl '取消'
 Invoke-FangcunControl '工具箱'
 $null = Wait-FangcunControl '搜索工具'
 Write-Host 'Native bookmark save, cancel deletion, relaunch and persisted URL/title passed'
+
+# Exercise the native picker without handing an image to another process.
+Invoke-FangcunControl '打开文字识别'
+Set-FangcunText '校对文字' '保留校对稿'
+$clipboardBeforePicker = [PreviewWindow]::GetClipboardSequenceNumber()
+Invoke-FangcunControl '选择图片识别'
+$picker = [IntPtr]::Zero
+for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    Start-Sleep -Milliseconds 200
+    $candidate = [PreviewWindow]::GetForegroundWindow()
+    if ((Test-FangcunPromptOwner $candidate $handle) -and
+        [FangcunTaskDialog]::Caption($candidate) -ceq '选择本机图片，用 PowerToys 识别文字') {
+        $picker = $candidate
+        break
+    }
+}
+if ($picker -eq [IntPtr]::Zero) { throw 'Missing app-owned PowerToys image picker' }
+$dialog = [AutomationElement]::FromHandle($picker)
+$cancelId = [PropertyCondition]::new([AutomationElement]::AutomationIdProperty, '2')
+$cancel = $dialog.FindFirst([TreeScope]::Descendants, $cancelId)
+if (!$cancel -or $cancel.Current.ControlType.Id -ne [ControlType]::Button.Id -or
+    $cancel.Current.ProcessId -ne $app.Id -or [PreviewWindow]::GetForegroundWindow() -ne $picker) {
+    throw 'No verified file picker cancel button'
+}
+$cancel.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+for ($attempt = 0; $attempt -lt 50 -and [PreviewWindow]::GetForegroundWindow() -ne $handle; $attempt++) {
+    Start-Sleep -Milliseconds 150
+}
+if ([PreviewWindow]::IsWindowVisible($picker) -or [PreviewWindow]::GetForegroundWindow() -ne $handle -or
+    [PreviewWindow]::GetClipboardSequenceNumber() -ne $clipboardBeforePicker) { throw 'File picker cancellation failed' }
+Assert-FangcunText '校对文字' '保留校对稿'
+Save-FangcunWindow '17-ocr-picker-cancel'
+Invoke-FangcunControl '复制文字'
+$null = Wait-FangcunControl '已复制'
+Invoke-FangcunControl '返回工具箱'
+$null = Wait-FangcunControl '搜索工具'
+Write-Host 'Image picker cancellation preserved draft and clipboard. No OCR engine was run.'

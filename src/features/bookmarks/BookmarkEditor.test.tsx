@@ -139,6 +139,42 @@ const savedBookmark = {
 };
 
 describe("bookmark source refresh", () => {
+  it("旧书签图标仅在本次编辑显式加载，失败可以重试，保存后保留地址", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const edit = () => render(<BookmarkEditor {...baseProps} bookmark={savedBookmark} onSave={onSave} />);
+    const first = edit();
+    expect(screen.queryByRole("img")).toBeNull();
+    const load = screen.getByRole("button", { name: "加载网站图标" });
+    expect(load).toHaveAccessibleDescription(/example\.com/);
+    await user.click(load);
+    const image = screen.getByRole("img", { name: "网站图标" });
+    expect(image).toHaveAttribute("src", savedBookmark.faviconUrl);
+    expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+    fireEvent.error(image);
+    expect(screen.queryByRole("img")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /重试/ }));
+    fireEvent.load(screen.getByRole("img", { name: "网站图标" }));
+    await user.type(screen.getByLabelText("标题"), "（修订）");
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ faviconUrl: savedBookmark.faviconUrl }));
+    first.unmount();
+    edit();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("撤销网址修改后，原图标地址随书签保留且不会加载", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<BookmarkEditor {...baseProps} bookmark={savedBookmark} onSave={onSave} />);
+    const url = screen.getByLabelText("网页地址");
+    fireEvent.change(url, { target: { value: "https://elsewhere.example/" } });
+    expect(screen.queryByRole("button", { name: "加载网站图标" })).toBeNull();
+    fireEvent.change(url, { target: { value: savedBookmark.url } });
+    expect(screen.queryByRole("img")).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "保存书签" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ faviconUrl: savedBookmark.faviconUrl }));
+  });
+
   it("previews on opening, preserves local values until applied and saves the same categories", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(undefined);
@@ -146,6 +182,8 @@ describe("bookmark source refresh", () => {
       faviconUrl: "https://example.com/new.png", warning: null, aiEnhanced: false });
     render(<BookmarkEditor {...baseProps} bookmark={savedBookmark} refreshOnOpen metadataLoader={metadataLoader} onSave={onSave} />);
     expect(await screen.findByText("来源标题")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByRole("button", { name: "加载网站图标" })).toHaveAccessibleDescription(/example\.com/);
     expect(metadataLoader).toHaveBeenCalledTimes(1);
     expect(screen.getByDisplayValue("我的标题")).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();

@@ -218,6 +218,37 @@ describe("PromptsPage", () => {
     expect(store.updatePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id, expect.objectContaining({ content: "取消删除后继续保存" }));
   });
 
+  it.each([true, false])("确认删除后冻结全部输入和导航，删除成功为 %s", async success => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const store = createStore({ deletePrompt: vi.fn(async () => {
+      await pending;
+      if (!success) throw new Error("database busy");
+    }) });
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "删除提示词" })); });
+    const dialog = screen.getByRole("dialog");
+    expect(store.deletePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id);
+    expect(dialog).toHaveAttribute("data-save-pending", "true");
+    expect(dialog).toHaveTextContent("删除中");
+    for (const control of dialog.querySelectorAll("input,textarea,button")) expect(control).toBeDisabled();
+    expect(await allowDraftNavigation()).toBe(false);
+    await act(async () => finish());
+    if (success) {
+      expect(dialog).not.toBeInTheDocument();
+    } else {
+      expect(dialog).toHaveTextContent("删除失败");
+      expect(dialog).not.toHaveAttribute("data-save-pending");
+      expect(body).toBeEnabled();
+      expect(body).toHaveValue(prompt.content);
+      fireEvent.change(body, { target: { value: "失败后恢复编辑" } });
+      await act(async () => { fireEvent(window, new Event("blur")); });
+      expect(store.updatePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id, expect.objectContaining({ content: "失败后恢复编辑" }));
+    }
+  });
+
   it("does not flush an unmounted draft or leave an autosave timer behind", async () => {
     const store = createStore();
     const page = renderPage(store, "/prompts?open=prompt-1");

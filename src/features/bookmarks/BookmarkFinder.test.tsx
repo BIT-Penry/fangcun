@@ -21,6 +21,16 @@ it("从用途找英文书签，限制候选数量并排除无关条目", () => {
   expect(shortlist(Array(20).fill(items[0]), new Map(), ["帮我找配色网站"])).toHaveLength(12);
 });
 
+it("本地候选不加载远程图标", async () => {
+  const user = userEvent.setup();
+  const { container } = render(<BookmarkFinder items={items.map(item => ({
+    ...item, faviconUrl: "https://icons.example/site.ico",
+  }))} initial="配色" folders={new Map()} onOpen={vi.fn()} />);
+  await user.click(screen.getByText("找书签"));
+  expect(await screen.findByText("ColorKit")).toBeVisible();
+  expect(container.querySelector("img")).toBeNull();
+});
+
 it("确认前只在本地筛选，排除项和网址路径不发送，结果按本地书签打开", async () => {
   const user = userEvent.setup();
   const open = vi.fn();

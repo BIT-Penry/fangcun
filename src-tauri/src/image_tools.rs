@@ -3,6 +3,31 @@ use tauri::ipc::{InvokeBody, Request};
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_QR_BYTES: usize = 2048;
 
+#[cfg(any(windows, test))]
+mod windows_ocr;
+
+#[cfg(any(windows, test))]
+fn can_pick_ocr_image(label: &str, body: &InvokeBody) -> bool {
+    label == "main"
+        && matches!(body, InvokeBody::Json(value)
+            if value.is_null() || value.as_object().is_some_and(|map| map.is_empty()))
+}
+
+// The webview can request a picker, but it cannot supply a path or CLI options.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pick_powertoys_ocr(
+    window: tauri::WebviewWindow,
+    request: Request<'_>,
+) -> Result<Option<String>, String> {
+    if !can_pick_ocr_image(window.label(), request.body()) {
+        return Err("请从方寸主窗口选择本机图片".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || windows_ocr::pick(&window))
+        .await
+        .map_err(|_| "本机文字识别中断，请重试或粘贴文字校对")?
+}
+
 #[tauri::command]
 pub async fn recognize_text(request: Request<'_>) -> Result<String, String> {
     read_image(request, false).await
@@ -99,6 +124,24 @@ mod native {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_ocr_only_opens_a_picker_from_main_without_supplied_paths_or_actions() {
+        use super::{can_pick_ocr_image, InvokeBody};
+        use serde_json::json;
+
+        let empty = InvokeBody::Json(json!({}));
+        assert!(can_pick_ocr_image("main", &empty));
+        assert!(!can_pick_ocr_image("translation", &empty));
+        assert!(!can_pick_ocr_image("main", &InvokeBody::Raw(vec![])));
+        for data in [
+            json!({"path": "photo.jpg"}),
+            json!({"action": "paste-with-ai"}),
+            json!("image"),
+        ] {
+            assert!(!can_pick_ocr_image("main", &InvokeBody::Json(data)));
+        }
+    }
+
     #[tokio::test]
     async fn qr_input_limit_is_in_utf8_bytes() {
         assert!(super::generate_qr_code(" \n".into()).await.is_err());

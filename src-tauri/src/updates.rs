@@ -17,6 +17,8 @@ pub struct Pending {
 pub struct Release {
     version: String,
     notes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retained: Option<download::Retained>,
 }
 
 fn main_only(window: &WebviewWindow) -> Result<(), String> {
@@ -102,8 +104,13 @@ pub async fn check_release(
         &update.version,
         update.download_url.as_str(),
     )?;
+    let (download, retained) = slot
+        .take()
+        .map(|(old, download)| download.for_release((&old).into(), (&update).into()))
+        .unwrap_or_default();
     let release = Release {
         version: update.version.clone(),
+        retained,
         notes: update
             .body
             .as_deref()
@@ -112,12 +119,6 @@ pub async fn check_release(
             .take(1500)
             .collect(),
     };
-    // Preserve a partial transfer only for the exact same signed release.
-    let download = slot
-        .take()
-        .filter(|(old, _)| old.version == update.version && old.signature == update.signature)
-        .map(|(_, download)| download)
-        .unwrap_or_default();
     *slot = Some((update, download));
     Ok(Some(release))
 }

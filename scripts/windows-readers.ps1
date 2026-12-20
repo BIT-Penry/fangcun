@@ -110,13 +110,19 @@ function Test-Reader([string]$name, [string]$exe, [string]$file) {
         if ($name -eq 'sumatra') {
             $arguments = @('"' + $file + '"')
         } else {
-            $arguments = @('--no-first-run','--no-default-browser-check','--start-maximized',
+            $arguments = @('--no-first-run','--no-default-browser-check','--start-maximized','--new-window',
                 "--user-data-dir=$env:RUNNER_TEMP\profile-$name",([uri]$file).AbsoluteUri)
         }
         $process = Start-Process -FilePath $item.FullName -ArgumentList $arguments -PassThru
         $reader = $null
-        for ($i = 0; $i -lt 50; $i++) {
+        for ($i = 0; $i -lt 100; $i++) {
             Start-Sleep -Milliseconds 300
+            if ($i -eq 50 -and $name -ne 'sumatra') {
+                # The first start of a fresh browser profile may not open the
+                # requested page. Retry only this local fixture, in that profile.
+                Write-Host "READER $name waiting for the sample title, reopening the local page"
+                $null = Start-Process -FilePath $item.FullName -ArgumentList $arguments -PassThru
+            }
             if ($name -eq 'sumatra') {
                 # The portable viewer can show only its app name in the window title.
                 $process.Refresh()

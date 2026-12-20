@@ -52,7 +52,8 @@ export function PromptsPage() {
   const [preview, setPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error" | "delete-error">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error" | "deleting" | "delete-error">("idle");
+  const deleting = saveStatus === "deleting";
   const [formatStatus, setFormatStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [formatPreview, setFormatPreview] = useState<string | null>(null);
   const [formatMessage, setFormatMessage] = useState("");
@@ -64,7 +65,7 @@ export function PromptsPage() {
   const opener = useRef<Element | null>(null);
   const editorOpen = draft !== null;
   const emptyContent = !draft?.content.trim();
-  const missingContent = dirty && emptyContent;
+  const missingContent = dirty && emptyContent && !deleting;
   const revision = useRef(0);
   const latestDraft = useRef<PromptDraft | null>(null);
   const latestTagsText = useRef("");
@@ -138,7 +139,7 @@ export function PromptsPage() {
   }, [clearPromptRoute, resetFormatState]);
 
   const selectPrompt = useCallback((prompt: Prompt) => {
-    if (dirtyRef.current || savingRef.current) return;
+    if (dirtyRef.current || savingRef.current || pausedRef.current) return;
     if (!latestDraft.current) opener.current = document.activeElement;
     setCreatedId("");
     setPreview(false);
@@ -419,6 +420,7 @@ export function PromptsPage() {
     const id = draft?.id;
     if (!id) return;
     await confirmEdit(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`, async () => {
+      setSaveStatus("deleting");
       try {
         await repository.deletePrompt(id);
         dismissEditor();
@@ -575,17 +577,19 @@ export function PromptsPage() {
       {draft && (
         <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
           <section ref={editor} role="dialog" aria-modal="true" data-autosave="true" data-unsaved={dirty || saving || paused || undefined}
+            data-save-pending={deleting || undefined}
             onCompositionStartCapture={() => pauseSaving(true)} onCompositionEndCapture={() => pauseSaving(false)}
             aria-labelledby="prompt-editor-title" className="bookmark-editor prompt-editor-dialog">
             <header className="bookmark-editor-header">
               <div><h2 id="prompt-editor-title">{draft.id ? "编辑提示词" : "新建提示词"}</h2></div>
-              <button type="button" className="icon-button" onClick={closeEditor} disabled={saving} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
+              <button type="button" className="icon-button" onClick={closeEditor} disabled={saving || deleting} aria-label="关闭"><X aria-hidden="true" size={18} /></button>
             </header>
-            <div className="prompt-editor-form">
+            <fieldset className="prompt-editor-form" disabled={deleting}>
               <div className="prompt-editor-topbar">
                 <span role="status" className={`save-status ${missingContent ? "error" : saveStatus}`}>
                   {missingContent && <span id="prompt-content-error">正文为空，暂未保存</span>}
                   {saveStatus === "saving" && "保存中…"}
+                  {deleting && "删除中…"}
                   {saveStatus === "saved" && <><Check aria-hidden="true" size={13} />已保存</>}
                   {saveStatus === "delete-error" && "删除失败，请重试"}
                   {saveStatus === "error" && <>保存失败，已保留当前内容
@@ -681,7 +685,7 @@ export function PromptsPage() {
                 <textarea rows={2} value={draft.notes}
                   onChange={(event) => changeDraft({ notes: event.target.value })} />
               </label>
-            </div>
+            </fieldset>
           </section>
         </div>
       )}

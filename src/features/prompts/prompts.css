@@ -1,4 +1,6 @@
 .prompts-page .prompt-catalog { margin-top: 0; }
+.prompt-library-toolbar .filter-field { min-width: 136px; }
+.prompt-editor-dialog .prompt-editor-form { min-width: 0; border: 0; margin: 0; }
 .prompt-content-toolbar #prompt-format-scope { margin-inline-start: auto; font-size: 13px; font-weight: 400; }
 .prompts-page .prompt-group { min-width: 0; }
 .prompts-page .prompt-group > header span,

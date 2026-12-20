@@ -60,6 +60,18 @@
 }
 .picture-reader textarea::placeholder { color: var(--text-muted); opacity: 1; font-size: 14px; }
 .picture-desk.windows-text-review { grid-template-columns: minmax(0, 1fr); }
+.windows-local-ocr {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 18px; align-items: center;
+  padding-bottom: 14px; border-bottom: 1px solid var(--border);
+}
+.windows-local-ocr h2 { margin-bottom: 5px; }
+.windows-local-ocr [role="alert"] { grid-column: 1 / -1; }
+@media (max-height: 690px) {
+  .windows-text-review .picture-reader { padding-block: 14px; gap: 12px; }
+  .windows-text-review textarea { min-height: 128px; }
+  .windows-text-review footer { padding-top: 9px; min-height: 44px; }
+  .windows-local-ocr { padding-bottom: 10px; }
+}
 .windows-text-guide { display: grid; gap: 7px; }
 .windows-text-guide kbd {
   display: inline-block; font: 600 14px/1.5 var(--font-ui); white-space: nowrap;

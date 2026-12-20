@@ -19,7 +19,11 @@ interface Transfer {
   message: string | null;
 }
 
-interface Release { version: string; notes: string }
+interface Release {
+  version: string;
+  notes: string;
+  retained?: Pick<Transfer, "downloaded" | "total">;
+}
 interface State {
   release?: Release;
   busy?: "check" | "download" | "install";
@@ -58,8 +62,14 @@ async function run(action: "check" | "download" | "install", automatic = false) 
     if (action === "check") {
       const next = await invoke<Release | null>("check_release");
       preference("last", String(Date.now()));
-      update({ checked: true, release: next ?? undefined, notify: automatic && !!next });
-      if (next && preference("download") === "true") await run("download", automatic);
+      // A version can be republished. Only the backend can confirm that the
+      // signed archive still matches the bytes in memory.
+      const previous = state.progress;
+      const progress = next?.retained && previous?.version === next.version &&
+        (previous.phase === "paused" || (previous.phase === "failed" && next.retained.downloaded > 0))
+        ? { ...previous, ...next.retained } : undefined;
+      update({ checked: true, release: next ?? undefined, progress, notify: automatic && !!next });
+      if (next && !progress && preference("download") === "true") await run("download", automatic);
     } else if (release) {
       if (action === "download" && "__TAURI_INTERNALS__" in window) {
         // Subscribe before starting the transfer. The user can leave About and return mid-download.
@@ -81,7 +91,7 @@ async function run(action: "check" | "download" | "install", automatic = false) 
     const paused = message === "下载已暂停";
     const progress = state.progress;
     update({ ...state, busy: undefined, pausing: false, error: paused ? undefined : message,
-      progress: action === "download" && progress ? { ...progress, phase: paused ? "paused" : "failed" } : undefined,
+      progress: action === "download" && progress ? { ...progress, phase: paused ? "paused" : "failed" } : progress,
       notify: action === "download" && !paused });
   } finally {
     off?.();

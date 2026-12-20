@@ -298,14 +298,40 @@ function Reader({ qr = false }: { qr?: boolean }) {
   );
 }
 
-// The NSIS build has no MSIX package identity. Keep the handoff explicit:
-// Windows extracts the text, and Fangcun only receives what the user pastes.
+// PowerToys only receives a path selected in the native picker. Pasting a
+// picture or focusing the editor must never start an external application.
 function WindowsTextReview() {
   const field = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
   const [copied, setCopied] = useState("");
   const [original, setOriginal] = useState("");
   const [notice, setNotice] = useState("");
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState("");
+
+  const pickImage = async () => {
+    if (reading) return;
+    setReading(true);
+    setReadError("");
+    setNotice("");
+    try {
+      const result = await invoke<string | null>("pick_powertoys_ocr");
+      if (result === null) return;
+      const passage = result.replace(/\r\n?/g, "\n").trimEnd();
+      if (!passage) {
+        setReadError("未识别到文字，请换一张更清晰的图片，或直接粘贴文字。");
+        return;
+      }
+      // Keep edits made while the engine was running, even after a retry.
+      setText(current => current + (current && !current.endsWith("\n") ? "\n" : "") + passage);
+      setOriginal("");
+      setNotice("识别完成，文字已追加到末尾");
+    } catch (error) {
+      setReadError(typeof error === "string" && error ? error : "无法识别图片，请重试或直接粘贴文字。");
+    } finally {
+      setReading(false);
+    }
+  };
 
   const toggleLines = () => {
     setNotice("");
@@ -320,7 +346,7 @@ function WindowsTextReview() {
     setText(merged);
   };
 
-  return <ToolPage id="ocr" note="Windows 版未内置 OCR，可在这里校对和整理提取的文字。">
+  return <ToolPage id="ocr" note="Windows 版未内置 OCR，可粘贴文字或用 PowerToys 识别图片。">
     <div className="picture-desk windows-text-review">
       <section className="picture-reader" onPaste={event => {
         if (event.defaultPrevented) return;
@@ -338,6 +364,18 @@ function WindowsTextReview() {
         setNotice("");
         field.current?.focus();
       }}>
+        <div className="windows-local-ocr">
+          <div>
+            <h2>从图片提取文字</h2>
+            <p id="windows-ocr-scope">所选图片由本机 PowerToys 识别，文字追加到末尾。诊断信息由 PowerToys 管理。</p>
+            <small>需安装 PowerToys 0.102 或更高版本 · PNG、JPEG · 最大 16 MB</small>
+          </div>
+          <button type="button" className="button-secondary" aria-describedby="windows-ocr-scope"
+            disabled={reading} onClick={() => void pickImage()}>
+            <ImagePlus size={16} aria-hidden="true" />{reading ? "等待识别…" : "选择图片识别"}
+          </button>
+          {readError && <p role="alert">{readError}</p>}
+        </div>
         <div className="windows-text-guide">
           <h2>用 Windows 11 截图工具取字</h2>
           <p>新版可按 <kbd>Win + Shift + T</kbd> 框选并复制所需文字，回到方寸按 <kbd>Ctrl + V</kbd> 粘贴。</p>

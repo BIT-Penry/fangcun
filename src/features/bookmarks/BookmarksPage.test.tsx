@@ -76,6 +76,22 @@ describe("BookmarksPage", () => {
     sessionStorage.setItem("fangcun:bookmarks:density", JSON.stringify("cards"));
   });
 
+  it("卡片、置顶、列表和文件夹均不自动访问旧图标地址", async () => {
+    const user = userEvent.setup();
+    const { container } = renderPage(createStore({
+      listBookmarks: async () => [{ ...savedBookmark, pinnedAt: savedBookmark.createdAt }],
+    }));
+    await screen.findByRole("heading", { name: savedBookmark.title });
+    expect(screen.getByRole("region", { name: "常用置顶" })).toBeVisible();
+    expect(container.querySelector("img")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "切换到列表视图" }));
+    expect(container.querySelector("img")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+    await user.click(screen.getByRole("button", { name: "查看文件夹 研究资料" }));
+    expect(screen.getByRole("button", { name: "打开书签 PyTorch 文档" })).toBeVisible();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("shows only unfiled items from home and retains card and row actions", async () => {
     sessionStorage.removeItem("fangcun:bookmarks:density");
     const user = userEvent.setup();

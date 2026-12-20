@@ -35,6 +35,35 @@ fn archive(url: &Url) -> Archive<'_> {
     }
 }
 
+#[test]
+fn recheck_retains_bytes_only_for_the_same_signed_release() {
+    let url = archive_url("1.2.3").parse().unwrap();
+    let (download, retained) = partial().for_release(archive(&url), archive(&url));
+    assert_eq!(download.bytes, b"abc");
+    assert_eq!(download.etag, partial().etag);
+    assert_eq!(
+        serde_json::to_value(retained).unwrap(),
+        serde_json::json!({"downloaded": 3, "total": 6})
+    );
+    let (_, connecting) = Download::default().for_release(archive(&url), archive(&url));
+    assert_eq!(
+        serde_json::to_value(connecting).unwrap(),
+        serde_json::json!({"downloaded": 0, "total": null})
+    );
+    for (version, signature) in [("1.2.3", "different"), ("1.2.4", SIGNATURE)] {
+        let next = Archive {
+            url: &url,
+            version,
+            signature,
+        };
+        let (download, retained) = partial().for_release(archive(&url), next);
+        assert!(download.bytes.is_empty());
+        assert!(download.total.is_none());
+        assert!(download.etag.is_none());
+        assert!(retained.is_none());
+    }
+}
+
 async fn endpoint() -> (Url, TcpListener) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let url = format!("http://{}/test", listener.local_addr().unwrap())

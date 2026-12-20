@@ -13,6 +13,7 @@ import { AppRoutes } from "./routes";
 import type { HomeStore } from "../features/home/HomeRepository";
 import appIcon from "../../src-tauri/icons/128x128.png";
 import { bookmarkHostname } from "../features/bookmarks/url";
+import { LocalBookmarkIcon } from "../features/bookmarks/BookmarkIcon";
 import { GlobalSearch } from "../features/search/GlobalSearch";
 import { openExternalUrl } from "../shared/openExternal";
 
@@ -217,16 +218,8 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
                     aria-label={`打开常用书签 ${item.title}`}
                     onClick={() => void openExternalUrl(item.url, browserPreference).catch(() => setNotice("无法打开此书签"))}
                   >
-                    <span className="sidebar-pinned-fallback">{safeInitial(item.url, item.title)}</span>
-                    {item.faviconUrl && (
-                      <img
-                        src={item.faviconUrl}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        onError={(event) => { event.currentTarget.hidden = true; }}
-                      />
-                    )}
+                    <LocalBookmarkIcon src={item.faviconUrl}
+                      fallback={<span className="sidebar-pinned-fallback">{safeInitial(item.url, item.title)}</span>} />
                     <span className="sidebar-pinned-label">{item.title}</span>
                   </button>
                 ))}

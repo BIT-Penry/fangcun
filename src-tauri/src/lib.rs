@@ -126,6 +126,8 @@ pub fn run() {
             selection_bar::set_selection_bar_pinned,
             github_skill::fetch_github_skill,
             image_tools::recognize_text,
+            #[cfg(windows)]
+            image_tools::pick_powertoys_ocr,
             image_tools::read_qr_code,
             image_tools::generate_qr_code,
             news::fetch_news_feeds,

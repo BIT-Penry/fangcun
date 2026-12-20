@@ -126,7 +126,30 @@ pub(super) struct Download {
     verified: bool,
 }
 
+#[derive(Serialize)]
+pub(super) struct Retained {
+    downloaded: usize,
+    total: Option<usize>,
+}
+
 impl Download {
+    pub(super) fn for_release(
+        self,
+        old: Archive<'_>,
+        next: Archive<'_>,
+    ) -> (Self, Option<Retained>) {
+        if old.version != next.version || old.signature != next.signature {
+            return (Self::default(), None);
+        }
+        // A pause while connecting can precede the first byte. Keep that
+        // distinct from a different archive published under the same version.
+        let retained = Retained {
+            downloaded: self.bytes.len(),
+            total: self.total,
+        };
+        (self, Some(retained))
+    }
+
     pub(super) fn verified_bytes(&self) -> Option<&[u8]> {
         self.verified.then_some(&self.bytes)
     }

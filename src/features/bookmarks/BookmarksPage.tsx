@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router-dom";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { BookmarkEditor } from "./BookmarkEditor";
+import { LocalBookmarkIcon } from "./BookmarkIcon";
 import { buildBookmarkHtml } from "./export";
 import { parseBookmarkHtml } from "./import";
 import { fetchBookmarkMetadata, fetchImportBookmarkMetadata, type BookmarkRecipient } from "./metadata";
@@ -78,7 +79,7 @@ function ImportOptions({ value, onChange, count, disabled }: {
         onChange(event.target.checked ? "web" : "local");
       }} />
       <span><strong>联网补全网页资料</strong>
-        <small>访问书签网站与图标来源，补全缺失的简介和图标，保留原标题。</small>
+        <small>访问书签网站，补全缺失的简介和图标地址，保留原标题。远程图标需在编辑时单独加载。</small>
       </span>
     </label>
     {online && <label className="import-enrichment-option">
@@ -180,8 +181,7 @@ function BookmarkRow({
         title={bookmark.description || bookmark.url} onClick={() => onOpen(bookmark)}>
         <span className="bookmark-monogram">
           {domain.slice(0, 1).toUpperCase()}
-          {bookmark.faviconUrl && <img alt="" src={bookmark.faviconUrl} loading="lazy" decoding="async"
-            onError={(event) => { event.currentTarget.hidden = true; }} />}
+          <LocalBookmarkIcon src={bookmark.faviconUrl} />
         </span>
         <span><strong>{bookmark.title}</strong><small>{domain}</small></span>
         {bookmark.pinnedAt && <Pin size={13} aria-label="已置顶" />}
@@ -225,11 +225,8 @@ function BookmarkCard({
   return (
     <article className={isPinned ? "bookmark-card pinned" : "bookmark-card"}>
       <div className="bookmark-card-heading">
-        {bookmark.faviconUrl ? (
-          <img className="bookmark-favicon" src={bookmark.faviconUrl} alt=""
-            loading="lazy" decoding="async"
-            onError={(event) => { event.currentTarget.style.display = "none"; }} />
-        ) : <span className="bookmark-favicon-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>}
+        <LocalBookmarkIcon src={bookmark.faviconUrl} className="bookmark-favicon"
+          fallback={<span className="bookmark-favicon-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>} />
         <div className="bookmark-card-main">
           <div className="bookmark-domain">{bookmarkHostname(bookmark.url)}</div>
           <h2 title={bookmark.title}>{bookmark.title}</h2>
@@ -345,8 +342,8 @@ function FolderBookmarkRow({ bookmark, folderBadge, copied, dragging, onOpen, on
       onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
       aria-label={`拖动书签 ${bookmark.title}`} title="拖动到文件夹以移动书签">
       <button type="button" className="bookmark-folder-link-main" onClick={() => onOpen(bookmark)} aria-label={`打开书签 ${bookmark.title}`}>
-        {bookmark.faviconUrl ? <img src={bookmark.faviconUrl} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.style.display = "none"; }} />
-          : <span className="bookmark-folder-link-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>}
+        <LocalBookmarkIcon src={bookmark.faviconUrl}
+          fallback={<span className="bookmark-folder-link-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>} />
         <span className="bookmark-folder-link-title">{bookmark.title}</span>
         {folderBadge && <small className="bookmark-folder-row-path" title={folderBadge}>{folderBadge}</small>}
       </button>
@@ -1240,12 +1237,8 @@ export function BookmarksPage() {
                   title={bookmark.url}
                   onClick={() => openBookmark(bookmark)}
                 >
-                  {bookmark.faviconUrl ? (
-                    <img src={bookmark.faviconUrl} alt="" loading="lazy" decoding="async"
-                      onError={(event) => { event.currentTarget.style.display = "none"; }} />
-                  ) : (
-                    <span className="bookmark-pinned-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>
-                  )}
+                  <LocalBookmarkIcon src={bookmark.faviconUrl}
+                    fallback={<span className="bookmark-pinned-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>} />
                   <span>{bookmark.title}</span>
                 </button>
                 <button

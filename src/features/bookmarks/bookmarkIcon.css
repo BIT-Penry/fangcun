@@ -1,0 +1,4 @@
+.bookmark-icon-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.bookmark-icon-preview button { min-height: 26px; }
+.bookmark-icon-preview img { object-fit: contain; border-radius: 3px; }
+.bookmark-icon-preview small { font-size: 13px; color: var(--text-muted); font-weight: 400; overflow-wrap: anywhere; }

@@ -4,6 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getAiServiceConfig, type AiSettings } from "../../shared/aiService";
 import type { Bookmark } from "./types";
 import { bookmarkHostname } from "./url";
+import { LocalBookmarkIcon } from "./BookmarkIcon";
 import "./finder.css";
 
 const synonyms = [
@@ -187,7 +188,7 @@ export function BookmarkFinder({ items, folders, onOpen, initial }: {
         if (!item) return null;
         return <div key={id} className="finder-line">
           <button onClick={() => onOpen(item)} className="finder-open">
-            {item.faviconUrl && !service ? <img src={item.faviconUrl} alt="" /> : <Mark size={18} />}
+            <LocalBookmarkIcon src={service ? null : item.faviconUrl} fallback={<Mark size={18} />} />
             <span><strong>{data.title}</strong> {data.domain} · {data.folder || "未归档"}
               {service && <span>{[data.description, ...data.tags].filter(Boolean).join(" · ")}</span>}
               {reason && <span>{reason}</span>}</span>

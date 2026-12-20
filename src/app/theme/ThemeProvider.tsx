@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { applyTheme, resolveTheme, type ThemePreference } from "./theme";
 
 export type ThemeSaveStatus = "idle" | "saving" | "saved" | "error";
@@ -34,7 +34,8 @@ export function ThemeProvider({
     return () => media.removeEventListener("change", listener);
   }, [media]);
 
-  useEffect(() => applyTheme(document.documentElement, resolvedTheme), [resolvedTheme]);
+  // Background WebKit windows can suspend CSS transitions until activation.
+  useLayoutEffect(() => applyTheme(document.documentElement, resolvedTheme), [resolvedTheme]);
 
   const setPreference = useCallback(async (value: ThemePreference): Promise<void> => {
     if (saveInFlight.current || value === preference) return;

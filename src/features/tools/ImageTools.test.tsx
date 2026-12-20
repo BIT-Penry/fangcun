@@ -34,6 +34,63 @@ afterEach(() => {
 });
 
 describe("文字识别", () => {
+  it("只在明确点选后调用本机 PowerToys，保留等待期间输入的内容，不改剪贴板", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    const read = vi.spyOn(navigator.clipboard, "readText");
+    const fetch = vi.spyOn(window, "fetch");
+    let finish!: (value: string) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("校对文字");
+    const pick = button("选择图片识别");
+    expect(pick).toHaveAccessibleDescription(/本机.*PowerToys.*追加/);
+    await user.paste("草稿");
+    expect(invoke).not.toHaveBeenCalled();
+    await user.click(pick);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_powertoys_ocr");
+    expect(pick).toBeDisabled();
+    fireEvent.change(field, { target: { value: "校对中的新内容" } });
+    await act(async () => finish("方寸\r\nFangcun\r\n"));
+    expect(field).toHaveValue("校对中的新内容\n方寸\nFangcun");
+    expect(field).toHaveAttribute("data-unsaved", "true");
+    expect(pick).toBeEnabled();
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("选择取消、未安装和无文字均可直接重试，原稿与已合并的断行不丢失", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const user = userEvent.setup();
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockRejectedValueOnce("未找到可用的 PowerToys")
+      .mockResolvedValueOnce(" \r\n").mockResolvedValueOnce("新文字");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    const field = screen.getByLabelText("校对文字");
+    await user.paste("第一\n段");
+    await user.click(button("合并断行"));
+    const pick = button("选择图片识别");
+    await user.click(pick);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(pick);
+    expect(screen.getByRole("alert")).toHaveTextContent("未找到可用的 PowerToys");
+    await user.click(pick);
+    expect(screen.getByRole("alert")).toHaveTextContent("未识别到文字");
+    expect(field).toHaveValue("第一段");
+    await user.click(button("恢复断行"));
+    await user.click(pick);
+    expect(field).toHaveValue("第一\n段\n新文字");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("其他系统仍只提供原来的识别引擎", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    expect(screen.queryByText(/PowerToys/)).toBeNull();
+    expect(screen.getByLabelText("选择图片文件")).toBeInTheDocument();
+  });
+
   it("explains Windows system extraction and edits explicitly pasted text without reading the clipboard or uploading images", async () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     const user = userEvent.setup();
@@ -452,6 +509,11 @@ describe("二维码", () => {
 
   it("clears pasted CRLF text on confirmation but never clears newer QR edits", async () => {
     const user = userEvent.setup();
+    // A slow confirmation can exceed the QR preview debounce.
+    vi.mocked(invoke).mockImplementation(async command => {
+      expect(command).toBe("generate_qr_code");
+      return png;
+    });
     let accept!: (ok: boolean) => void;
     vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockImplementationOnce(() =>
       new Promise<boolean>(resolve => { accept = resolve; }) as unknown as boolean);

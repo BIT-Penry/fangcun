@@ -5,6 +5,7 @@ import { fetchAiBookmarkMetadata, fetchBookmarkMetadata, type BookmarkMetadata }
 import type { Bookmark, BookmarkFolder, BookmarkInput } from "./types";
 import { buildBookmarkFolderOptions, folderPathById } from "./folders";
 import { normalizeBookmarkUrl } from "./url";
+import { BookmarkIconPreview } from "./BookmarkIcon";
 
 function initialInput(bookmark: Bookmark | null, folders: BookmarkFolder[], initialFolderId?: string): BookmarkInput {
   const folderId = bookmark ? bookmark.folderId : initialFolderId;
@@ -270,11 +271,13 @@ export function BookmarkEditor({
             <input id="bookmark-url" readOnly={refreshOnOpen} autoFocus required type="url" value={input.url} placeholder="https://example.com"
               onChange={(event) => {
                 metadataRequest.current++;
-                setInput({ ...input, url: event.target.value, faviconUrl: "" });
+                const url = event.target.value;
+                setInput({ ...input, url, faviconUrl: url === original.url ? original.faviconUrl : "" });
                 setMetadataStatus("idle");
                 setMetadataMessage("");
               }} />
             <small id="bookmark-ai-scope" className="metadata-hint">联网读取会访问网站。使用 AI 还会发送网址和网页内容给所选模型。</small>
+            {!refreshOnOpen && <BookmarkIconPreview src={input.faviconUrl} />}
             {metadataMessage && <span className={metadataStatus === "error" ? "metadata-hint warning" : "metadata-hint"}>{metadataMessage}</span>}
           </div>
           {refreshOnOpen && <section className="bookmark-source-preview" aria-label="网页信息预览">
@@ -282,7 +285,7 @@ export function BookmarkEditor({
             {sourcePreview && <>
               <strong>{sourcePreview.title || "来源未提供标题"}</strong>
               <p>{sourcePreview.description || "来源未提供简介"}</p>
-              {sourcePreview.faviconUrl && <img src={sourcePreview.faviconUrl} alt="来源图标" width={24} height={24} />}
+              <BookmarkIconPreview src={sourcePreview.faviconUrl} />
               <button type="button" className="button-secondary" disabled={saving || metadataStatus === "loading" || !(sourcePreview.title || sourcePreview.description || sourcePreview.faviconUrl)} onClick={() => {
                 setInput((current) => ({ ...current, title: sourcePreview.title || current.title,
                   description: sourcePreview.description || current.description,
