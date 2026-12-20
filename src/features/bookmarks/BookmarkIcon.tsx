@@ -8,19 +8,23 @@ function isInlineIcon(src: string) {
   return /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|(?:x-icon|vnd\.microsoft\.icon);base64,AAABAA)[A-Za-z0-9+/]*={0,2}$/.test(src);
 }
 
-export function LocalBookmarkIcon({ src, className, fallback = null }: {
+export function LocalBookmarkIcon({ src, className, alt = "", size, fallback = null }: {
   src: string | null;
   className?: string;
+  alt?: string;
+  size?: number;
   fallback?: ReactNode;
 }) {
   const [failed, setFailed] = useState("");
   if (!src || failed === src || !isInlineIcon(src)) return fallback;
-  return <img className={className} src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} />;
+  return <img className={className} src={src} alt={alt} width={size} height={size}
+    loading="lazy" decoding="async" onError={() => setFailed(src)} />;
 }
 
 export function BookmarkIconPreview({ src }: { src: string | null }) {
   if (!src) return null;
-  if (isInlineIcon(src)) return <img src={src} alt="网站图标" width={20} height={20} />;
+  if (src.startsWith("data:")) return <LocalBookmarkIcon src={src} alt="网站图标" size={20}
+    fallback={<small role="status">本地图标无法显示</small>} />;
   let url: URL;
   try { url = new URL(src); } catch { return null; }
   if (url.username || url.password || !["https:", "http:"].includes(url.protocol)) return null;

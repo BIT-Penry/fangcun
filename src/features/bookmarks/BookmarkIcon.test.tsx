@@ -14,6 +14,16 @@ it("本地图标正常显示，解码失败显示站点首字", () => {
   expect(container.querySelector("img")).toBeNull();
 });
 
+it("编辑时损坏的内嵌图标仅显示本地提示，另一张图标仍能预览", () => {
+  const { container, rerender } = render(<BookmarkIconPreview src="data:image/png;base64,iVBORw0KGgo=" />);
+  fireEvent.error(screen.getByRole("img", { name: "网站图标" }));
+  expect(container.querySelector("img,button")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("本地图标无法显示");
+  rerender(<BookmarkIconPreview src={png} />);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("img", { name: "网站图标" })).toHaveAttribute("src", png);
+});
+
 it.each([
   "data:image/svg+xml;base64,PHN2Zy8+", "data:image/png;base64,PHN2Zy8+", "file:///tmp/icon.png",
   "https://user@example.org/site.ico", "//example.org/site.png", "icons/icon.png",

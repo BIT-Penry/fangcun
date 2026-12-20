@@ -91,6 +91,160 @@ function Test-FangcunPromptOwner([IntPtr]$candidate, [IntPtr]$parent) {
     return $owner -eq $app.Id -and [FangcunTaskDialog]::HasOwner($candidate, $parent)
 }
 
+function Wait-FangcunAbsent([string]$name) {
+    $condition = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
+    for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        if ($app.HasExited) { throw "Preview exited while waiting for dismissal: $name" }
+        if (!$window.FindFirst([TreeScope]::Descendants, $condition)) { return }
+        Start-Sleep -Milliseconds 150
+    }
+    throw "Control still present: $name"
+}
+
+function Test-FangcunBookmarkPicker([IntPtr]$picker) {
+    return [PreviewWindow]::GetForegroundWindow() -eq $picker -and
+        (Test-FangcunPromptOwner $picker $handle) -and
+        [FangcunTaskDialog]::Caption($picker) -ceq '导入浏览器书签'
+}
+
+function Open-FangcunBookmarkFile([string]$path) {
+    Invoke-FangcunControl '导入 HTML'
+    $last = 'No foreground picker owned by the preview'
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        Start-Sleep -Milliseconds 200
+        if ($app.HasExited) { throw 'Preview exited while opening the bookmark picker' }
+        $picker = [PreviewWindow]::GetForegroundWindow()
+        if (!(Test-FangcunBookmarkPicker $picker)) { continue }
+        $dialog = [AutomationElement]::FromHandle($picker)
+        if ($dialog.Current.ProcessId -ne $app.Id -or $dialog.Current.ClassName -cne '#32770') {
+            throw 'Unexpected bookmark picker process or window class'
+        }
+        # Only the file name edit within the common dialog's file name host qualifies.
+        # A generic Edit lookup could instead target Explorer's search field.
+        $id = [AutomationElement]::AutomationIdProperty
+        $hostElement = $dialog.FindFirst([TreeScope]::Descendants, [PropertyCondition]::new($id, 'FileNameControlHost'))
+        if (!$hostElement) {
+            $hostElement = $dialog.FindFirst([TreeScope]::Descendants, [PropertyCondition]::new($id, '1148'))
+        }
+        $buttons = $dialog.FindAll([TreeScope]::Descendants, [PropertyCondition]::new($id, '1'))
+        $open = @($buttons | Where-Object {
+            $_.Current.ControlType.Id -eq [ControlType]::Button.Id -and $_.Current.ProcessId -eq $app.Id
+        })
+        $last = "File name host=$([bool]$hostElement), open buttons=$($open.Count)"
+        if (!$hostElement -or $open.Count -ne 1) { continue }
+        $editType = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit)
+        $edits = $hostElement.FindAll([TreeScope]::Descendants, $editType)
+        $last += ", file name edits=$($edits.Count)"
+        if ($edits.Count -ne 1) { continue }
+        $field = $edits[0]
+        $value = $null
+        if ($hostElement.Current.ProcessId -ne $app.Id -or $field.Current.ProcessId -ne $app.Id -or
+            !$field.Current.IsEnabled -or $field.Current.IsOffscreen -or
+            !$field.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -or $value.Current.IsReadOnly) {
+            throw 'Unverified file name control in bookmark picker'
+        }
+        if (!(Test-FangcunBookmarkPicker $picker)) { throw 'Bookmark picker changed before input' }
+        $value.SetValue($path)
+        $invoke = $open[0].GetCurrentPattern([InvokePattern]::Pattern)
+        if ($value.Current.Value -cne $path -or !$open[0].Current.IsEnabled -or $open[0].Current.IsOffscreen -or
+            !(Test-FangcunBookmarkPicker $picker)) { throw 'Bookmark path or picker changed before opening' }
+        $invoke.Invoke()
+        for ($wait = 0; $wait -lt 50; $wait++) {
+            Start-Sleep -Milliseconds 150
+            if (![PreviewWindow]::IsWindowVisible($picker) -and [PreviewWindow]::GetForegroundWindow() -eq $handle) {
+                return
+            }
+        }
+        throw 'Bookmark picker did not return focus to Fangcun'
+    }
+    throw "Missing verified bookmark picker controls ($last)"
+}
+
+function Test-FangcunImportPreview([int]$count) {
+    $null = Wait-FangcunControl '这里还没有书签'
+    $path = Join-Path $env:RUNNER_TEMP ("fangcun-{0}-{1}.html" -f $count, [Guid]::NewGuid())
+    # Reuse the first N URLs across cases so any unexpected earlier import is detectable.
+    $rows = foreach ($i in 1..$count) {
+        '<DT><A HREF="https://fangcun-preview.invalid/local/{0}">预览 {0}</A></DT>' -f $i
+    }
+    $html = '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>' + ($rows -join "`n") + '</DL>'
+    [IO.File]::WriteAllText($path, $html, [Text.UTF8Encoding]::new($false))
+    try {
+        Write-Host "Opening $count local bookmark(s) on the empty hosted preview"
+        Open-FangcunBookmarkFile $path
+        $null = Wait-FangcunControl '导入检查'
+        $null = Wait-FangcunControl "本次 $count 条书签仅在本机导入，联网默认关闭。"
+        $null = Wait-FangcunControl '未发现资料库中的重复网址'
+        $null = Wait-FangcunControl "导入 $count 条书签"
+        Save-FangcunWindow "18-local-preview-$count"
+        # WebView2 may expose the heading and its dialog with the same name.
+        $title = [PropertyCondition]::new([AutomationElement]::NameProperty, '导入检查')
+        $cancelName = [PropertyCondition]::new([AutomationElement]::NameProperty, '取消')
+        $dialogs = @($window.FindAll([TreeScope]::Descendants, $title) | Where-Object {
+            $_.FindFirst([TreeScope]::Descendants, $cancelName)
+        })
+        if ($dialogs.Count -ne 1) { throw "Missing unique import dialog for $count bookmarks" }
+        $checkType = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::CheckBox)
+        $options = $dialogs[0].FindAll([TreeScope]::Descendants, $checkType)
+        if ($options.Count -ne 1 -or $options[0].Current.Name -cnotlike '联网补全网页资料*' -or
+            $options[0].GetCurrentPattern([TogglePattern]::Pattern).Current.ToggleState -ne [ToggleState]::Off) {
+            throw "Expected one unchecked network option and no AI option for $count bookmarks"
+        }
+        $cancel = @($dialogs[0].FindAll([TreeScope]::Descendants, $cancelName) | Where-Object {
+            $_.Current.ControlType.Id -eq [ControlType]::Button.Id -and $_.Current.IsEnabled
+        })
+        if ($cancel.Count -ne 1 -or [PreviewWindow]::GetForegroundWindow() -ne $handle) {
+            throw "Unverified preview cancellation for $count bookmarks"
+        }
+        $cancel[0].GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        Wait-FangcunAbsent '导入检查'
+        $null = Wait-FangcunControl '这里还没有书签'
+        $null = Wait-FangcunControl '添加第一条书签'
+        Save-FangcunWindow "19-cancel-preview-$count"
+        Write-Host "Local preview of $count bookmarks cancelled with the library still empty"
+    } finally {
+        [IO.File]::Delete($path)
+    }
+}
+
+function Select-FangcunProvider([string]$name) {
+    $condition = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
+    $radios = @($window.FindAll([TreeScope]::Descendants, $condition) | Where-Object {
+        $_.Current.ControlType.Id -eq [ControlType]::RadioButton.Id -and $_.Current.IsEnabled
+    })
+    if ($radios.Count -ne 1 -or [PreviewWindow]::GetForegroundWindow() -ne $handle) {
+        throw "Missing unique provider radio button: $name"
+    }
+    $pattern = $null
+    if ($radios[0].TryGetCurrentPattern([SelectionItemPattern]::Pattern, [ref]$pattern)) {
+        $pattern.Select()
+    } else {
+        $radios[0].GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    }
+    $null = Wait-FangcunControl "$name 连接配置"
+}
+
+function Test-FangcunHttpGuidance {
+    # Verify only the form state. Never type a credential, request models or save a profile.
+    $warning = '远程服务须改用 HTTPS，修改地址后请重新输入密钥。'
+    $local = '仅 localhost 和本机回环地址可用 HTTP。'
+    $null = Wait-FangcunControl 'DeepSeek 连接配置'
+    Select-FangcunProvider '自定义'
+    Assert-FangcunText 'Base URL' ''
+    Set-FangcunText 'Base URL' 'http://fangcun-preview.invalid/v1'
+    $null = Wait-FangcunControl $warning
+    Wait-FangcunAbsent $local
+    Save-FangcunWindow '20-http-remote-warning'
+    Set-FangcunText 'Base URL' 'http://127.0.0.1:11434/v1'
+    $null = Wait-FangcunControl $local
+    Wait-FangcunAbsent $warning
+    Save-FangcunWindow '21-http-loopback-guidance'
+    Set-FangcunText 'Base URL' ''
+    Select-FangcunProvider 'DeepSeek'
+    Wait-FangcunAbsent 'Base URL'
+    Write-Host 'Remote HTTP warning and loopback guidance passed without a key, request or saved service'
+}
+
 function Cancel-FangcunPrompt([string]$caption, [string]$body, [string]$captureName) {
     # Use function-local window/handle variables for the existing PrintWindow helper.
     # Restrict automation to the expected app-owned native dialog, never just send Escape.
@@ -200,6 +354,7 @@ $null = Wait-FangcunControl '搜索工具'
 Write-Host 'Windows text review paste, merge, edit, native close cancellation and copy passed'
 
 Invoke-FangcunControl '书签'
+foreach ($size in 1, 30, 31) { Test-FangcunImportPreview $size }
 Invoke-FangcunControl '添加第一条书签'
 # Enter the URL last and submit without moving focus to another input. No metadata request.
 $sampleTitle = '方寸预览书签'
@@ -252,19 +407,44 @@ for ($attempt = 0; $attempt -lt 60; $attempt++) {
     }
 }
 if ($picker -eq [IntPtr]::Zero) { throw 'Missing app-owned PowerToys image picker' }
-$dialog = [AutomationElement]::FromHandle($picker)
 $cancelId = [PropertyCondition]::new([AutomationElement]::AutomationIdProperty, '2')
-$cancel = $dialog.FindFirst([TreeScope]::Descendants, $cancelId)
-if (!$cancel -or $cancel.Current.ControlType.Id -ne [ControlType]::Button.Id -or
-    $cancel.Current.ProcessId -ne $app.Id -or [PreviewWindow]::GetForegroundWindow() -ne $picker) {
-    throw 'No verified file picker cancel button'
+$cancelInvoke = $null
+# The caption can become visible before the system has populated the file dialog.
+# ID 2 may also exist in a nested shell view. Require exactly one usable button.
+for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    if ($app.HasExited) { throw 'App closed during image selection' }
+    if (!(Test-FangcunPromptOwner $picker $handle) -or
+        [PreviewWindow]::GetForegroundWindow() -ne $picker -or
+        [FangcunTaskDialog]::Caption($picker) -cne '选择本机图片，用 PowerToys 识别文字') {
+        throw 'Image picker lost ownership or focus'
+    }
+    $dialog = [AutomationElement]::FromHandle($picker)
+    if ($dialog.Current.ProcessId -ne $app.Id -or $dialog.Current.ClassName -cne '#32770') {
+        throw 'Unexpected image picker process or class'
+    }
+    $matchesById = $dialog.FindAll([TreeScope]::Descendants, $cancelId)
+    $buttons = @($matchesById | Where-Object {
+        $_.Current.ControlType.Id -eq [ControlType]::Button.Id -and $_.Current.ProcessId -eq $app.Id -and
+            $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
+            ($_.Current.Name -ceq 'Cancel' -or $_.Current.Name -ceq '取消')
+    })
+    if ($buttons.Count -eq 1 -and
+        $buttons[0].TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$cancelInvoke)) { break }
+    Start-Sleep -Milliseconds 150
 }
-$cancel.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-for ($attempt = 0; $attempt -lt 50 -and [PreviewWindow]::GetForegroundWindow() -ne $handle; $attempt++) {
+if (!$cancelInvoke -or !(Test-FangcunPromptOwner $picker $handle) -or
+    [PreviewWindow]::GetForegroundWindow() -ne $picker) {
+    throw "No verified file picker cancel button (ID matches=$($matchesById.Count), usable=$($buttons.Count))"
+}
+$cancelInvoke.Invoke()
+for ($attempt = 0; $attempt -lt 50; $attempt++) {
+    if (![PreviewWindow]::IsWindowVisible($picker) -and [PreviewWindow]::GetForegroundWindow() -eq $handle) { break }
     Start-Sleep -Milliseconds 150
 }
 if ([PreviewWindow]::IsWindowVisible($picker) -or [PreviewWindow]::GetForegroundWindow() -ne $handle -or
     [PreviewWindow]::GetClipboardSequenceNumber() -ne $clipboardBeforePicker) { throw 'File picker cancellation failed' }
+$restored = Wait-FangcunControl '选择图片识别'
+if (!$restored.Current.IsEnabled) { throw 'OCR picker did not become available after cancellation' }
 Assert-FangcunText '校对文字' '保留校对稿'
 Save-FangcunWindow '17-ocr-picker-cancel'
 Invoke-FangcunControl '复制文字'

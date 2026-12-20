@@ -302,16 +302,53 @@ function Reader({ qr = false }: { qr?: boolean }) {
 // picture or focusing the editor must never start an external application.
 function WindowsTextReview() {
   const field = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
+  const compositionTimer = useRef<number | undefined>(undefined);
+  const waitingForInput = useRef("");
   const [text, setText] = useState("");
   const [copied, setCopied] = useState("");
   const [original, setOriginal] = useState("");
   const [notice, setNotice] = useState("");
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState<"reading" | "pending" | null>(null);
   const [readError, setReadError] = useState("");
+
+  const appendResult = (passage: string) => {
+    const editor = field.current;
+    if (!editor) return;
+    // Edit only the suffix. Replacing a controlled textarea's entire value
+    // would move the user's caret to the end, even if they are editing line 1.
+    const { value, selectionStart, selectionEnd, selectionDirection, scrollTop, scrollLeft } = editor;
+    const separator = value && !value.endsWith("\n") ? "\n" : "";
+    editor.setRangeText(separator + passage, value.length, value.length, "preserve");
+    editor.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    editor.scrollTop = scrollTop;
+    editor.scrollLeft = scrollLeft;
+    setText(editor.value);
+    setOriginal("");
+    setNotice("识别完成，文字已追加到末尾");
+  };
+
+  const startComposition = () => {
+    window.clearTimeout(compositionTimer.current);
+    composing.current = true;
+  };
+
+  const finishComposition = () => {
+    if (!reading) { composing.current = false; return; }
+    // A result can arrive between compositionend and the final input event.
+    // Starting another composition cancels this pending commit.
+    compositionTimer.current = window.setTimeout(() => {
+      composing.current = false;
+      if (!field.current || !waitingForInput.current) return;
+      appendResult(waitingForInput.current);
+      waitingForInput.current = "";
+      setReading(null);
+    }, 0);
+  };
 
   const pickImage = async () => {
     if (reading) return;
-    setReading(true);
+    setReading("reading");
     setReadError("");
     setNotice("");
     try {
@@ -322,14 +359,16 @@ function WindowsTextReview() {
         setReadError("未识别到文字，请换一张更清晰的图片，或直接粘贴文字。");
         return;
       }
-      // Keep edits made while the engine was running, even after a retry.
-      setText(current => current + (current && !current.endsWith("\n") ? "\n" : "") + passage);
-      setOriginal("");
-      setNotice("识别完成，文字已追加到末尾");
+      if (composing.current) {
+        waitingForInput.current = passage;
+        setReading("pending");
+      } else {
+        appendResult(passage);
+      }
     } catch (error) {
       setReadError(typeof error === "string" && error ? error : "无法识别图片，请重试或直接粘贴文字。");
     } finally {
-      setReading(false);
+      if (!waitingForInput.current) setReading(null);
     }
   };
 
@@ -371,8 +410,8 @@ function WindowsTextReview() {
             <small>需安装 PowerToys 0.102 或更高版本 · PNG、JPEG · 最大 16 MB</small>
           </div>
           <button type="button" className="button-secondary" aria-describedby="windows-ocr-scope"
-            disabled={reading} onClick={() => void pickImage()}>
-            <ImagePlus size={16} aria-hidden="true" />{reading ? "等待识别…" : "选择图片识别"}
+            disabled={!!reading} onClick={() => void pickImage()}>
+            <ImagePlus size={16} aria-hidden="true" />{reading === "pending" ? "等待输入完成…" : reading ? "等待识别…" : "选择图片识别"}
           </button>
           {readError && <p role="alert">{readError}</p>}
         </div>
@@ -388,9 +427,12 @@ function WindowsTextReview() {
         <textarea ref={field} autoFocus aria-label="校对文字" spellCheck={false} value={text}
           data-unsaved={Boolean(text && text !== copied) || undefined}
           placeholder="在这里粘贴文字，核对错字和换行"
+          onCompositionStart={startComposition}
+          onCompositionEnd={finishComposition}
           onChange={event => { setText(event.target.value); setOriginal(""); setNotice(""); }} />
         <footer>
-          {notice ? <small role="status">{notice}</small> :
+          {reading === "pending" ? <small role="status">输入完成后会追加识别结果</small> :
+            notice ? <small role="status">{notice}</small> :
             <small>{text ? `${text.length} 字 · 离开后清空` : "仅在本机处理，离开后清空"}</small>}
           <button type="button" className="picture-link" disabled={!original && !text.includes("\n")} onClick={toggleLines}>
             {original ? "恢复断行" : "合并断行"}

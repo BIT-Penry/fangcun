@@ -1,7 +1,8 @@
 import { confirmAction } from "../../shared/confirmAction";
+import { getAiServiceConfig } from "../../shared/aiService";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen, Plus, RefreshCw, Search, Sparkles, X } from "lucide-react";
-import { fetchAiBookmarkMetadata, fetchBookmarkMetadata, type BookmarkMetadata } from "./metadata";
+import { fetchAiBookmarkMetadata, fetchBookmarkMetadata, type BookmarkMetadata, type BookmarkRecipient } from "./metadata";
 import type { Bookmark, BookmarkFolder, BookmarkInput } from "./types";
 import { buildBookmarkFolderOptions, folderPathById } from "./folders";
 import { normalizeBookmarkUrl } from "./url";
@@ -39,7 +40,7 @@ export function BookmarkEditor({
   refreshOnOpen?: boolean;
   initialFolderId?: string;
   metadataLoader?: (url: string) => Promise<BookmarkMetadata>;
-  aiMetadataLoader?: (url: string) => Promise<BookmarkMetadata>;
+  aiMetadataLoader?: (url: string, recipient: BookmarkRecipient) => Promise<BookmarkMetadata>;
 }) {
   const folderOptions = useMemo(() => buildBookmarkFolderOptions(folders), [folders]);
   const folderPaths = useMemo(() => folderPathById(folders), [folders]);
@@ -128,12 +129,38 @@ export function BookmarkEditor({
       return;
     }
     const request = ++metadataRequest.current;
-    setSourcePreview(null);
+    const isCurrent = () => request === metadataRequest.current && dialog.current !== null;
     setMetadataStatus("loading");
-    setMetadataMessage(useAi ? "正在读取网页并交给 AI 整理…" : "正在读取网页信息…");
     try {
-      const metadata = await (useAi ? aiMetadataLoader(normalizedUrl) : metadataLoader(normalizedUrl));
-      if (request !== metadataRequest.current) return;
+      let recipient: BookmarkRecipient | undefined;
+      if (useAi) {
+        setMetadataMessage("正在核对智能服务…");
+        const service = await getAiServiceConfig().catch(() => null);
+        if (!isCurrent()) return;
+        if (!service) throw new Error("未能读取智能服务设置，仍可手动填写或联网读取");
+        if (!service.configured) throw new Error("请先在设置中配置 AI 服务，仍可手动填写或联网读取");
+        const { displayName: name, baseUrl: endpoint } = service;
+        let target: URL;
+        try { target = new URL(endpoint); } catch { throw new Error("接收地址无效，请检查智能服务设置"); }
+        if (!name?.trim() || !["https:", "http:"].includes(target.protocol) || target.username || target.password) {
+          throw new Error("无法核对接收服务，请检查智能服务名称和地址");
+        }
+        const approved = await confirmAction(
+          `访问 ${new URL(normalizedUrl).host}，将网页域名、标题、简介和正文片段发送给 ${name}（${target.host}）？\n`
+          + "可能产生费用，请先确认网页不含敏感信息。",
+        );
+        if (!isCurrent()) return;
+        if (!approved) {
+          setMetadataStatus("idle");
+          setMetadataMessage("已取消，未向 AI 发送网页信息");
+          return;
+        }
+        recipient = { name, endpoint };
+      }
+      setSourcePreview(null);
+      setMetadataMessage(useAi ? "正在读取网页并交给 AI 整理…" : "正在读取网页信息…");
+      const metadata = await (recipient ? aiMetadataLoader(normalizedUrl, recipient) : metadataLoader(normalizedUrl));
+      if (!isCurrent()) return;
       if (refreshOnOpen) setSourcePreview(metadata);
       else setInput((current) => {
         try {
@@ -159,7 +186,7 @@ export function BookmarkEditor({
         setMetadataMessage("网页没有提供可用信息，仍可手动填写");
       }
     } catch (metadataError) {
-      if (request !== metadataRequest.current) return;
+      if (!isCurrent()) return;
       setMetadataStatus("error");
       setMetadataMessage(metadataError instanceof Error ? metadataError.message : String(metadataError));
     }
@@ -276,9 +303,9 @@ export function BookmarkEditor({
                 setMetadataStatus("idle");
                 setMetadataMessage("");
               }} />
-            <small id="bookmark-ai-scope" className="metadata-hint">联网读取会访问网站。使用 AI 还会发送网址和网页内容给所选模型。</small>
+            <small id="bookmark-ai-scope" className="metadata-hint">联网读取会访问网站。确认后，AI 仅接收网页域名、标题、简介和正文片段。</small>
             {!refreshOnOpen && <BookmarkIconPreview src={input.faviconUrl} />}
-            {metadataMessage && <span className={metadataStatus === "error" ? "metadata-hint warning" : "metadata-hint"}>{metadataMessage}</span>}
+            {metadataMessage && <span role="status" className={metadataStatus === "error" ? "metadata-hint warning" : "metadata-hint"}>{metadataMessage}</span>}
           </div>
           {refreshOnOpen && <section className="bookmark-source-preview" aria-label="网页信息预览">
             <p>先查看来源信息，再选择是否使用。文件夹和标签保持不变。</p>

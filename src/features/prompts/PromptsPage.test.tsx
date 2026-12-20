@@ -249,6 +249,63 @@ describe("PromptsPage", () => {
     }
   });
 
+  it("删除失败后继续自动保存草稿，写入前后保留删除错误直到重新编辑", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const store = createStore({
+      deletePrompt: vi.fn().mockRejectedValue(new Error("database busy")),
+      updatePrompt: vi.fn().mockReturnValueOnce(pending).mockResolvedValue(undefined),
+    });
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: "正在编辑的正文" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "删除提示词" })); });
+    const feedback = screen.getByRole("status");
+    expect(feedback).toHaveTextContent("删除失败");
+    expect(store.updatePrompt).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(850); });
+    expect(store.updatePrompt).toHaveBeenCalledExactlyOnceWith(prompt.id, expect.objectContaining({ content: "正在编辑的正文" }));
+    expect(feedback).toHaveTextContent("删除失败");
+    expect(feedback).toHaveTextContent("保存中");
+    await act(async () => { finish(); await pending; });
+    expect(feedback).toHaveTextContent("删除失败");
+    expect(feedback).toHaveTextContent("已保存");
+    expect(body).toHaveValue("正在编辑的正文");
+    expect(screen.getByRole("dialog")).not.toHaveAttribute("data-unsaved");
+    fireEvent.change(body, { target: { value: "继续编辑" } });
+    expect(feedback).not.toHaveTextContent("删除失败");
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    expect(store.updatePrompt).toHaveBeenLastCalledWith(prompt.id, expect.objectContaining({ content: "继续编辑" }));
+  });
+
+  it("删除和保存均失败时可独立重试保存与删除", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const store = createStore({
+      deletePrompt: vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(undefined),
+      updatePrompt: vi.fn().mockRejectedValueOnce(new Error("disk")).mockResolvedValue(undefined),
+    });
+    renderPage(store, "/prompts?open=prompt-1");
+    const body = await screen.findByLabelText("提示词正文");
+    vi.useFakeTimers();
+    fireEvent.change(body, { target: { value: "保留这一版" } });
+    const remove = screen.getByRole("button", { name: "删除提示词" });
+    await act(async () => { fireEvent.click(remove); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(501); });
+    const feedback = screen.getByRole("status");
+    expect(feedback).toHaveTextContent("删除失败");
+    expect(feedback).toHaveTextContent("保存失败");
+    expect(body).toHaveValue("保留这一版");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重试保存" })); });
+    expect(store.updatePrompt).toHaveBeenCalledTimes(2);
+    expect(feedback).toHaveTextContent("删除失败");
+    expect(feedback).toHaveTextContent("已保存");
+    await act(async () => { fireEvent.click(remove); });
+    expect(store.deletePrompt).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("does not flush an unmounted draft or leave an autosave timer behind", async () => {
     const store = createStore();
     const page = renderPage(store, "/prompts?open=prompt-1");

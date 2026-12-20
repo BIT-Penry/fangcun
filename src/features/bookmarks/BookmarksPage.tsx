@@ -4,8 +4,9 @@ import { BookmarkFinder } from "./BookmarkFinder";
 import { type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Layers3, LayoutGrid, List, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, Sparkles, Tag, Trash2, Upload, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { isTauri } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { readFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { BookmarkEditor } from "./BookmarkEditor";
 import { LocalBookmarkIcon } from "./BookmarkIcon";
 import { buildBookmarkHtml } from "./export";
@@ -435,6 +436,8 @@ export function BookmarksPage() {
   const [exporting, setExporting] = useState(false);
   const [enrichingImport, setEnrichingImport] = useState(false);
   const [importNotice, setImportNotice] = useState("");
+  const [importError, setImportError] = useState("");
+  const [readingImport, setReadingImport] = useState(false);
   const [importedUrls, setImportedUrls] = useState<Set<string>>(new Set());
   const [onlyImported, setOnlyImported] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -605,6 +608,49 @@ export function BookmarksPage() {
     setSelectedFolderId(nextId === ROOT_DROP_TARGET ? "" : nextId);
     if (nextId) expandAncestorsOf(nextId);
   }, [expandAncestorsOf, setFolderFilter, setSelectedFolderId]);
+  const chooseImportFile = useCallback(async (file?: File) => {
+    // A routed click has already lost WebKit's user gesture by the time this page mounts.
+    if (!file && !isTauri()) {
+      importInput.current?.click();
+      return;
+    }
+    setReadingImport(true);
+    try {
+      let html: string;
+      if (file) {
+        html = await file.text();
+      } else {
+        const source = await open({
+          title: "导入浏览器书签", multiple: false, directory: false,
+          filters: [{ name: "浏览器书签", extensions: ["html", "htm"] }],
+        });
+        if (!source || Array.isArray(source)) return;
+        html = new TextDecoder().decode(await readFile(source));
+      }
+      setImportNotice("");
+      setImportError("");
+      let preview: BookmarkImportPreview;
+      try {
+        preview = parseBookmarkHtml(html);
+      } catch {
+        setImportError("没有找到书签列表，请选择浏览器导出的 HTML 文件");
+        return;
+      }
+      const existingCount = await repository.countExistingBookmarks(
+        preview.bookmarks.map((bookmark) => bookmark.normalizedUrl),
+      );
+      setModalError("");
+      setImportPreview({ ...preview, existingCount });
+      setImportStrategy("skip");
+      setEnrichAfterImport("local");
+    } catch {
+      setImportError("无法读取书签文件或检查资料库，请重新选择文件");
+    } finally {
+      setReadingImport(false);
+      if (importInput.current) importInput.current.value = "";
+    }
+  }, [repository]);
+
   const handledAction = useRef<URLSearchParams | null>(null);
   useEffect(() => {
     if (handledAction.current === routeParams) return;
@@ -618,11 +664,11 @@ export function BookmarksPage() {
       if (loading) return;
       setEditor("new");
     } else if (routeParams.has("import")) {
-      importInput.current?.click();
+      if (!readingImport && !enrichingImport) void chooseImportFile();
     } else return;
     handledAction.current = routeParams;
     setRouteParams({}, { replace: true });
-  }, [routeParams, setRouteParams, setSearch, setTagFilter, setView, syncFolderSelection, loading]);
+  }, [routeParams, setRouteParams, setSearch, setTagFilter, setView, syncFolderSelection, loading, readingImport, enrichingImport, chooseImportFile]);
 
   const descendantFolderIds = useMemo(() => {
     if (!activeFolderId) return null;
@@ -998,26 +1044,6 @@ export function BookmarksPage() {
     }
   };
 
-  const chooseImportFile = async (file: File | undefined) => {
-    if (!file) return;
-    setLoadError("");
-    setImportNotice("");
-    try {
-      const preview = parseBookmarkHtml(await file.text());
-      const existingCount = await repository.countExistingBookmarks(
-        preview.bookmarks.map((bookmark) => bookmark.normalizedUrl),
-      );
-      setModalError("");
-      setImportPreview({ ...preview, existingCount });
-      setImportStrategy("skip");
-      setEnrichAfterImport("local");
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "无法解析 Bookmark HTML 文件");
-    } finally {
-      if (importInput.current) importInput.current.value = "";
-    }
-  };
-
   const enrichImportedBookmarks = async (
     targets: { id: string; url: string }[],
     importSummary: string,
@@ -1025,7 +1051,9 @@ export function BookmarksPage() {
   ) => {
     setEnrichingImport(true);
     const hasDescription = new Set(bookmarks.filter((item) => item.description.trim()).map((item) => item.id));
-    let completed = 0;
+    const showProgress = (completed: number) =>
+      setImportNotice(`${importSummary}。正在补全简介与图标地址 ${completed}/${targets.length}…`);
+    showProgress(0);
     let enriched = 0;
     let failed = 0;
     let fallback = 0;
@@ -1044,14 +1072,13 @@ export function BookmarksPage() {
           return false;
         }
       }));
-      completed += batch.length;
       enriched += results.filter(Boolean).length;
       failed += results.filter((ok) => !ok).length;
-      setImportNotice(`${importSummary}。正在补全简介与图标 ${completed}/${targets.length}…`);
+      showProgress(index + batch.length);
     }
     await load();
     setImportNotice(
-      `${importSummary}。标题保留 HTML 原文，已补全 ${enriched} 条简介或图标`
+      `${importSummary}。标题保留 HTML 原文，已为 ${enriched} 条书签补全简介或图标地址`
       + (fallback ? `，${fallback} 条 AI 处理未完成，已改用网页原始资料` : "")
       + (failed ? `，${failed} 条未能补全` : ""),
     );
@@ -1150,10 +1177,13 @@ export function BookmarksPage() {
           {filtering && <button type="button" onClick={() => { setSearch(""); setTagFilter(""); syncFolderSelection(""); setOnlyImported(false); }}>清除筛选</button>}
         </div>
         <div className="bookmark-header-actions">
-          <input ref={importInput} className="sr-only" type="file" accept=".html,text/html" disabled={enrichingImport}
-            aria-label="选择 Bookmark HTML 文件" onChange={(event) => void chooseImportFile(event.target.files?.[0])} />
-          <button type="button" className="button-secondary" {...tip("import")} disabled={enrichingImport} onClick={() => importInput.current?.click()}>
-            <Upload aria-hidden="true" size={16} />{enrichingImport ? "正在补全…" : "导入 HTML"}
+          <input ref={importInput} hidden type="file" accept=".html,.htm,text/html" disabled={enrichingImport || readingImport}
+            aria-label="选择 Bookmark HTML 文件" onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void chooseImportFile(file);
+            }} />
+          <button type="button" className="button-secondary" {...tip("import")} disabled={enrichingImport || readingImport} onClick={() => void chooseImportFile()}>
+            <Upload aria-hidden="true" size={16} />{enrichingImport ? "正在补全…" : readingImport ? "正在读取…" : "导入 HTML"}
           </button>
           <button type="button" className="button-secondary" disabled={exporting || loading || (bookmarks.length === 0 && folders.length === 0)}
             onClick={() => void exportBookmarks()}>
@@ -1262,6 +1292,10 @@ export function BookmarksPage() {
           <button type="button" onClick={() => void load()}>重试</button>
         </div>
       )}
+      {importError && <div role="alert" className="inline-error">
+        <span>{importError}</span>
+        <button type="button" disabled={readingImport || enrichingImport} onClick={() => void chooseImportFile()}>重新选择</button>
+      </div>}
       {importNotice && <div role="status" className="import-notice">
         {importNotice}
         {importedUrls.size > 0 && !onlyImported && importNotice.startsWith("已导入") && <button type="button" onClick={() => {

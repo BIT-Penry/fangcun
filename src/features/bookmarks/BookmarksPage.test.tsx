@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { readFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { BookmarksProvider } from "./BookmarksContext";
 import { BookmarksPage } from "./BookmarksPage";
 import type { Bookmark, BookmarksStore } from "./types";
@@ -23,8 +23,8 @@ vi.mock("./metadata", () => ({
   fetchImportBookmarkMetadata: vi.fn().mockResolvedValue({ title: null, description: null, faviconUrl: null, aiEnhanced: false, warning: null }),
 }));
 vi.mock("../../shared/openExternal", () => ({ openExternalUrl: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn().mockResolvedValue("/tmp/fangcun-bookmarks.html") }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn().mockResolvedValue("/tmp/fangcun-bookmarks.html") }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn(), writeTextFile: vi.fn().mockResolvedValue(undefined) }));
 
 const savedBookmark: Bookmark = {
   id: "bookmark-1",
@@ -588,6 +588,47 @@ describe("BookmarksPage", () => {
     await waitFor(() => expect(repository.moveFolder).toHaveBeenCalledWith("folder-target", "folder-1"));
   });
 
+  it.each(["preview", "cancel", "read-error"] as const)("opens a single native picker on an import link (%s)", async (mode) => {
+    vi.stubGlobal("isTauri", true);
+    try {
+      const path = "/tmp/方寸 测试/浏览器书签.html";
+      vi.mocked(open).mockResolvedValueOnce(mode === "cancel" ? null : path);
+      if (mode === "preview") {
+        vi.mocked(readFile).mockResolvedValueOnce(new TextEncoder().encode('<DL><DT><A HREF="https://example.com">示例</A></DL>'));
+      } else if (mode === "read-error") {
+        vi.mocked(readFile).mockRejectedValueOnce(new Error(path));
+      }
+      const repository = createStore();
+      renderPage(repository, "system", "/bookmarks?import=1");
+      await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ multiple: false, directory: false }));
+      if (mode === "preview") {
+        const preview = await screen.findByRole("dialog", { name: "导入检查" });
+        expect(within(preview).getByRole("checkbox", { name: /联网补全/ })).not.toBeChecked();
+        expect(readFile).toHaveBeenCalledWith(path);
+        expect(readFile).toHaveBeenCalledTimes(1);
+      } else if (mode === "cancel") {
+        expect(readFile).not.toHaveBeenCalled();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("alert")).toHaveTextContent("无法读取书签文件");
+        expect(screen.queryByText(path)).not.toBeInTheDocument();
+        vi.mocked(open).mockResolvedValueOnce(path);
+        vi.mocked(readFile).mockResolvedValueOnce(new TextEncoder().encode('<DL><DT><A HREF="https://example.com">重选</A></DL>'));
+        await userEvent.click(screen.getByRole("button", { name: "重新选择" }));
+        expect(await screen.findByRole("dialog", { name: "导入检查" })).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(open).toHaveBeenCalledTimes(2);
+        expect(readFile).toHaveBeenCalledTimes(2);
+      }
+      expect(repository.importBookmarks).not.toHaveBeenCalled();
+      expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("explains automatic cleanup and hides duplicate choices when the library has no match", async () => {
     const user = userEvent.setup();
     const repository = createStore({ listBookmarks: vi.fn().mockResolvedValue([]) });
@@ -727,6 +768,8 @@ describe("BookmarksPage", () => {
 
   it("keeps imported titles while filling descriptions and favicons in the background", async () => {
     const user = userEvent.setup();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
     vi.mocked(fetchImportBookmarkMetadata).mockResolvedValueOnce({
       title: null,
       description: "AI 生成的页面用途简介。",
@@ -735,6 +778,7 @@ describe("BookmarksPage", () => {
       warning: null,
     });
     const repository = createStore({
+      updateBookmarkMetadata: vi.fn().mockReturnValue(pending),
       listBookmarks: vi.fn().mockResolvedValue([]),
       importBookmarks: vi.fn().mockResolvedValue({
         importedCount: 1,
@@ -755,6 +799,8 @@ describe("BookmarksPage", () => {
     await user.click(ai);
     expect(fetchImportBookmarkMetadata).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "导入 1 条书签" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("正在补全简介与图标地址 0/1"));
+    finish();
 
     await waitFor(() => expect(repository.updateBookmarkMetadata).toHaveBeenCalledWith(
       "imported-1",
@@ -765,7 +811,8 @@ describe("BookmarksPage", () => {
     expect(fetchImportBookmarkMetadata).toHaveBeenCalledWith("https://example.com/docs", {
       name: "测试服务", endpoint: "https://model.example/v1",
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("标题保留 HTML 原文");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("标题保留 HTML 原文"));
+    expect(screen.getByRole("status")).toHaveTextContent("已为 1 条书签补全简介或图标地址");
   });
 
   it("lets users inspect an import without including skipped duplicates", async () => {

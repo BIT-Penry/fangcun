@@ -454,7 +454,7 @@ export function SettingsPage() {
               <legend className="sr-only">服务商</legend>
               {options.map((option) => (
                 <label key={option.id} title={option.domain}>
-                  <input className="sr-only" type="radio" name="ai-provider" value={option.id}
+                  <input className="sr-only" type="radio" name="ai-provider" value={option.id} aria-label={option.label}
                     checked={aiPreset === option.id} onChange={() => void selectAiProvider(option.id)} />
                   {option.tone && !option.logo
                     ? <ServiceInitial name={option.label} tone={option.tone} />
@@ -672,7 +672,7 @@ export function SettingsPage() {
             <summary>隐私与联网说明<ChevronDown size={16} aria-hidden="true" /></summary>
             <p>书签、提示词和技能保存在本机。删除应用前请先到「数据与恢复」导出备份，备份不含 API Key。</p>
             <p>打开网页、加载网站图标或联网读取资料时会访问相应网站。填写书签和导入 HTML 默认只在本机处理。技能和公式预览中的外部图片点选后才会加载。</p>
-            <p>联网补全与 AI 简介可分别选择。单条书签的 AI 功能会提交完整网址及网页内容，批量补全会提交域名、标题和正文片段。请先确认没有敏感信息。</p>
+            <p>联网补全与 AI 简介可分别选择。访问网站会使用完整链接。确认使用 AI 后，方寸会把域名、网页标题、简介和正文片段发给你确认的服务。网页本身可能包含私密信息。</p>
             <p>翻译和查词会把提交的内容发给有道或已选 AI 服务。AI 处理还可能包含截图、原句或翻译背景，请勿提交机密资料。可在「智能服务」删除已保存的配置。</p>
             <p>简报、论文追踪和额度提醒会访问各自的公开来源。可在首页和提醒设置中关闭自动检查。测速和 IP 查询会让服务方看到当前网络出口。</p>
             {!macAppStore && !windows && <p>检查更新时会连接 GitHub。可在上方关闭自动检查和下载。</p>}

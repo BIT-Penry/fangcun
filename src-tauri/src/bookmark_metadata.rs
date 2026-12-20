@@ -32,7 +32,10 @@ pub async fn fetch_bookmark_metadata(url: String) -> Result<BookmarkMetadata, St
 }
 
 #[tauri::command]
-pub async fn fetch_ai_bookmark_metadata(url: String) -> Result<BookmarkMetadata, String> {
+pub async fn fetch_ai_bookmark_metadata(
+    url: String,
+    recipient: crate::ai_service::BookmarkRecipient,
+) -> Result<BookmarkMetadata, String> {
     let page = fetch_page(&url).await?;
     let input = crate::ai_service::PageSummaryInput {
         url: &page.final_url,
@@ -40,7 +43,7 @@ pub async fn fetch_ai_bookmark_metadata(url: String) -> Result<BookmarkMetadata,
         page_description: page.metadata.description.as_deref(),
         visible_text: &page.visible_text,
     };
-    match crate::ai_service::enhance_bookmark(input).await {
+    match crate::ai_service::enhance_bookmark(input, &recipient).await {
         Ok(generated) => Ok(BookmarkMetadata {
             title: Some(generated.title),
             description: Some(generated.description),

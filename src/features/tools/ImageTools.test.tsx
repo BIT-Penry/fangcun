@@ -34,6 +34,107 @@ afterEach(() => {
 });
 
 describe("文字识别", () => {
+  async function startWindowsOcr() {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const user = userEvent.setup();
+    let finish!: (value: string | null) => void;
+    let fail!: (reason: string) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise<string | null>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }));
+    render(<MemoryRouter><OcrPage /></MemoryRouter>);
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "校对文字" });
+    const pick = button("选择图片识别");
+    await user.paste("手动修正内容\n下段");
+    await user.click(pick);
+    field.focus();
+    field.setSelectionRange(3, 3);
+    return { field, pick, finish, fail, user };
+  }
+
+  it("识别结果追加时，继续在原来的段落输入，不跳到识别结果之后", async () => {
+    const { field, finish, user } = await startWindowsOcr();
+    await user.keyboard("A");
+    await act(async () => finish("追加结果"));
+    expect(field).toHaveFocus();
+    expect(field.selectionStart).toBe(4);
+    expect(field.selectionEnd).toBe(4);
+    await user.keyboard("B");
+    expect(field).toHaveValue("手动修AB正内容\n下段\n追加结果");
+  });
+
+  it("保留反向选区和滚动位置，不抢走其他控件的焦点", async () => {
+    const { field, finish } = await startWindowsOcr();
+    field.setSelectionRange(1, 4, "backward");
+    field.scrollTop = 130;
+    field.scrollLeft = 20;
+    const copy = button("复制文字");
+    copy.focus();
+    await act(async () => finish("末段"));
+    expect(copy).toHaveFocus();
+    expect(field).toHaveValue("手动修正内容\n下段\n末段");
+    expect(field.selectionStart).toBe(1);
+    expect(field.selectionEnd).toBe(4);
+    expect(field.selectionDirection).toBe("backward");
+    expect(field.scrollTop).toBe(130);
+    expect(field.scrollLeft).toBe(20);
+  });
+
+  it("中文组词中暂存识别结果，等最终输入落入原段后只追加一次", async () => {
+    const { field, pick, finish, user } = await startWindowsOcr();
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: "手动修gai正内容\n下段" } });
+    await act(async () => finish("末段"));
+    expect(field).toHaveValue("手动修gai正内容\n下段");
+    expect(button("等待输入完成…")).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("输入完成后会追加识别结果");
+    expect(pick).toBeDisabled();
+    await user.click(pick);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    fireEvent.compositionEnd(field, { data: "改" });
+    fireEvent.change(field, { target: { value: "手动修改正内容\n下段" } });
+    field.setSelectionRange(4, 4);
+    await waitFor(() => expect(field).toHaveValue("手动修改正内容\n下段\n末段"));
+    expect(pick).toBeEnabled();
+    expect(field.selectionStart).toBe(4);
+    expect(field.selectionEnd).toBe(4);
+  });
+
+  it("识别恰好在组词结束和最终输入之间返回，连续组词也不丢字", async () => {
+    const { field, pick, finish } = await startWindowsOcr();
+    vi.useFakeTimers();
+    try {
+      fireEvent.compositionStart(field);
+      fireEvent.compositionEnd(field, { data: "改" });
+      await act(async () => finish("新段落"));
+      fireEvent.change(field, { target: { value: "手动修改" } });
+      fireEvent.compositionStart(field);
+      act(() => { vi.runOnlyPendingTimers(); });
+      expect(field).toHaveValue("手动修改");
+      expect(pick).toBeDisabled();
+      fireEvent.compositionEnd(field, { data: "完" });
+      fireEvent.change(field, { target: { value: "手动修改完" } });
+      act(() => { vi.runOnlyPendingTimers(); });
+      expect(field).toHaveValue("手动修改完\n新段落");
+      expect(pick).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["取消", "报错"])("%s不改变校对中的焦点和光标，可再次选择图片", async mode => {
+    const { field, pick, finish, fail } = await startWindowsOcr();
+    await act(async () => mode === "取消" ? finish(null) : fail("识别超时"));
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("手动修正内容\n下段");
+    expect(field.selectionStart).toBe(3);
+    expect(field.selectionEnd).toBe(3);
+    expect(pick).toBeEnabled();
+    if (mode === "报错") expect(screen.getByRole("alert")).toHaveTextContent("识别超时");
+    else expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("只在明确点选后调用本机 PowerToys，保留等待期间输入的内容，不改剪贴板", async () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     const user = userEvent.setup();

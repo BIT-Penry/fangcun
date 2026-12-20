@@ -52,8 +52,12 @@ export function PromptsPage() {
   const [preview, setPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error" | "deleting" | "delete-error">("idle");
-  const deleting = saveStatus === "deleting";
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  // Autosave resumes after a failed deletion. Its outcome must not replace the deletion result.
+  const [deleteStatus, setDeleteStatus] = useState<"idle" | "deleting" | "error">("idle");
+  const deleting = deleteStatus === "deleting";
+  const deleteFailed = deleteStatus === "error";
+  const editorStatus = deleting ? "deleting" : saveStatus;
   const [formatStatus, setFormatStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [formatPreview, setFormatPreview] = useState<string | null>(null);
   const [formatMessage, setFormatMessage] = useState("");
@@ -135,6 +139,7 @@ export function PromptsPage() {
     resetFormatState();
     setDirty(false);
     setSaveStatus("idle");
+    setDeleteStatus("idle");
     clearPromptRoute();
   }, [clearPromptRoute, resetFormatState]);
 
@@ -151,6 +156,7 @@ export function PromptsPage() {
     resetFormatState();
     setDirty(false);
     setSaveStatus("idle");
+    setDeleteStatus("idle");
   }, [resetFormatState]);
 
   useEffect(() => {
@@ -178,6 +184,7 @@ export function PromptsPage() {
     resetFormatState();
     setDirty(false);
     setSaveStatus("idle");
+    setDeleteStatus("idle");
   }, [resetFormatState]);
 
   useEffect(() => {
@@ -207,6 +214,7 @@ export function PromptsPage() {
     setDraft((current) => current ? { ...current, ...patch } : current);
     setDirty(true);
     setSaveStatus("idle");
+    setDeleteStatus("idle");
     if ("content" in patch) {
       setCopyStatus("idle");
       resetFormatState();
@@ -316,6 +324,7 @@ export function PromptsPage() {
     setTagsText([...new Set(nextTags)].join(", "));
     setDirty(true);
     setSaveStatus("idle");
+    setDeleteStatus("idle");
   };
 
   const addTag = (value: string) => {
@@ -420,13 +429,13 @@ export function PromptsPage() {
     const id = draft?.id;
     if (!id) return;
     await confirmEdit(`删除提示词“${draft.title || "未命名提示词"}”？此操作无法撤销。`, async () => {
-      setSaveStatus("deleting");
+      setDeleteStatus("deleting");
       try {
         await repository.deletePrompt(id);
         dismissEditor();
         await load();
       } catch {
-        setSaveStatus("delete-error");
+        setDeleteStatus("error");
       }
     });
   };
@@ -586,17 +595,19 @@ export function PromptsPage() {
             </header>
             <fieldset className="prompt-editor-form" disabled={deleting}>
               <div className="prompt-editor-topbar">
-                <span role="status" className={`save-status ${missingContent ? "error" : saveStatus}`}>
+                <span role="status" className={`save-status ${missingContent ? "error" : editorStatus}${deleteFailed ? " delete-error" : ""}`}>
+                  {deleteFailed && <span>删除失败，请重试</span>}
                   {missingContent && <span id="prompt-content-error">正文为空，暂未保存</span>}
-                  {saveStatus === "saving" && "保存中…"}
+                  {editorStatus === "saving" && <span className="prompt-save-result">保存中…</span>}
                   {deleting && "删除中…"}
-                  {saveStatus === "saved" && <><Check aria-hidden="true" size={13} />已保存</>}
-                  {saveStatus === "delete-error" && "删除失败，请重试"}
-                  {saveStatus === "error" && <>保存失败，已保留当前内容
+                  {editorStatus === "saved" && <span className="prompt-save-result">
+                    <Check aria-hidden="true" size={13} />{deleteFailed ? "修改已保存" : "已保存"}
+                  </span>}
+                  {editorStatus === "error" && <>保存失败，已保留当前内容
                     <button type="button" disabled={emptyContent} onClick={() => void flushPrompt(true)}>重试保存</button>
                     <button type="button" onClick={async () => { if (await confirmEdit("放弃未保存的修改？")) dismissEditor(); }}>放弃修改</button>
                   </>}
-                  {saveStatus === "idle" && !missingContent && (draft.id && !emptyContent ? "修改后自动保存" : "输入正文后自动保存")}
+                  {editorStatus === "idle" && !missingContent && !deleteFailed && (draft.id && !emptyContent ? "修改后自动保存" : "输入正文后自动保存")}
                 </span>
                 <div>
                   <button type="button" className={`prompt-copy-button ${copyStatus}`} disabled={emptyContent}

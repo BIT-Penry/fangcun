@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as aiService from "../../shared/aiService";
 import { BookmarkEditor } from "./BookmarkEditor";
 
 const baseProps = {
@@ -11,7 +12,13 @@ const baseProps = {
   onSave: vi.fn().mockResolvedValue(undefined),
 };
 
+const service: aiService.AiSettings = {
+  configured: true, provider: "custom", displayName: "测试服务", baseUrl: "https://model.example/v1", model: "sample",
+};
+
 describe("BookmarkEditor metadata", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
   it("prefills the full nested path when adding within a folder", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -70,6 +77,8 @@ describe("BookmarkEditor metadata", () => {
 
   it("keeps manual saving available when metadata fetching fails", async () => {
     const user = userEvent.setup();
+    vi.spyOn(aiService, "getAiServiceConfig").mockResolvedValue(service);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const onSave = vi.fn().mockResolvedValue(undefined);
     const aiMetadataLoader = vi.fn().mockRejectedValue(new Error("offline"));
     render(<BookmarkEditor {...baseProps} onSave={onSave} aiMetadataLoader={aiMetadataLoader} />);
@@ -88,6 +97,8 @@ describe("BookmarkEditor metadata", () => {
 
   it("uses AI metadata when the user explicitly requests AI整理", async () => {
     const user = userEvent.setup();
+    vi.spyOn(aiService, "getAiServiceConfig").mockResolvedValue(service);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const aiMetadataLoader = vi.fn().mockResolvedValue({
       title: "面向开发者的示例文档",
       description: "介绍示例接口的主要用途与使用方式。",
@@ -100,10 +111,112 @@ describe("BookmarkEditor metadata", () => {
     await user.type(screen.getByLabelText("网页地址"), "https://example.com/docs");
     await user.click(screen.getByRole("button", { name: "AI 获取网页信息" }));
 
-    await waitFor(() => expect(aiMetadataLoader).toHaveBeenCalledWith("https://example.com/docs"));
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/example\.com.*域名、标题、简介和正文片段.*测试服务.*model\.example.*费用/s));
+    expect(confirm.mock.calls[0][0]).not.toMatch(/\/docs|\/v1/);
+    await waitFor(() => expect(aiMetadataLoader).toHaveBeenCalledExactlyOnceWith("https://example.com/docs", {
+      name: service.displayName, endpoint: service.baseUrl,
+    }));
     expect(await screen.findByDisplayValue("面向开发者的示例文档")).toBeInTheDocument();
     expect(screen.getByDisplayValue("介绍示例接口的主要用途与使用方式。")).toBeInTheDocument();
     expect(screen.getByText("AI 已生成标题与简介，可继续修改")).toBeInTheDocument();
+  });
+
+  it("先核对服务，确认前不读网页，取消后仍可单独读取和保存", async () => {
+    const user = userEvent.setup();
+    let answer!: (ok: boolean) => void;
+    const pending = new Promise<boolean>(resolve => { answer = resolve; });
+    vi.spyOn(aiService, "getAiServiceConfig").mockResolvedValue(service);
+    vi.spyOn(window, "confirm").mockReturnValue(pending as unknown as boolean);
+    const aiMetadataLoader = vi.fn().mockResolvedValue({ title: "AI 标题" });
+    const metadataLoader = vi.fn().mockResolvedValue({ title: "网页标题" });
+    const onSave = vi.fn();
+    render(<BookmarkEditor {...baseProps} metadataLoader={metadataLoader} aiMetadataLoader={aiMetadataLoader} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("网页地址"), { target: { value: "https://example.org/docs?lang=zh" } });
+    await user.click(screen.getByRole("button", { name: "AI 获取网页信息" }));
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(aiMetadataLoader).not.toHaveBeenCalled();
+    expect(metadataLoader).not.toHaveBeenCalled();
+    await act(async () => { answer(false); await pending; });
+    expect(aiMetadataLoader).not.toHaveBeenCalled();
+    expect(metadataLoader).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "联网读取" }));
+    expect(await screen.findByDisplayValue("网页标题")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({title: "网页标题"}));
+  });
+
+  it.each([
+    ["未配置", /请先.*配置 AI 服务/],
+    ["读取失败", /未能读取智能服务设置/],
+    ["地址无效", /接收地址无效/],
+  ] as const)("智能服务%s时不访问网站或 AI，保留手动保存", async (reason, hint) => {
+    const user = userEvent.setup();
+    const config = vi.spyOn(aiService, "getAiServiceConfig");
+    if (reason === "读取失败") config.mockRejectedValue(new Error("unavailable"));
+    else if (reason === "地址无效") config.mockResolvedValue({ ...service, baseUrl: "invalid" });
+    else config.mockResolvedValue({ ...service, configured: false });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const loader = vi.fn().mockResolvedValue({ title: "网页标题" });
+    const onSave = vi.fn();
+    render(<BookmarkEditor {...baseProps} metadataLoader={loader} aiMetadataLoader={loader} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("网页地址"), { target: { value: "https://example.org/" } });
+    await user.click(screen.getByRole("button", { name: "AI 获取网页信息" }));
+    expect(await screen.findByText(hint)).toBeVisible();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(loader).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保存书签" }));
+    expect(onSave).toHaveBeenCalledOnce();
+  });
+
+  it.each(["修改网址", "关闭编辑器"])("核对服务后%s时失效，即使确认也不访问网站", async action => {
+    let answer!: (ok: boolean) => void;
+    const pending = new Promise<boolean>(resolve => { answer = resolve; });
+    vi.spyOn(aiService, "getAiServiceConfig").mockResolvedValue(service);
+    vi.spyOn(window, "confirm").mockReturnValue(pending as unknown as boolean);
+    const loader = vi.fn().mockResolvedValue({ title: "网页标题" });
+    const view = render(<BookmarkEditor {...baseProps} metadataLoader={loader} aiMetadataLoader={loader} />);
+    const url = screen.getByLabelText("网页地址");
+    fireEvent.change(url, { target: { value: "https://example.org/a" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: "AI 获取网页信息" }));
+    expect(window.confirm).toHaveBeenCalledOnce();
+    if (action === "关闭编辑器") view.unmount();
+    else {
+      fireEvent.change(url, { target: { value: "https://example.org/b" } });
+      fireEvent.change(url, { target: { value: "https://example.org/a" } });
+    }
+    await act(async () => { answer(true); await pending; });
+    expect(loader).not.toHaveBeenCalled();
+  });
+
+  it("读取配置时修改网址不弹出过期请求，也不发送", async () => {
+    let finish!: (value: aiService.AiSettings) => void;
+    const config = new Promise<aiService.AiSettings>(resolve => { finish = resolve; });
+    vi.spyOn(aiService, "getAiServiceConfig").mockReturnValue(config);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const loader = vi.fn().mockResolvedValue({ title: "网页标题" });
+    render(<BookmarkEditor {...baseProps} metadataLoader={loader} aiMetadataLoader={loader} />);
+    const url = screen.getByLabelText("网页地址");
+    fireEvent.change(url, { target: { value: "https://example.org/a" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: "AI 获取网页信息" }));
+    fireEvent.change(url, { target: { value: "https://example.org/b" } });
+    await act(async () => { finish(service); await config; });
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(loader).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "保存书签" })).toBeEnabled();
+  });
+
+  it("将确认的服务名与端点绑定到本次原生命令", async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(service).mockResolvedValueOnce("确认")
+      .mockResolvedValueOnce({ title: "整理结果", aiEnhanced: true });
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    render(<BookmarkEditor {...baseProps} />);
+    fireEvent.change(screen.getByLabelText("网页地址"), { target: { value: "https://example.org/doc?lang=zh#part" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: "AI 获取网页信息" }));
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["get_ai_service_config", "plugin:dialog|message", "fetch_ai_bookmark_metadata"]);
+    expect(invoke.mock.calls[2][1]).toEqual({
+      url: "https://example.org/doc?lang=zh", recipient: { name: service.displayName, endpoint: service.baseUrl },
+    });
+    expect(screen.getByDisplayValue("整理结果")).toBeVisible();
   });
 
   it("selects nested folders and reuses existing tags", async () => {

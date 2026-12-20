@@ -208,6 +208,7 @@ try {
     Invoke-FangcunControl '跳过'
     $null = Wait-FangcunControl '尚未配置 AI 服务'
     Save-FangcunWindow '08-ai'
+    if ($env:GITHUB_ACTIONS -eq 'true') { Test-FangcunHttpGuidance }
 
     $mainHandle = $handle
     $fixture = Start-Process powershell.exe -NoNewWindow -PassThru -ArgumentList '-NoProfile', '-STA', '-File', "$PSScriptRoot\windows-selection-fixture.ps1"
