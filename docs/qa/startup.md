@@ -60,3 +60,36 @@ MAS=1 VARIANTS=safe SCENARIOS=popup,selection node check.mjs mas
 - 模拟 Win32，未打开任何按需模块时，文字识别「系统提取」和模拟浏览器打开失败后的 IP 工具错误提示均为 14 px。两个入口的前后截图各自一致。此项只验证前端条件分支。
 - 候选副本另执行 `VITE_FANGCUN_CHANNEL=mas node_modules/.bin/vite build --manifest --outDir store`。商店预检清单无 SelectionBar 分块，代码无 `selection-bar-reset`、`selection_bar_action` 和站外更新进度事件，保留手动翻译命令。实测手动翻译可输入，浮条入口回到主窗口。未签名或提交商店。
 - 项目根目录执行 `node_modules/.bin/vitest run src/app src/features/tools/LocalTools.test.tsx src/features/translation/TranslationResult.test.tsx src/features/formula --reporter=dot`，11 个测试文件 54 项通过，`node_modules/.bin/tsc --noEmit` 通过。定向测试有 Node 本地存储路径提示和 AppBootstrap 模拟资料缺少列表键的 React 提示。完整发布验收见[发布清单](../../RELEASE_CHECKLIST.md)。
+
+## 第 13 轮同环境启动、大库检索与打包评估
+
+2026-12-20，macOS 26.6.2 arm64、Chrome 159.0.8154.108、Node v25.1.0。对第 13 轮生产入口 `dist/assets/index-BbFndOnc.js`（828,726 B / gzip 265,281 B，SHA-256 `3c0f0f7ebe3c09d96f3c96ebd8a3123667bc96424b99921db45daf21c8d1ca6f`，禁用缓存 `Cache-Control: no-store`）在内存 SQLite 下同环境复测，报告与脚本保存在本机 `output/goal/round13-perf/REPORT.md`。
+
+### 首页启动与全局搜索
+
+| 指标（p50 / p95，ms） | 小库（18 条，n=20） | 大库（15,000 条，n=15） |
+| --- | ---: | ---: |
+| 首页 FCP | 140.0 / 180.0 | 124.0 / 180.0 |
+| 最近条目入 DOM | 241.0 / 315.4 | 229.5 / 304.0 |
+| 最近条目绘制完成 | 248.6 / 322.7 | 231.6 / 304.4 |
+| `ScriptDuration` | 81.31 / 94.76 | 80.13 / 93.23 |
+| 首页 JS 堆 / 最大 CLS | 5.76 MiB / 0.0005 | 5.85 MiB / — |
+
+纯入口 `index-BbFndOnc.js` 拉取、解析并执行耗时（n=12）为 47.6 / 59.7 ms，其中 `ScriptDuration` 仅 26.76 / 31.21 ms；首页启动耗时不受数据库行数增长影响。全局搜索在 3 组关键词（「二维码」16 命中 / 「备份」16 命中 / 「PyTorch」15 命中，n=20）下的实测：
+
+- **Vitest `GlobalSearch.bench.jsx`（15,000 条）**：首条结果 2.99 / 3.70、2.20 / 3.15、143.67 / 164.51 ms；全部结果 137.76 / 143.77、135.04 / 136.44、143.67 / 164.51 ms。
+- **无头 Chrome（3,000 条）**：首条 1.60 / 2.20、1.50 / 2.00、129.40 / 152.10 ms；全部绘制 146.6 / 313.2、143.0 / 180.4、144.4 / 159.5 ms；3 路 SQLite 查询合计 p50 为 3.19–3.97 ms。
+- **无头 Chrome（15,000 条）**：首条 1.60 / 2.30、1.50 / 2.20、132.60 / 149.00 ms；全部绘制 157.4 / 243.3、152.2 / 172.0、148.3 / 160.2 ms；3 路 SQLite 查询合计 p50 为 10.94–13.65 ms（120 ms 防抖占主导）。
+
+### 新发现的大资料库渲染瓶颈
+
+1. **`SkillsPage` 未分批 DOM 渲染（R13-01）**：1,000 条技能挂载 33,135 个 DOM 节点（加载 676.9 ms，清筛选 482.6 / 606.3 ms）；5,000 条技能挂载 165,135 个 DOM 节点，加载冻结 2,965.0 ms、清筛选卡顿 2,549.8 / 3,070.7 ms。对比 `BookmarksPage` 已通过 `BOOKMARK_CARD_BATCH_SIZE` 将初始 DOM 限制在约 1,320 个节点。
+2. **`BookmarksPage.tsx:832` 未归类书签 $O(N^2)$ 分组展开（R13-02）**：5,000 条全未归类书签（同落入 `null` 键）加载耗时 770.3 ms、清筛选 p95 179.3 ms；相同 5,000 条分散到 20 个文件夹仅需 392.9 ms / 49.0 ms（加载慢 96%，清筛选 p95 慢 266%）。
+
+### 主包构成、KaTeX 重复打包与拆包建议
+
+`index-BbFndOnc.js`（828.73 kB）主要构成：React 与 Router 253.9 kB（30.7%）、Markdown/Unified/Micromark/Remark/Hast 220.4 kB（26.6%，非首页使用）、非首页业务路由 187.3 kB（22.6%）、Tauri API 55.0 kB（6.6%）、首页核心 53.3 kB（6.4%）、`lucide-react` 20.2 kB（2.4%）、首页默认折叠面板（`PaperTracker`/`News`）20.0 kB（2.4%）、`fflate` 14.0 kB（1.7%）。
+
+- **KaTeX 重复打包（R13-03，零折中高收益）**：懒加载分块 `index-EotaJ3DU.js`（276.1 kB）经 `rehype-katex@7.0.1` 打入 `katex@0.16.47`，而 `dictionaryShared-B4Lb2oDK.js`（264.7 kB）直接打入 `katex@0.18.4`。首开翻译、查词或划词浮条同时加载两套（额外 609.4 kB JS）；统一至单版本可无损省去约 265 kB 原始 JS（约 79 kB gzip），使翻译首开 JS 减少约 43%。
+- **拆包结论**：不应仅为消除 Vite 500 kB 告警拆分书签、提示词、技能等主侧栏高频路由。入口纯 `ScriptDuration` 仅 26.76 ms，即使延后全部约 421 kB 非首页代码，首页启动上限收益仅约 13–24 ms，却会让主列表页首开增加 15–45 ms。后续仅值得按需延迟 `MarkdownView` 封装（220.4 kB）与低频页（`Settings`/`ImageTools`/`PaperTracker`，约 83 kB），且优先级明确排在 `SkillsPage` 分批渲染（省约 2.9 s）、`BookmarksPage.tsx:832` 去 $O(N^2)$（省 377 ms）与 KaTeX 去重（省约 265 kB）之后。
+- **未覆盖边界**：上述启动与检索样本均使用内存 SQLite，15,000 条真实磁盘 SQLite 文件冷启动 I/O 尚未实测。

@@ -51,3 +51,33 @@ node output/goal/perf/soak-report.mjs repeat-light repeat-dark repeat-search
 | 进程 CPU | 采样中位 0%，最高 2.2%。进程累计 CPU 时间从 1.01 秒到 2.00 秒 |
 
 同时运行编译和浏览器测试，系统可能回收空闲内存。未统计 WebKit 内容、图形和网络进程。此组只作短时空闲基线，不能据此推断整机占用、主动使用的增长速度、长时泄漏或优化收益。
+
+## 第 13 轮扩展长跑、堆增长定因与 Mac 原生多进程采样
+
+2026-12-20，macOS 26.6.2 arm64、Chrome 159.0.8154.108、Node v25.1.0。测试对象为第 13 轮生产入口 `dist/assets/index-BbFndOnc.js`（828,726 B，gzip 265,281 B，SHA-256 `3c0f0f7ebe3c09d96f3c96ebd8a3123667bc96424b99921db45daf21c8d1ca6f`）与隔离原生独立包 `com.fangcun.quality-r13`（二进制 SHA-256 `d6963aadf787f3600e11aef6a3911a04c46152710979869ebfd94d4039438f94`）。未触碰真实用户资料，完整脚本与日志保存在本机 `output/goal/round13-perf/REPORT.md`。
+
+### 浏览器 120–240 轮隔离与第 5 轮堆增长定因
+
+- **扩展交互长跑（`soak-r13-extended`，120 轮 + 30.0 s 静置）**：覆盖首页今日状态编辑与预设、技能「通用 Markdown」筛选与详情保存、书签搜索与 HTML 导入预览策略切换/取消、Markdown/KaTeX、额度提醒、设置、全局搜索防抖取消以及 363 次延迟在途 SQL 取消。全程 0 错误、0 外部请求、0 未处理 IPC、0 残留弹窗或未保存标记。各检查点不变量恒定：回收后 DOM 节点 1,825、活元素 294、JS 监听器 224、模拟 Tauri 回调 6、分离 DOM 306 → 306（增量 0）。
+- **回收后 JS 堆曲线（MiB）**：i=0 7.435 → i=20 9.316（+1.881）→ i=40 9.722（+0.406）→ i=60 10.087（+0.365）→ i=80 10.374（+0.287）→ i=100 10.476（+0.102）→ i=120 10.555（+0.079）→ 静置 30 s 后回收 10.555（+0.000）。30.0 s 空闲段审计：`ScriptDuration` 增量 0.00 ms、`TaskDuration` 增量 15.31 ms（0.05%）、`LayoutCount` 增量 0、IPC 增量 0。
+- **三臂 240 轮对照与 V8 `.heapsnapshot` 保留者差值**：
+
+| 隔离实验（240 轮） | i=0 | i=20 | i=120 | i=240 | 末 60 轮增量 | DOM / 监听器 | V8 快照差值（应用侧 JS 泄漏） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `arm1-pw-expose-search` | 4.141 | 5.001 | 5.395 | 5.489 | +0.046 MiB（0.77 KiB/轮） | 1,086 / 222 | 有界收敛 |
+| `arm2-inpage-search`（无 Playwright 循环开销） | 3.929 | 4.786 | 5.000 | 5.099 | +0.010 MiB（0.17 KiB/轮） | 1,037 / 217 | i=120→240：+104,140 B JIT / 0 B 应用 JS |
+| `arm3-inpage-routes`（多路由 + Markdown/KaTeX） | 5.805 | 7.528 | 8.072 | 8.281 | +0.055 MiB（0.94 KiB/轮） | 1,150 / 208 | i=120→240：+219,872 B JIT + 259,328 B Blink 缓存 / 0 B 应用 JS |
+
+`soak-r13-extended` 的 i=60→120 快照差值同样为 +488,604 B JIT + 472,200 B Blink 缓存、0 B 应用 JS。由此证实第 5 轮观察到的约 0.90 MiB 增长来自有界的 V8 分层 JIT 编译产物（`InstructionStream`、`TrustedByteArray`、`ProtectedFixedArray`、`Code` 随热点编译完成渐近收敛）与有界 Blink/DevTools 内部缓冲（Playwright `page.route` 产生的 `blink::NetworkResourcesData`、150 条 `Performance` 时间线缓冲与 `NGShapeCache` LRU），并非应用内存泄漏。
+
+### Mac 原生主进程与 WebKit 辅助进程内存及 CPU（关闭第 10 轮缺口）
+
+同期跟踪全部 4 个进程（`fangcun` 主进程 + `com.apple.WebKit.WebContent` + `GPU` + `Networking`），覆盖 60 s 冷空闲基线（`native-standalone`）以及 AX 驱动 5 轮多路由主动操作（书签 → 提示词 → 技能 → 工具 → Markdown → 翻译 → 设置 → 首页搜索，39.9 s）与 30 s 静置恢复（`native-standalone-verified`）。
+
+| 阶段 | 合计物理占用（`footprint`） | 进程拆分（MiB） | 合计 RSS / CPU |
+| --- | ---: | --- | --- |
+| 60 s 冷空闲 / 活跃前 | 111.12 / 105.17 MiB | 主进程 31.17/24.58、`WebContent` 54.09/55.30、`GPU` 19.19/18.81、`Networking` 6.67/6.48 | 合计 RSS 中位 145.38 MiB；59.4 s 累计 CPU 增量 0.02 s |
+| 39.9 s 活跃多路由负载 | 284.70 MiB | `WebContent` 154.42（峰 161.42）、`GPU` 89.30（峰 114.95）、主进程 34.45（峰 34.89）、`Networking` 6.53 | 合计 RSS p50 / 最大 236.76 / 263.07 MiB；CPU p50 / p95 / 最大 6.7% / 19.2% / 26.1%（累计 2.96 CPU-s，平均 7.4% 单核） |
+| 活跃后静置 30 s 恢复 | 174.71 MiB（回落 110.0 MiB） | `GPU` 降 65.4 MiB，`WebContent` 降 44.4 MiB | CPU 中位立即回落至 0.0%（28.6 s 累计 0.01 CPU-s，全 4 进程合计 0.035%） |
+
+第 10 轮仅采样主进程空闲 RSS（28.19 MiB）掩盖了约 72% 位于 WebKit 辅助进程的空闲占用。**未覆盖边界**：Windows 原生 WebView2（`msedgewebview2.exe`）多进程长稳/内存/CPU、Mac 多小时及真实系统休眠唤醒长稳，以及 MAS 沙盒包（`com.fangcun.mas-preflight`）独立活跃负载内存采样仍待补测。

@@ -67,6 +67,12 @@
 | 第十轮 Windows | [安装、许可、WebView2 和 142 项 Rust 测试通过](https://github.com/BIT-Penry/fangcun/actions/runs/50598302192)，跳过 4 项公网。第 13 步文件选择器自动化未过，6 张图中未见书签预览 | windows-50598302192、[原生检查](docs/qa/native.md) |
 | 第十一轮界面与预检 20216ba | 三尺寸两主题 156 张，逐组查看缩略图，另有[独立 76 场景与 115 张图](docs/qa/review-11.md)。Mac 沙盒 31 条取消恢复焦点，提醒两次成功反馈，实际副窗口与后台行为仍待验 | matrix11、round11/mas-audit.log、[原生检查](docs/qa/native.md)、[预检记录](docs/store/preflight.md) |
 | 第十轮原生资源基线 | 空闲 908.8 秒，原生主进程 181 个样本，RSS 中位数 28.19 MiB。未包含 WebKit，不足以证明整体长期稳定 | [资源采样](docs/qa/soak.md) |
+| 第十二轮评审 256ed74 | 前端 70 文件 744 项、类型与构建通过，独立评审 11 组脚本 78 场景 123 张整窗图，发现 P0 R12-02 与 R12-01/03/04。常规 [Mac CI](https://github.com/BIT-Penry/fangcun/actions/runs/50601294444) 通过；Windows 预览 [50599826221](https://github.com/BIT-Penry/fangcun/actions/runs/50599826221) 与 [50601294442](https://github.com/BIT-Penry/fangcun/actions/runs/50601294442) 因 UIA2 将文件框降级为 50033 在第 13 步中止（Rust 143 项通过、4 项跳过） | [第 12 轮评审](docs/qa/review-12.md)、[原生记录](docs/qa/native.md) |
+| 第十三轮集成门禁 816995f / 78eed58 | `npm run typecheck` 0 错误，前端 70 文件 778 项通过（+34），生产构建通过（`index-BbFndOnc.js` 828.73 kB，保留 > 500 kB 提示），默认 Rust 162 项通过、4 项公网跳过。双分支常规 CI [50608957146](https://github.com/BIT-Penry/fangcun/actions/runs/50608957146) 与 [50608960619](https://github.com/BIT-Penry/fangcun/actions/runs/50608960619) 全绿。集成 Playwright+SQLite 9/9 套件复验 R12-01..04 全部通过 | [第 13 轮评审](docs/qa/review-13.md) |
+| 第十三轮 Windows 托管预览 | [50607220702](https://github.com/BIT-Penry/fangcun/actions/runs/50607220702) 确认 Win32 回退编译通过，但在文字识别粘贴焦点竞态中止；加固后 [50608960623](https://github.com/BIT-Penry/fangcun/actions/runs/50608960623) 全绿（551 许可零缺失、第 13 步 46 张 PNG 零失败、1/30/31 书签导入、C01/C02、桌面浮窗、5/5 `[readers]`、Rust 143 项通过、4 项跳过）。物理 Win 10/11 的 W04/W02/IME/高 DPI/读屏待验 | [原生记录](docs/qa/native.md) |
+| 第十三轮 Mac 原生与 MAS 预检 | MAS 预检（Rust 147 项通过、4 项公网跳过）实测内核 `sandbox_check == 1`、零应用侧沙盒拒绝、无站外更新与私有面板；独立与预检包验证 WKWebView R12-01..04、Dock/⌘Q/⌘W/红灯焦点返回、前台计算器下真实跨应用桌面浮窗、去重、静音、实遇 429 退避与坏缓存恢复。真实休眠/时区、VoiceOver 与正式签名待验 | [原生记录](docs/qa/native.md) |
+| 第十三轮更新与资料保护 | Rust 定向 95/95、前端 11 文件 111/111 及恢复专项 1/1 通过；U1 实测 187.34 s 超时阈值、断流/429/缺长度/坏签/暂停续传/安装失败重试与文案审计；D1/D2/R1/C02/C08 通过三版迁移、17 类坏包拒绝、安全副本损坏拦截、28 份只读库校验、WAL 回滚、技能 PNG 逐字节保真与旧远程 HTTP 拦截 | [升级与恢复记录](docs/qa/upgrade.md)、`output/goal/round13-updater/REPORT.md` |
+| 第十三轮长稳与性能 | 120–240 轮浏览器压测与 V8 快照差值证明第 5 轮堆增长属有界 JIT 与 Blink 缓存（应用侧泄漏 0 B）；Mac 实测主进程 + WebKit 3 辅助进程空闲 111.12 / 105.17 MiB、活跃 284.70 MiB、静置 30 s 回收至 174.71 MiB；新发现 R13-01（`SkillsPage` 5k 未分批 2.97 s）、R13-02（`BookmarksPage:832` 未归类 $O(N^2)$）与 R13-03（重复 KaTeX） | [长时运行](docs/qa/soak.md)、[启动与检索](docs/qa/startup.md)、`output/goal/round13-perf/REPORT.md` |
 
 ## 独立评审门槛
 
@@ -85,5 +91,7 @@
 | [9](docs/qa/review-09.md) | 97 | 93 | 95 | 94 | 89 | 86 | 59 | 90.20，未通过 |
 | [10](docs/qa/review-10.md) | 95 | 88 | 83 | 84 | 89 | 82 | 59 | 84.70，未通过 |
 | [11](docs/qa/review-11.md) | 92 | 88 | 89 | 89 | 94 | 82 | 59 | 86.55，未通过 |
+| [12](docs/qa/review-12.md) | 93 | 89 | 82 | 79 | 94 | 82 | 59 | 84.05，未通过 |
+| [13](docs/qa/review-13.md) | 96 | 91 | 90 | 86 | 96 | 86 | 62 | 88.40，未通过 |
 
 只有经明确授权才可正式提交商店或发布新版。验收未完成前保留回退与排查证据，完成后清理本轮可再生临时副本并复核。

@@ -84,3 +84,43 @@ Mac 菜单采用 AppKit 的 [applicationShouldTerminate](https://developer.apple
 全路径打开本轮沙盒预检包。从首页进入额度重置详情，连续两次打开「测试提醒」，前台示例默认焦点在「知道了」。点「测试桌面浮窗」后，主窗口两次都报告「测试浮窗已显示，15 秒后自动关闭」，焦点仍在主窗口。预检代码会在窗口不可见、成为主窗口或按键窗口时返回错误。实际截图仅包含主窗口，未取得独立桌面浮窗截图、15 秒消失、手动关闭和切至其他应用的证据。
 
 回到首页，打开原生导入，选择同一 31 条样本。联网复选框数值 0，预览焦点在关闭按钮，Esc 后库仍为空，焦点在「导入 HTML」。与第十轮 HTML 根节点相比，用户可直接再次选文件。退出后商店预检回退 11 的签名、摘要、数据库与 8 项文件核对通过。
+
+## 第十一至十三轮 Windows 托管预览
+
+- **[第十一轮 Windows 预览](https://github.com/BIT-Penry/fangcun/actions/runs/50599826221)**（`codex/windows`，SHA `20216ba`，08:05:39Z–08:17:52Z UTC）：安装、许可、WebView2 及第 15 步 Windows 后端 Rust（143 项通过，4 项公网测试跳过）均通过。第 13 步完成文字校对与取消关闭后，在系统文件框报 `File name host=True, file name edits=0`（`scripts/windows-product-fixture.ps1:203`），自动化查询 `ControlType::Edit = 50004` 未命中，后续步骤中止。
+- **[第十二轮 Windows 预览](https://github.com/BIT-Penry/fangcun/actions/runs/50601294442)**（`codex/windows`，SHA `256ed74`，`FANGCUN_TEST_READERS=true`，08:21:18Z–08:33:37Z UTC）：Steps 1–12（551 项许可零缺失、`Fangcun-Windows-x64-preview` 7,333,298 B、`fangcun.exe` 25,663,488 B、`LICENSE` 与 `THIRD_PARTY_NOTICES.txt` 哈希匹配、WebView2 158.0.4370.61）、Step 14（6 张 PNG）及 Step 15（Rust 143 项通过，4 项跳过）均通过。第 13 步通过启动、跳过引导、文字粘贴/合并/编辑、`#32770` 原生关闭取消与复制校验，随后在 1 条书签导入处中止（`scripts/windows-product-fixture.ps1:214`）：日志证实 `#32770` 对话框内存在 `FileNameControlHost`（1148）与可用「打开」按钮（`direct=True, class=Button, visible=True, enabled=True, labelLength=5`），但 Windows Server 2025 上 PowerShell 5.1 的托管 UIA2 将 `ComboBoxEx32`/`ComboBox`/`Edit` 全部降级为 `ControlType=50033 (Pane)` 且 `writable=False`；下载查看 `failure.png` 见书签页显示「正在读取...」，确认问题位于自动化 UIA 门禁而非应用选择器损坏。同期常规 CI [Run 50601294444](https://github.com/BIT-Penry/fangcun/actions/runs/50601294444)（`macos-latest`，SHA `256ed74`）通过（前端 70 文件 744 项、Rust 162 项通过、4 项跳过）。
+- **[第十三轮首次 Windows 预览](https://github.com/BIT-Penry/fangcun/actions/runs/50607220702)**（`codex/windows`，SHA `816995f`，`FANGCUN_TEST_READERS=true`，09:24:00Z–09:38:05Z UTC）：Steps 1–12（551 项许可零缺失、安装包 7,337,536 B、`fangcun.exe` 25,667,584 B、WebView2 158.0.4370.61）、Step 14（4 张 PNG）与 Step 15（Rust 143 项通过、4 项跳过）均通过。新增 C# 5.0 `FangcunTaskDialog` Win32 `Edit` HWND 回退代码在 PowerShell 5.1 `Add-Type` 零错误编译通过。第 13 步在渲染完 `01-home`、`02-bookmarks`、`03-tools` 后，于尚未触及书签选择器前触发既有焦点竞态：脚本在「文字识别」的「校对文字」文本框尚未获得键盘焦点时即执行 `SendKeys('^v')`，导致粘贴落空并报 `Unexpected field value: 校对文字`（`scripts/windows-product-fixture.ps1:31`）。同期常规 CI [Run 50607220706](https://github.com/BIT-Penry/fangcun/actions/runs/50607220706) 与 [Run 50607216792](https://github.com/BIT-Penry/fangcun/actions/runs/50607216792) 均通过（前端 70 文件 778 项、Rust 162 项通过、4 项跳过）。
+- **[第十三轮 Windows 预览全绿](https://github.com/BIT-Penry/fangcun/actions/runs/50608960623)**（`codex/windows`，SHA `78eed58`，仅加固 `scripts/windows-product-fixture.ps1` `Focus-FangcunEditor` 焦点等待，+48/−5 行，`FANGCUN_TEST_READERS=true`，09:42:05Z–09:52:57Z UTC）：**全步骤通过**。
+  - Steps 1–12 通过：551 项许可零缺失、`/S` 静默安装退出码 0（`fangcun.exe` 25,667,584 B）、`LICENSE` 与 `THIRD_PARTY_NOTICES.txt` 哈希匹配、WebView2 158.0.4370.61。
+  - Step 13（耗时 1 分 54 秒，46 张 PNG，0 张 `failure.png`）全部跑通：
+    1. 文字识别粘贴、合并断行、编辑、原生关闭取消（「保留正在编辑的内容？」，`CommandButton_1001=继续编辑`）与复制校验通过；
+    2. 1、30、31 条本地书签导入预览与取消（C01）：三档均经由 Win32 `Edit` HWND 回退路径（保留同进程 PID、`#32770`、`IsChild`、1148 宿主祖先、非只读、`WM_GETTEXT` 精确回读与 `ID=1`「打开」按钮核验）通过，确认默认离线提示（「本次 N 条书签仅在本机导入，联网默认关闭。」）、单个未勾选「联网补全网页资料」、无 AI 选项，取消后书签库保持为空；
+    3. 书签保存「方寸预览书签」（`https://fangcun-preview.invalid/bookmark`）、原生删除取消、关闭并重启后网址与标题持久恢复通过；
+    4. PowerToys 选图框打开与取消保留校对草稿与剪贴板，未触发任何 OCR 引擎；
+    5. 桌面提醒浮窗（「方寸 · 额度重置提醒」）显示且不抢焦点，点击「查看」正常回跳；
+    6. Ctrl+K 全局搜索、二维码图片复制、有道快捷翻译、划词与通用设置、AI 远程 HTTP 警告与回环放行（C02，未输密钥、未发请求、未保存服务）通过；
+    7. 外部 UIA 划词套件通过：密码框排除、鼠标拖拽浮条、同语种翻译、保持源窗口焦点（`source=True bar=False main=False`）、收起、Ctrl+Alt+T 与剪贴板还原；
+    8. 5/5 `[readers]` 阅读器全过：Chrome 159.0.8154.59 HTML、Edge 159.0.4402.55 HTML、Chrome PDF、Edge PDF（拖拽与快捷键）、SumatraPDF 3.6.1（拖拽、快捷键、受保护图片与手动粘贴）。
+  - Step 15 Windows 后端 Rust 143 项通过、0 失败、4 项公网测试跳过（`imports_academic_figure_repository_live`、`fetches_the_default_feeds`、`live_arxiv`、`live_reset_feed`）。目视复核 9 张下载截图，渲染清晰、无截断或溢出。同期双分支常规 CI [Run 50608960619](https://github.com/BIT-Penry/fangcun/actions/runs/50608960619) 与 [Run 50608957146](https://github.com/BIT-Penry/fangcun/actions/runs/50608957146) 均通过（前端 70 文件 778 项、Rust 162 项通过、4 项跳过）。
+  - 托管环境边界：Windows Server 2025 无法替代物理 Windows 10/11，仍未验证 W04（PowerToys ≥ 0.102.2933.0 离线验签、真机图片 OCR 与语言包缺失）、W02（断网缺 WebView2 静默安装）、中文输入法、高 DPI、Narrator 读屏、WebView2 升级/长稳及 Windows 端 4 项公网 Rust 测试。
+
+## 第十三轮 Mac 原生、沙盒预检与桌面浮窗
+
+2026-12-20，macOS 26.6.2（25G83）arm64，基线提交 `816995f`（使用第 13 轮 `dist/` `index-BbFndOnc.js`）。全程隔离运行，未修改 `/Applications/Fangcun.app`、真实用户目录或宿主时钟/时区/休眠设置；产物与日志保存在本机 `output/goal/mac-quality/round13/`。
+
+- **隔离构建与签名核验**：
+  - MAS 沙盒预检包（`com.fangcun.mas-preflight`，`方寸商店预检.app`）：`plutil -lint`、`node --check scripts/mas-preflight.mjs` 与 `check|test|build|audit` 通过（预检 Rust 测试 147 项通过、0 失败、4 项公网跳过）。严格 `codesign` 通过，二进制 SHA-256 `4b3c688ee901a975707de8ef4a387cccca7ed8017ea2fdc46011f9bacb9d4ca4`，`THIRD_PARTY_NOTICES.txt` 共 558 条覆盖 405 个 Cargo 包，`LC_BUILD_VERSION minos 11.0` 与 `LSMinimumSystemVersion 11.0` 一致（SDK 15.5）；entitlements 严格限定 `com.apple.security.app-sandbox`、`com.apple.security.network.client` 与 `com.apple.security.files.user-selected.read-write` 三项。
+  - 隔离独立验证包（`com.fangcun.quality-r13`，`方寸第13轮验证.app`）：隔离 `CFBundleIdentifier` 与 `KEYCHAIN_SERVICE = "com.fangcun.quality-r13"`（核对二进制零 `com.fangcun.app` 字符串），严格 `codesign` 通过，二进制 SHA-256 `d6963aadf787f3600e11aef6a3911a04c46152710979869ebfd94d4039438f94`。
+- **MAS 沙盒运行态（M01–M05）**：内核 `sandbox_check(65454, NULL, 0) == 1`（同活动监视器 `Sandbox = Yes`），`lsof` 与「设置 → 数据与恢复」核对工作目录与 SQLite 严格位于容器目录内。M02「设置 → 关于」显示「版本 0.5.2 由 Mac App Store 管理更新」，无站外更新控件；M03「设置 → 语言与权限」明示商店版不读取其他应用选区，二进制无 AX/CGEvent/全局快捷键与 `_setPreventsActivation:`/`ResetNoticePanel` 符号。核查系统 `com.apple.sandbox.reporting` 日志检出 0 条应用代码、文件、网络、Powerbox 或 SQLite 拒绝，仅 1 条标准 macOS WKWebView 框架启动探测（`deny(1) mach-lookup com.apple.Safari.SafeBrowsing.Service`，位于 `wry::wkwebview::navigation::navigation_policy`，无害）。
+- **真实 WKWebView 第 13 轮抽检与四路径退出保护**：
+  - R12-02：在沙盒 WKWebView 切换「专注开发」，核对 SQLite `daily_status` 行 `('2026-12-20', '💻', '专注开发', ...)`。
+  - R12-01：新建与编辑清空技能名称或 `SKILL.md` 正文后，焦点自动从下方文本区跳回对应字段并将错误横幅滚入视口；「取消编辑」触发原生 `AXSheet` 放弃确认保护草稿。
+  - R12-03 / M04 / C01：经 Powerbox `NSOpenPanel` 打开中文含空格路径 `测试书签 样本/`：Esc 取消后焦点返回「导入 HTML」且 0 写入；0 条与全重复（「保留现有书签」）隐藏联网选项、禁用导入并可用「重新选择文件」直选 `1条-书签 样本.html`；混合重复（1 旧 + 1 新）在「保留现有书签」与「补全缺失信息」间正确切换「本次 1 条」与「本次 2 条」；1、30、31 条样本默认关闭联网，勾选联网后未配服务时 AI 选项保持禁用；旧远程 `favicon_url` 保留原值不自动拉取，编辑器显式展示「加载网站图标」。
+  - R12-04：在 860×600、1120×720、1440×900 × 深浅主题共 6 组真实 WKWebView 截图核查，「通用 Markdown」下拉框稳定保持固有尺寸 118 × 22、零截断，工具栏单行无重叠（搜索框宽 289 / 400 / 702 px）。
+  - 四路径退出保护（独立验证包）：Markdown 含未保存草稿时，红色关闭按钮 → Esc、⌘W → Return（「继续编辑」）、⌘Q → Esc，以及真实 macOS Dock 菜单（`AXDockItem` → `AXShowMenu` → 退出）→「继续编辑」均弹出原生 `NSAlert`（「保留正在编辑的内容？」）、保留草稿并将焦点返回 `AXTextArea (Markdown)`；再次通过 Dock 退出点「放弃并退出」进程正常结束。
+  - C02：自定义 AI 服务输入 `http://model.example.invalid/v1` 立即告警远程须改用 HTTPS，改为 `http://127.0.0.1:11434` 后清除（ad-hoc 临时签名包触发 `SecurityAgent` ACL 阻挡 CLI 写入钥匙串，旧配置重启持久化见[升级与恢复记录](upgrade.md)模拟钥匙串验证）。
+- **跨应用桌面提醒浮窗实证（N1、C10）**：前台保持计算器（`com.apple.calculator`）激活，实测两个原生包（layer 101，368 × 134，坐标 1536, 46）：
+  - **MAS 预检包（公开 `orderFrontRegardless`）**：后台触发后浮窗在计算器上方可见且不抢焦点，15 s 后自动关闭亦不抢焦点；手动点击关闭按钮 X 立即关闭，但受普通 `NSWindow` 限制按 AppKit 规则激活方寸主应用。
+  - **独立验证包（`ResetNoticePanel` / `NonactivatingPanel`）**：从 `airesetalert.com` 触发真实线上公告（`codex:2134162240869916889`，「Codex · 额度重置已完成 / 所有付费用户」），在计算器上方可见且不抢焦点，手动点击关闭按钮 X 立即关闭并**保持计算器处于前台**。
+  - **去重、静音、429 退避与坏缓存恢复**：106 条缓存重复拉取更新 `checkedAt` 且零重复弹窗；全平台静音显示「所有平台已静音」；线上实遇 `airesetalert.com` HTTP 429 时显示等待倒计时提示并保留全部 105 条缓存、零弹窗；写入损坏 JSON 后暂停自动检查、首页与详情报错，保存设置前将原始损坏字节完整备份至 `reset-alerts-recovery-1797760361.json`；引言与页脚明确区分公开公告与个人额度。两套隔离 SQLite 均通过 `PRAGMA integrity_check == ok` 与 `PRAGMA foreign_key_check == []`。
+- **本机未覆盖边界**：未修改宿主时钟/时区或触发真实系统休眠唤醒；未做人工 VoiceOver 全流程（C09）与真实断网切换；未做正式 Apple Developer ID / MAS 签名、公证、App Store Connect 上传与收据验证（M06–M09）。

@@ -43,3 +43,24 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib database_backup::
 - [ ] macOS 分别验证 Finder 替换和应用内更新。Windows 验证 NSIS 覆盖安装。核对首次启动、重启、资料关联、偏好和旧版快照，测试中文路径、可移动目录、权限不足、磁盘空间不足与取消。
 - [ ] 在隔离账户中用原生文件框导出、检查、取消、再确认恢复。记录安全副本路径，重开后从 `fangcun-before-restore-*.zip` 回退，逐项核对。额外验证大文件取消、完整恢复和峰值内存。当前仍在内存中处理 ZIP，大文件确认仅用于预警。
 - [ ] 若验收失败，退出应用并另存故障现场。先在独立位置恢复成套的旧版应用与对应数据、配置及链接，验证后再安排切换。禁止用唯一旧库试跑升级或混用不同快照的 WAL 文件。两端都通过前保留回退资料和排查证据，之后保留当前正式版及紧邻上一版的可恢复备份。
+
+## 第十三轮更新恢复、资料保护与回滚验证（U1 / D1 / D2 / R1 / C02 / C08）
+
+2026-12-20，基线提交 `816995f`，使用隔离 `CARGO_TARGET_DIR`（`output/goal/round13-updater/target`）与本地模拟 HTTP / 合成 SQLite 资料验证，未接触真实用户数据库或系统钥匙串，检出 0 项产品缺陷。详细报告、日志与复现脚本保存在本机 `output/goal/round13-updater/REPORT.md`。
+
+- **定向测试套**：Rust `updates:: database_backup:: record_write:: draft_guard:: ai_service::` 95/95 通过（0 失败，0 跳过）；前端 Vitest 11 个测试文件 111/111 通过，隔离前端恢复测试 `u1_frontend_recovery.test.tsx` 1/1 通过。
+- **U1 更新失败恢复**：
+  - **真实超 180 s 慢网对照**：本地回环以 62,000 B/s 限速分发正式签名的 `Fangcun_0.5.2_aarch64.app.tar.gz`（11,615,753 B，SHA-256 `5638f142...f9e94`）。旧 180 s 总超时策略在 180.00 s 收到 11,160,000 B 时中止；当前 `transfer_client()`（`connect_timeout(15s)` + `read_timeout(45s)`）首轮在 187.34 s 收齐全部 11,615,753 B 并通过生产 minisign 验签（190 次进度事件）。
+  - **空闲停滞、断流与限流**：体部空闲超时触发「更新连接超时，请检查网络后重试」，保留已下字节并通过 `Range: bytes=3-` 与 `If-Range: "v1"` 续传；中途断流分别验证 206 续传、服务端忽略 Range 返回 200 全量重置、416 归零重试、异常 `Content-Range`/ETag 拒绝并清零（「服务器返回的续传位置不符，请重新下载」）、503 限 3 次重试并保留字节；HTTP 429 与 403 立即停止（`server_requests == 1`，零重试风暴，保留已下 3 B，`verified_bytes() == None`）。
+  - **无长度流与坏签名**：chunked 无 `Content-Length` 发送 `total: null` 不确定进度并在 `verifying` 补齐 `total: 6`，中途断流可恢复，关闭截断流经验签拒绝并丢弃文件；篡改正文、畸形签名、版本绑定不符、真实 v0.5.2 单比特翻转（`BAD_SIGNATURE`）及以 v0.5.1 归档/签名冒充 v0.5.2 均拒绝并清除已下载字节。
+  - **暂停续传、安装失败与草稿保护**：活跃传输与退避等待中暂停均保留部分字节并支持同会话 `Range`/`If-Range` 续传，重新检查仅对同版本同签名保留进度（离线重查维持暂停态）；非 `.app` 被 `is_app_binary` 拒绝；`draft_guard::ensure_ready_for_update()` 拦截主窗或翻译浮窗编辑/保存期间安装；`update.install` 报错保留已验签槽位，前端维持 `ready` 允许免重下重试；安装后新增编辑触发 `awaitingRestart` 提示保存并手动重启。
+  - **文案核查**：全仓 `src/`、`src-tauri/src/`、`docs/` 检出 0 处跨重启续传承诺，核对 `Updates.tsx:136`、`docs/usage.md:66`、`docs/releases/next.md:61` 与 `docs/store/support.md:25` 均明确说明仅在本次打开方寸期间可继续下载。
+- **R1 / C08 历史迁移、坏包拒绝与安全副本回滚**：
+  - Git 标签迁移 SQL 与当前 HEAD 逐字节一致：v0.1.0（`4e6c3b47`，8 份）、v0.5.1（`e2e0906e`，14 份）、v0.5.2（`2ea82a2e`，14 份）。仅 v0.1.0 自动生成 `fangcun-before-migration-12-*.db` 保留 `daily_entries`（1）与 `todos`（1），v0.5.1 与 v0.5.2 不生成多余旧库副本。
+  - 8 类 ZIP 级损坏（非 ZIP、截断 ZIP、缺库、缺清单、重复 `fangcun.db`、坏 JSON、`formatVersion: 2`、截断 SQLite）与 9 类 Rust 数据库级损坏（乱码、截断文件头、空迁移、版本 999、校验和篡改、缺失 `prompts`、缺失 `skills.package_data`、孤儿外键、活事务占用）均被拒绝，恢复前后原库逐字节未改。
+  - 安全副本 `fangcun-before-restore-*.zip` 注入截断与单比特翻转写入故障均在调用 `restore_database` 前报错「安全副本未通过读回校验」中止且零临时残留；正常恢复重开与直接升级 15 张表一致，由安全副本回滚重开与恢复前一致。28/28 份数据库快照只读复核通过 `PRAGMA integrity_check == ok` 与 `PRAGMA foreign_key_check == []`。
+- **D1 / D2 事务回滚、技能 PNG 逐字节保真与退出草稿保护**：
+  - 多进程 WAL SQLite 下对书签、提示词、技能在第 2 条标签注入 `BEFORE INSERT` 中止并让子进程异常退出（退出码 71），父进程独立重开确认失败新建零孤儿行、失败更新保留全部原字段/标签/PNG 且重试成功。
+  - 跨越 v0.1.0、v0.5.1、v0.5.2 × 5 个阶段共 15 处检查点，`parseSkillZip` → SQLite → `SkillsRepository` → `buildSkillExport` 逐字节一致：`assets/cover.png`（24,608 B）SHA-256 `b61c5a8677123ee6312265f9f94d762222a4e6409b6aac089fd1690a00340e3e`、`assets/diagram.png`（70 B）`c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77`、`skills.package_data`（20,928 B）`f2cce6e3191e616bb49e69f480313e053a2e9017252147b8f666dedf334ecc05`。`BackupService.createBackup()` 与安全副本内数据库逐字节一致（v0.1.0 `e8fee02c...1ef9fb`、v0.5.1 `fdca97d6...aca0349`、v0.5.2 `70bb879f...8c2420`）。Rust `draft_guard` 与 `useDraftGuard.test.tsx` 退出保护通过。
+- **C02 / D4 旧远程 HTTP AI 配置持久化与阻断**：8 组旧远程、局域网、伪装及通配 HTTP 地址在模拟钥匙串重启后保留完整字段与密钥供编辑（`configured: false`），并在全部 6 条外发路径被 `HTTP_NOT_LOCAL` 严格拦截；回环 HTTP（`127.0.0.1`、`localhost`、`[::1]`）正常放行；本地 307 跨来源重定向拦截后目标 TCP 监听器命中数为 0。
+- **未覆盖边界**：真实 macOS `.app` 自覆盖重启（`Update::install` + `app.request_restart()`）、真实签名包 macOS 钥匙串跨重启往返，以及 Windows NSIS/WebView2 真实原地升级仍须结合双端实机安装验收完成。
