@@ -4,21 +4,18 @@
   <p><strong>把书签、提示词和 Agent Skills 收在本机，一次搜索就能找回。</strong></p>
   <p>适用于 macOS 和 Windows，免费开源，无需注册。还可以在网页和 PDF 里划词翻译，按研究方向追踪 arXiv 论文。</p>
   <p>
-    <strong>下载 v0.5.2</strong> &nbsp;·&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
+    <strong>下载 v0.5.3</strong> &nbsp;·&nbsp;
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
     &nbsp;&nbsp;│&nbsp;&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
   </p>
   <p>
-    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.2">v0.5.2 更新日志</a>  ·
+    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.3">v0.5.3 更新日志</a>  ·
     <a href="#安装与升级">安装与升级</a>  ·
     <a href="docs/usage.md">使用指南</a>  ·
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/SHA256SUMS.txt">SHA-256 校验值</a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/SHA256SUMS.txt">SHA-256 校验值</a>
   </p>
 </div>
-
-> [!WARNING]
-> **v0.5.2 使用提醒**　部分删除和放弃编辑操作可能在你确认前就已执行。请先保存工作、[创建数据库备份](docs/usage.md#备份与恢复)，暂缓删除重要资料。导入少量书签时「导入后补全卡片资料」可能已勾选，会访问网站，还可能调用 AI。含私密链接时请先[查看导入说明](docs/usage.md#导入书签与联网选择)。
 
 | macOS · 最近更改的资料 | Windows · 首次添加资料 |
 | :---: | :---: |
@@ -26,30 +23,26 @@
 
 [快速上手](#快速上手) · [划词翻译](#划词翻译) · [书签与搜索](#书签与搜索) · [论文与简报](#论文与简报) · [工具箱](#工具箱) · [数据与隐私](#数据与隐私) · [参与开发](#参与开发)
 
-**v0.5.2 新增**　Mac 和 Windows 均支持[额度重置提醒](#额度重置提醒)。从首页查看 Codex、Gemini（Antigravity）和 Claude Code 的最新公告，切到其他应用时也能收到桌面提醒。
+**v0.5.3 更新**　修复确认前删除与今日状态跨午夜错写，强化隐私与大资料库性能。[查看完整更新日志](docs/releases/v0.5.3.md)
 
-**候选版尚未发布**　上方 v0.5.2 下载包不含以下改动。[查看改动与界面预览](docs/releases/next.md)
-
-- 添加和导入书签默认在本机处理。保留网站图标地址，只有在单条书签编辑器点「加载网站图标」才请求远程图标。技能与公式预览中的外部图片也可逐张加载。
-- 首页可调整模块顺序，置顶超过 4 个工具时可点「全部置顶」。提示词正文为空时会提示尚未保存，确认删除后暂时停止编辑。
-- Mac 暂停下载后重新检查同一更新包可保留进度。Windows 可粘贴文字校对，另有[可选的 PowerToys 本机取字](docs/usage.md#windows-文字识别)，真实图片识别仍待实机验证。
+- 添加和导入书签默认在本机处理，按需联网补全；网站图标及技能、公式预览中的外部图片改为按需加载，远程 AI 服务要求使用 HTTPS。
+- 补齐编辑保护、事务回滚与备份校验；技能库与书签文件夹视图支持分批渲染，统一 KaTeX 0.18.4，首页可自定义模块顺序。
+- Mac 应用内更新支持慢网重试、暂停与本次运行内续传；Windows 文字识别支持粘贴校对及[可选的 PowerToys 本机取字](docs/usage.md#windows-文字识别)（真实图片识别仍待实机验证）。
 
 ## 安装与升级
 
-| v0.5.2 | Mac · Apple 芯片 | Windows · x64 |
+| v0.5.3 | Mac · Apple 芯片 | Windows · x64 |
 | --- | --- | --- |
-| 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.2/Fangcun_0.5.2_windows_x64-setup.exe)，运行安装向导 |
+| 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_windows_x64-setup.exe)，运行安装向导 |
 | 升级 | v0.4.0 起可在「设置 → 关于」检查更新 | 退出方寸，手动安装新版 |
-| 划词快捷键（需开启） | `⌘⇧T` | `Ctrl+Alt+T` |
-| 本机图片文字识别 | 支持 | 暂不支持 |
+| 划词快捷键（需开启） | ⌘⇧T | Ctrl+Alt+T |
+| 本机图片文字识别 | 支持 | 粘贴校对；可选 PowerToys 本地取字（实机待验） |
 
-升级前请在「设置 → 数据与恢复」创建备份。Mac 版未经 Apple Developer ID 签名和公证，Windows 安装包未做发行商签名。请按[安装指南](docs/usage.md#安装与升级)核对文件，遇到校验不符或恶意软件警告时停止安装。
-
-**Mac 下载中断**　v0.5.1 和 v0.5.2 在慢速网络下可能超过 3 分钟的下载时限。可重试，或使用上方 DMG、ZIP 手动安装。[查看失败处理方法](docs/usage.md#mac-下载更新失败怎么办)
+升级前请在「设置 → 数据与恢复」创建备份。Mac 版采用临时签名，未经 Apple Developer ID 签名和公证，Windows 安装包未做发行商签名。请按[安装指南](docs/usage.md#安装与升级)核对文件，遇到校验不符或恶意软件警告时停止安装。
 
 ## 快速上手
 
-1. **导入资料**　在首页点「导入浏览器书签」，选择浏览器导出的 HTML 文件。检查导入选项，不需要联网时取消勾选「导入后补全卡片资料」。也可以点「写一条提示词」，保存常用指令。
+1. **导入资料**　在首页点「导入浏览器书签」，选择浏览器导出的 HTML 文件，默认仅在本机导入；需要补全简介或图标地址时再勾选联网选项。也可以点「写一条提示词」，保存常用指令。
 2. **找回并复制**　在方寸中按 `⌘K` 或 `Ctrl+K`，输入标题或正文中的关键词。用方向键选中书签或提示词，按 `⌘C` 或 `Ctrl+C` 复制链接或正文。
 3. **打开工具**　在同一搜索框输入「翻译」或「配色」，选中工具后按回车。基础资料管理和有道极速翻译都无需配置 API Key。
 
@@ -145,12 +138,12 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 
 ## 工具箱
 
-v0.5.2 的[工具箱](docs/assets/screens/tools-preview.png)有 15 个工具，首排推荐翻译、公式识别和额度重置提醒。按 `/` 输入关键词，只有一个结果时按回车即可打开。点图钉可以置顶常用工具。[查看各工具用法](docs/usage.md#工具箱常用的小工具随手打开)
+[工具箱](docs/assets/screens/tools-preview.png)提供 15 个工具，首排推荐翻译、公式识别和额度重置提醒。按 / 输入关键词，只有一个结果时按回车即可打开。点图钉可以置顶常用工具。[查看各工具用法](docs/usage.md#工具箱常用的小工具随手打开)
 
 | 想做的事 | 打开这些工具 |
 | --- | --- |
 | 读外文资料 | 翻译、查词、单词本 |
-| 整理图片和公式 | 文字识别（仅 Mac）、公式识别、图片处理 |
+| 整理图片和公式 | 文字识别、公式识别、图片处理 |
 | 写作与开发 | 文本处理、Markdown、JSON 工具 |
 | 制图和日常操作 | 颜色工具、二维码、时间转换 |
 | 了解当前网络 | 网速测量、IP 纯净度 |
@@ -229,10 +222,10 @@ v0.5.2 的[工具箱](docs/assets/screens/tools-preview.png)有 15 个工具，�
 ## 数据与隐私
 
 - **本机保存**　书签、提示词、技能和单词本可以离线使用，不会在设备间自动同步。数据库 ZIP 备份不含论文订阅与解读、色板、额度提醒设置与公告、首页布局和 AI 凭据。[查看备份范围](docs/usage.md#备份与恢复)
-- **网页资料**　v0.5.2 中，输入网址后按 `Tab`、查看带远程图标的书签或预览含外部图片的技能和公式，都可能访问相应网站。书签补全还可能将完整网址、标题、简介和正文片段发给已配置的 AI 服务。[核对各版本的联网范围](docs/usage.md#导入书签与联网选择)
+- **网页资料**　添加与导入书签默认在本机处理，网站图标及技能、公式预览中的外部图片均按需手动加载。启用 AI 补全前先核对接收服务，提交给模型的网址字段只保留域名。[查看联网范围](docs/usage.md#导入书签与联网选择)
 - **按需联网**　翻译、论文检索、简报和网络检测会访问各自的服务。智能寻签先在本机搜索，确认后才将问题和选定的候选资料发给 AI。
 - **自动检查**　Mac 版默认在启动时向 GitHub 检查更新，可在「设置 → 关于」关闭。额度重置提醒默认关闭自动检查，开启后在方寸运行期间约每 5 分钟查询一次公开公告。
-- **自选模型**　在「设置 → 智能服务」配置服务商，也支持自定义 OpenAI 兼容接口。Mac 将 API Key 保存在钥匙串，Windows 使用 DPAPI 按当前用户加密保存在本机。第三方服务可能收费。远程服务请使用 HTTPS，候选版仅允许本机回环地址使用 HTTP。[配置方法](docs/usage.md#ai-服务配置)
+- **自选模型**　在「设置 → 智能服务」配置服务商，也支持自定义 OpenAI 兼容接口。Mac 将 API Key 保存在钥匙串，Windows 使用 DPAPI 按当前用户加密保存在本机。第三方服务可能收费。远程服务须使用 HTTPS，仅本机回环地址允许使用 HTTP。[配置方法](docs/usage.md#ai-服务配置)
 
 ## 参与开发
 
