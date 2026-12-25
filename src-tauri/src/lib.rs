@@ -3,6 +3,7 @@ mod mas_preflight;
 #[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]
 mod updates;
 mod ai_service;
+mod apple_translation;
 mod bookmark_metadata;
 mod database;
 mod database_backup;
@@ -102,6 +103,8 @@ pub fn run() {
             ai_service::translation::cancel_translation,
             ai_service::translation::get_translation_background,
             ai_service::translation::save_translation_background,
+            apple_translation::apple_translation_status,
+            apple_translation::prepare_apple_translation,
             translation_window::translation_shortcut_status,
             #[cfg(not(feature = "mas-preflight"))]
             translation_window::set_translation_shortcut,

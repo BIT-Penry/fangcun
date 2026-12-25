@@ -121,7 +121,16 @@ export function DictionaryPage({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const dismissNotice = useCallback(() => setNotice(""), []);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<{ message: string; fast?: boolean; forceApi?: boolean }>({ message: "" });
+  const error = errorState.message;
+  const fastError = Boolean(errorState.fast);
+  const fastErrorForceApi = Boolean(errorState.forceApi);
+  const setError = (next: string | ((current: string) => string), fast = false, forceApi = false) => {
+    setErrorState((prev) => {
+      const message = typeof next === "function" ? next(prev.message) : next;
+      return { message, fast: Boolean(message) && fast, forceApi: Boolean(message) && fast && forceApi };
+    });
+  };
   const [config, setConfig] = useState<AiServiceConfig | null>(null);
   const [engine, setEngine] = useState<TranslationEngine>(initialEngine);
   const [entries, setEntries] = useState<WordEntry[]>([]);
@@ -189,9 +198,9 @@ export function DictionaryPage({
       if (alive) { setRepo(store); setEntries(words); setBooks(savedBooks); }
       return words;
     }).catch((e) => { if (alive) setError(String(e)); return []; });
-    if (!embedded && !notebook) {
+    if (!notebook) {
       void getAiServiceConfig().then((value) => { if (alive) setConfig(value); }).catch(() => {});
-      if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      if (!embedded && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
         void invoke<SelectionBarPreferences>("get_selection_bar_preferences")
           .then((prefs) => {
             if (alive && prefs?.engine) setEngine(prefs.engine === "fast" ? "fast" : "ai");
@@ -258,11 +267,12 @@ export function DictionaryPage({
     }
   };
 
-  const lookup = async (overrideTerm?: string, forceApi = false) => {
+  const lookup = async (overrideTerm?: string, forceApi = false, overrideEngine?: TranslationEngine) => {
     const beforeSave = revision.current;
     if (note.draft && (!await note.save() || beforeSave !== revision.current)) return;
     const targetTerm = (overrideTerm ?? term).trim();
-    if (forceApi && engine === "ai" && config?.configured === false) {
+    const activeEngine = overrideEngine ?? engine;
+    if (forceApi && activeEngine === "ai" && config?.configured === false) {
       setError("在线重查需要配置 AI 服务，或切换到有道极速词典。");
       return;
     }
@@ -272,7 +282,6 @@ export function DictionaryPage({
       setError("请输入 120 字以内的单词或短语，原句不超过 2000 字");
       return;
     }
-    const activeEngine = engine;
     recordRecentTerm(targetTerm);
     setQueriedTerm(targetTerm);
 
@@ -325,7 +334,7 @@ export function DictionaryPage({
         setResult(result);
         setResultSource(resultSource);
       }
-      setError(String(e));
+      setError(String(e), activeEngine === "fast", forceApi);
     }
     finally { if (revision.current === version) { setBusy(false); request.current = null; } }
   };
@@ -334,9 +343,17 @@ export function DictionaryPage({
     if (nextEngine === engine) return;
     invalidate();
     setEngine(nextEngine);
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    if (!embedded && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       void invoke("set_selection_bar_engine", { engine: nextEngine }).catch(() => setError("本次已切换，未能保存下次划词的引擎设置"));
     }
+  };
+
+  const retryWithAi = () => {
+    const targetTerm = (queriedTerm || term).trim();
+    if (busy || !targetTerm || config?.configured === false) return;
+    const forceApi = fastErrorForceApi;
+    switchEngine("ai");
+    void lookup(targetTerm, forceApi, "ai");
   };
 
   const copyDefinition = async () => {
@@ -523,7 +540,20 @@ export function DictionaryPage({
         <EngineSelector engine={engine} config={config} onChange={switchEngine} dictionary />
       )}
 
-      {error && !comparison && !removing && !removingBook && !editing && <p role="alert" className="translation-error">{error}</p>}
+      {error && !comparison && !removing && !removingBook && !editing && (
+        <div className="translation-error translation-error-bar">
+          <p role="alert">{error}</p>
+          {fastError && engine === "fast" && !busy && !notebook && (embedded ? config?.configured === true : config?.configured !== false) && (queriedTerm || term.trim()) && (
+            <button
+              type="button"
+              className="button-secondary translation-error-recovery"
+              onClick={retryWithAi}
+            >
+              改用 AI 精译
+            </button>
+          )}
+        </div>
+      )}
       {notice && <DictionaryNotice message={notice} onDismiss={dismissNotice} />}
 
       {!notebook && editing && (

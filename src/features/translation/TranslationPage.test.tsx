@@ -8,7 +8,10 @@ import {
   getTranslationBackground, saveTranslationBackground,
   getSelectionBarPreferences, setSelectionBarPreferences,
 } from "./translationService";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 vi.mock("../../shared/db/database", () => ({ initializeDatabase: async () => ({ select: async () => [], execute: vi.fn() }) }));
 vi.mock("../../shared/aiService", () => ({ getAiServiceConfig: vi.fn() }));
@@ -34,6 +37,7 @@ beforeEach(() => {
   vi.mocked(getSelectionBarPreferences).mockResolvedValue({ enabled: false, triggerMode: "pill", unwrapPdf: true });
   vi.mocked(setSelectionBarPreferences).mockImplementation(async (prefs) => prefs);
   vi.mocked(listen).mockResolvedValue(vi.fn());
+  vi.mocked(invoke).mockResolvedValue(undefined);
   vi.mocked(getTranslationSelection).mockResolvedValue({ id: 1, text: "", message: "未读取到选中文字，请手动粘贴" });
 });
 
@@ -820,5 +824,343 @@ describe("TranslationPage", () => {
     expect(startTranslation).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("原文")).toHaveValue("draft");
     expect(screen.queryByText("旧结果")).toBeNull();
+  });
+
+  it("offers an inline AI recovery button when fast translation fails and translates only on click", async () => {
+    vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+      enabled: false,
+      triggerMode: "pill",
+      unwrapPdf: true,
+      engine: "fast",
+    });
+    vi.mocked(startTranslation)
+      .mockImplementationOnce(() => ({
+        result: Promise.reject("极速翻译未返回有效结果，可切换至 AI 精译"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }))
+      .mockImplementationOnce(() => ({
+        result: Promise.resolve("AI 精译结果。"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }));
+
+    renderPage();
+    await screen.findByText("无需 API Key");
+    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Unified 4D latent space for world modeling." } });
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("极速翻译未返回有效结果，可切换至 AI 精译");
+    expect(startTranslation).toHaveBeenCalledTimes(1);
+    expect(startTranslation).toHaveBeenCalledWith(
+      "Unified 4D latent space for world modeling.",
+      "zh",
+      expect.any(Function),
+      undefined,
+      undefined,
+      "fast",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "改用 AI 精译" }));
+
+    await waitFor(() =>
+      expect(startTranslation).toHaveBeenLastCalledWith(
+        "Unified 4D latent space for world modeling.",
+        "zh",
+        expect.any(Function),
+      ),
+    );
+    expect(await screen.findByText("AI 精译结果。")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "改用 AI 精译" })).not.toBeInTheDocument();
+  });
+
+  it("clears fast-engine recovery action when a non-fast error replaces the error banner", async () => {
+    vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+      enabled: false,
+      triggerMode: "pill",
+      unwrapPdf: true,
+      engine: "fast",
+    });
+    vi.mocked(startTranslation).mockImplementationOnce(() => ({
+      result: Promise.reject("极速翻译未返回有效结果，可切换至 AI 精译"),
+      cancel: vi.fn().mockResolvedValue(undefined),
+    }));
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { readText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    try {
+      renderPage();
+      await screen.findByText("无需 API Key");
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Some text." } });
+      fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+      expect(await screen.findByRole("button", { name: "改用 AI 精译" })).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("无法读取剪贴板");
+      expect(screen.queryByRole("button", { name: "改用 AI 精译" })).not.toBeInTheDocument();
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("hides AI recovery in the embedded reading drawer when AI is unconfigured", async () => {
+    vi.mocked(getAiServiceConfig).mockResolvedValue({ configured: false, provider: "custom", displayName: "", baseUrl: "", model: "" });
+    vi.mocked(getSelectionBarPreferences).mockResolvedValue({ enabled: false, triggerMode: "pill", unwrapPdf: true, engine: "fast" });
+    vi.mocked(startTranslation).mockImplementationOnce(() => ({
+      result: Promise.reject("极速词典未返回有效释义，可切换至 AI 精译"),
+      cancel: vi.fn().mockResolvedValue(undefined),
+    }));
+    renderPage();
+    await screen.findByText("无需 API Key");
+    const source = screen.getByLabelText("原文") as HTMLTextAreaElement;
+    fireEvent.change(source, { target: { value: "a toy example" } });
+    source.focus();
+    source.setSelectionRange(2, 5);
+    fireEvent.select(source);
+    fireEvent.click(screen.getByRole("button", { name: "查词与收藏" }));
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("极速词典未返回有效释义");
+    expect(screen.queryByRole("button", { name: "改用 AI 精译" })).not.toBeInTheDocument();
+  });
+
+  it("shows macOS offline translation labels and privacy copy when installed and refreshes on target change", async () => {
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+    win.__TAURI_INTERNALS__ = {};
+    try {
+      vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+        enabled: false,
+        triggerMode: "pill",
+        unwrapPdf: true,
+        engine: "fast",
+      });
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "apple_translation_status") {
+          return { available: true, status: "installed", engineLabel: "系统离线" };
+        }
+        return undefined;
+      });
+      vi.mocked(startTranslation).mockReturnValue({
+        result: Promise.resolve("具身世界模型。"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      });
+
+      renderPage();
+      expect(await screen.findByRole("button", { name: "系统离线" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "有道极速" })).not.toBeInTheDocument();
+      expect(screen.getByText("macOS 系统自带离线翻译，不上传原文")).toBeVisible();
+      expect(screen.getByText(/macOS 系统自带离线翻译，不上传原文，也不附带翻译背景/)).toBeVisible();
+      expect(screen.queryByText(/原文会发给有道/)).not.toBeInTheDocument();
+      expect(invoke).toHaveBeenCalledWith("apple_translation_status", { target: "zh" });
+
+      fireEvent.change(screen.getByLabelText("译文"), { target: { value: "en" } });
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith("apple_translation_status", { target: "en" }),
+      );
+    } finally {
+      delete win.__TAURI_INTERNALS__;
+    }
+  });
+
+  it("downloads the Apple language pack from the download-required error and auto-retries fast translation", async () => {
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+    win.__TAURI_INTERNALS__ = {};
+    try {
+      let resolvePrepare!: (status: string) => void;
+      vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+        enabled: false,
+        triggerMode: "pill",
+        unwrapPdf: true,
+        engine: "fast",
+      });
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "apple_translation_status") {
+          return { available: true, status: "supported", engineLabel: "系统离线" };
+        }
+        if (command === "prepare_apple_translation") {
+          return new Promise<string>((resolve) => { resolvePrepare = resolve; });
+        }
+        return undefined;
+      });
+      vi.mocked(startTranslation)
+        .mockImplementationOnce(() => ({
+          result: Promise.reject("系统离线语言包尚未下载，请先下载「英语 / 简体中文」系统语言包，或切换至 AI 精译"),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }))
+        .mockImplementationOnce(() => ({
+          result: Promise.resolve("基于离线模型的翻译结果。"),
+          cancel: vi.fn().mockResolvedValue(undefined),
+        }));
+
+      renderPage();
+      expect(await screen.findByText("macOS 系统离线翻译（需先下载语言包）")).toBeVisible();
+      // Inline download button is shown proactively when supported.
+      expect(screen.getByRole("button", { name: "下载系统语言包" })).toBeVisible();
+
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Offline translation test." } });
+      fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("系统离线语言包尚未下载");
+      // Exactly one download button and one AI recovery button side-by-side.
+      const downloadButton = screen.getByRole("button", { name: "下载系统语言包" });
+      expect(downloadButton).toBeVisible();
+      expect(screen.getByRole("button", { name: "改用 AI 精译" })).toBeVisible();
+      expect(startTranslation).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(downloadButton);
+      expect(screen.getByRole("button", { name: "正在下载语言包…" })).toBeDisabled();
+      expect(invoke).toHaveBeenCalledWith("prepare_apple_translation", { target: "zh" });
+
+      await act(async () => { resolvePrepare("installed"); });
+
+      await waitFor(() =>
+        expect(startTranslation).toHaveBeenLastCalledWith(
+          "Offline translation test.",
+          "zh",
+          expect.any(Function),
+          undefined,
+          undefined,
+          "fast",
+        ),
+      );
+      expect(await screen.findByText("基于离线模型的翻译结果。")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("macOS 系统自带离线翻译，不上传原文")).toBeVisible();
+    } finally {
+      delete win.__TAURI_INTERNALS__;
+    }
+  });
+
+  it("shows a clean cancellation error without auto-sending to AI when Apple language pack download is incomplete", async () => {
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+    win.__TAURI_INTERNALS__ = {};
+    try {
+      vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+        enabled: false,
+        triggerMode: "pill",
+        unwrapPdf: true,
+        engine: "fast",
+      });
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "apple_translation_status") {
+          return { available: true, status: "supported", engineLabel: "系统离线" };
+        }
+        if (command === "prepare_apple_translation") return "supported";
+        return undefined;
+      });
+      vi.mocked(startTranslation).mockImplementationOnce(() => ({
+        result: Promise.reject("系统离线语言包尚未下载，请先下载「英语 / 简体中文」系统语言包，或切换至 AI 精译"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }));
+
+      renderPage();
+      await screen.findByText("macOS 系统离线翻译（需先下载语言包）");
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Offline translation test." } });
+      fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("系统离线语言包尚未下载");
+
+      fireEvent.click(screen.getByRole("button", { name: "下载系统语言包" }));
+      await waitFor(() =>
+        expect(screen.getByRole("alert")).toHaveTextContent("系统离线语言包尚未安装完成，可在系统设置下载或改用 AI 精译"),
+      );
+      expect(startTranslation).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "改用 AI 精译" })).toBeVisible();
+    } finally {
+      delete win.__TAURI_INTERNALS__;
+    }
+  });
+
+  it("clears stale fast-translation errors when switching target language via selector or Chinese hint", async () => {
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+    win.__TAURI_INTERNALS__ = {};
+    try {
+      vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+        enabled: false,
+        triggerMode: "pill",
+        unwrapPdf: true,
+        engine: "fast",
+      });
+      vi.mocked(invoke).mockImplementation(async (command, payload) => {
+        if (command === "apple_translation_status") {
+          const target = (payload as { target?: string } | undefined)?.target;
+          return {
+            available: true,
+            status: target === "en" ? "installed" : "supported",
+            engineLabel: "系统离线",
+          };
+        }
+        return undefined;
+      });
+      vi.mocked(startTranslation).mockImplementationOnce(() => ({
+        result: Promise.reject("系统离线语言包尚未下载，请先下载「英语 / 简体中文」系统语言包，或切换至 AI 精译"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }));
+
+      renderPage();
+      await screen.findByText("macOS 系统离线翻译（需先下载语言包）");
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Offline translation test." } });
+      fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("系统离线语言包尚未下载");
+
+      fireEvent.change(screen.getByLabelText("译文"), { target: { value: "en" } });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "下载系统语言包" })).not.toBeInTheDocument(),
+      );
+
+      // Switch back to zh, enter Chinese-only text, trigger an error, and verify "切换为 English" clears it.
+      fireEvent.change(screen.getByLabelText("译文"), { target: { value: "zh" } });
+      fireEvent.change(screen.getByLabelText("原文"), { target: { value: "这是一段中文" } });
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "apple_translation_status") {
+          return { available: true, status: "supported", engineLabel: "系统离线" };
+        }
+        if (command === "prepare_apple_translation") return "supported";
+        return undefined;
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "下载系统语言包" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("系统离线语言包尚未安装完成");
+      fireEvent.click(screen.getByRole("button", { name: "切换为 English" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("译文")).toHaveValue("en");
+    } finally {
+      delete win.__TAURI_INTERNALS__;
+    }
+  });
+
+  it("attributes immediate popup fast translations to macOS offline translation instead of Youdao", async () => {
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+    win.__TAURI_INTERNALS__ = {};
+    try {
+      vi.mocked(getSelectionBarPreferences).mockResolvedValue({
+        enabled: false,
+        triggerMode: "pill",
+        unwrapPdf: true,
+        engine: "fast",
+      });
+      vi.mocked(getTranslationSelection).mockResolvedValue({
+        id: 2,
+        text: "Good tools",
+        message: "",
+      });
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "apple_translation_status") {
+          return { available: true, status: "installed", engineLabel: "系统离线" };
+        }
+        return undefined;
+      });
+      vi.mocked(startTranslation).mockReturnValue({
+        result: Promise.resolve("好工具"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      });
+
+      renderPage(true);
+      expect(await screen.findByText("好工具")).toBeInTheDocument();
+      expect(screen.getByText(/本次使用 macOS 系统自带离线翻译，不上传原文/)).toBeVisible();
+      expect(screen.queryByText(/本次使用有道/)).not.toBeInTheDocument();
+    } finally {
+      delete win.__TAURI_INTERNALS__;
+    }
   });
 });

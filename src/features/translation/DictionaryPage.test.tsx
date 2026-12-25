@@ -334,4 +334,50 @@ describe("dictionary workflow", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("retries with AI bypassing saved cache when fast re-lookup fails on a saved word", async () => {
+    select.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM vocabulary_books")) return [{ id: "default", name: "默认单词本" }];
+      if (sql.includes("FROM vocabulary")) {
+        return [{
+          term_key: "latent",
+          term: "latent",
+          definition: "## 词性与常用释义\n- 潜在的",
+          context: "",
+          notes: "",
+          book_id: "default",
+          mastered: 0,
+          updated_at: "2026-01-01T00:00:00Z",
+        }];
+      }
+      return [];
+    });
+    vi.mocked(startTranslation)
+      .mockImplementationOnce(() => ({
+        result: Promise.reject("极速词典未返回有效释义，可切换至 AI 精译"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }))
+      .mockImplementationOnce(() => ({
+        result: Promise.resolve("## 词性与常用释义\n- AI 精译释义：潜藏的"),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }));
+
+    show();
+    fireEvent.change(screen.getByLabelText("查词引擎"), { target: { value: "fast" } });
+    fireEvent.change(screen.getByLabelText("单词、短语或缩写"), { target: { value: "latent" } });
+    fireEvent.click(screen.getByRole("button", { name: "查词" }));
+    expect(await screen.findByText("潜在的")).toBeInTheDocument();
+    expect(startTranslation).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "重查" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("极速词典未返回有效释义");
+    expect(startTranslation).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "改用 AI 精译" }));
+    await waitFor(() =>
+      expect(startTranslation).toHaveBeenLastCalledWith("latent", "zh", expect.any(Function), undefined, ""),
+    );
+    expect(await screen.findByText("AI 精译释义：潜藏的")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

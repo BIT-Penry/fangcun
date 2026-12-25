@@ -80,6 +80,9 @@ pub fn prewarm_connections(use_fast: bool) {
         return;
     };
     tauri::async_runtime::spawn(async move {
+        if use_fast && crate::apple_translation::is_any_offline_pack_installed().await {
+            return;
+        }
         if let Ok(client) = client {
             let _ = client
                 .head(endpoint)
@@ -771,7 +774,63 @@ fn extract_same_web_trans(v: &Value) -> Vec<String> {
     values
 }
 
-fn parse_youdao_dictionary_json(v: &Value) -> Option<String> {
+fn normalize_youdao_input(input: &str) -> String {
+    input
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn youdao_response_matches_input(v: &Value, expected: &str) -> bool {
+    let expected_norm = normalize_youdao_input(expected);
+    if expected_norm.is_empty() {
+        return false;
+    }
+    let echoed_inputs = [
+        v.get("meta").and_then(|m| m.get("input")),
+        v.get("input"),
+        v.get("fanyi").and_then(|f| f.get("input")),
+    ];
+    for echoed in echoed_inputs.into_iter().flatten() {
+        let Some(s) = echoed.as_str() else {
+            return false;
+        };
+        if normalize_youdao_input(s) != expected_norm {
+            return false;
+        }
+    }
+    true
+}
+
+fn allows_dictionary_fallback(original: &str) -> bool {
+    let trimmed = original.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.chars().count() > 48 {
+        return false;
+    }
+    let word_count = trimmed.split_whitespace().count();
+    if word_count > 3 {
+        return false;
+    }
+    if has_cjk(trimmed) && trimmed.chars().count() > 12 {
+        return false;
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '?' | '!' | ';' | ',' | '。' | '？' | '！' | '；' | '，'))
+    {
+        return false;
+    }
+    if trimmed.ends_with('.') && word_count > 1 {
+        return false;
+    }
+    true
+}
+
+fn parse_youdao_dictionary_json(v: &Value, original: &str) -> Option<String> {
+    if !youdao_response_matches_input(v, original) {
+        return None;
+    }
     let mut sections: Vec<String> = Vec::new();
     let mut defs: Vec<String> = Vec::new();
 
@@ -887,6 +946,9 @@ fn parse_youdao_dictionary_json(v: &Value) -> Option<String> {
 }
 
 fn parse_youdao_translation_json(v: &Value, original: &str, target: &str) -> Option<String> {
+    if !youdao_response_matches_input(v, original) {
+        return None;
+    }
     if let Some(fanyi) = v.get("fanyi") {
         let tran = fanyi
             .get("tran")
@@ -900,6 +962,9 @@ fn parse_youdao_translation_json(v: &Value, original: &str, target: &str) -> Opt
             }
             return Some(t.to_string());
         }
+    }
+    if !allows_dictionary_fallback(original) {
+        return None;
     }
     if let Some(word) = extract_ec_word(v) {
         if let Some(first) = word
@@ -1004,6 +1069,7 @@ async fn youdao_query(q: &str) -> Result<Value, String> {
 }
 
 async fn translate_fast(
+    window: &WebviewWindow,
     text: &str,
     target: &str,
     is_dictionary: bool,
@@ -1011,9 +1077,12 @@ async fn translate_fast(
 ) -> Result<String, String> {
     if is_dictionary {
         let value = youdao_query(text).await?;
-        let rendered = parse_youdao_dictionary_json(&value)
+        if !youdao_response_matches_input(&value, text) {
+            return Err("极速词典未返回有效释义，可切换至 AI 精译".into());
+        }
+        let rendered = parse_youdao_dictionary_json(&value, text)
             .or_else(|| parse_youdao_translation_json(&value, text, target))
-            .ok_or_else(|| "极速词典暂未收录该词条，请点击切换 AI 精译".to_string())?;
+            .ok_or_else(|| "极速词典暂未收录该词条，可切换至 AI 精译".to_string())?;
         updates.send(rendered.clone()).map_err(|_| "翻译窗口已关闭")?;
         return Ok(rendered);
     }
@@ -1025,6 +1094,26 @@ async fn translate_fast(
         return Ok(text.to_string());
     }
 
+    if crate::apple_translation::runtime_available() {
+        match crate::apple_translation::pair_status(target).await? {
+            crate::apple_translation::AvailabilityStatus::Installed => {
+                let translated =
+                    crate::apple_translation::translate_on_window(window, text, target).await?;
+                if translated.trim().is_empty() {
+                    return Err("系统离线翻译未返回有效结果，可切换至 AI 精译".into());
+                }
+                updates
+                    .send(translated.clone())
+                    .map_err(|_| "翻译窗口已关闭")?;
+                return Ok(translated);
+            }
+            crate::apple_translation::AvailabilityStatus::Supported => {
+                return Err(crate::apple_translation::DOWNLOAD_REQUIRED_ERROR.into());
+            }
+            crate::apple_translation::AvailabilityStatus::Unsupported => {}
+        }
+    }
+
     let chunks = chunk_text_for_fast_mt(text, 360);
     let mut full = String::new();
     for (chunk, sep) in chunks {
@@ -1033,7 +1122,7 @@ async fn translate_fast(
         } else {
             let value = youdao_query(&chunk).await?;
             let translated = parse_youdao_translation_json(&value, &chunk, target)
-                .ok_or_else(|| "极速翻译未返回结果，可切换至 AI 精译".to_string())?;
+                .ok_or_else(|| "极速翻译未返回有效结果，可切换至 AI 精译".to_string())?;
             if sep.is_empty() {
                 translated
             } else {
@@ -1046,7 +1135,7 @@ async fn translate_fast(
         }
     }
     if full.trim().is_empty() {
-        return Err("极速翻译未返回译文，请重试或切换 AI 精译".into());
+        return Err("极速翻译未返回有效结果，可切换至 AI 精译".into());
     }
     Ok(full)
 }
@@ -1112,7 +1201,11 @@ pub async fn translate_text(
     // Dictionary entries already use the user-clearable cache shared by the lookup page and panel.
     let cache_key = if label != "main" && image_data_url.is_none() && dictionary_context.is_none() {
         let model_key = if use_fast {
-            "youdao-fast".to_string()
+            if crate::apple_translation::runtime_available() {
+                "apple-fast".to_string()
+            } else {
+                "youdao-fast".to_string()
+            }
         } else {
             read_saved_service()
                 .ok()
@@ -1145,7 +1238,7 @@ pub async fn translate_text(
         .insert(label.clone(), (request_id.clone(), sender));
     let result = if use_fast {
         tokio::select! {
-            result = translate_fast(trimmed, &target, dictionary_context.is_some(), updates) => result,
+            result = translate_fast(&window, trimmed, &target, dictionary_context.is_some(), updates) => result,
             _ = receiver => Err("翻译已停止".into()),
         }
     } else {
@@ -1588,7 +1681,7 @@ mod tests {
                 }]
             }
         });
-        let rendered = parse_youdao_dictionary_json(&word_json).unwrap();
+        let rendered = parse_youdao_dictionary_json(&word_json, "latent").unwrap();
         assert!(rendered.starts_with("音标：英 /ˈleɪtnt; ˈleɪtənt/ · 美 /ˈleɪtnt/"));
         assert!(rendered.contains("- **adj.** 潜在的，隐藏的"));
         assert!(rendered.contains("- **latent space**：潜空间"));
@@ -1602,7 +1695,7 @@ mod tests {
                 ]
             }
         });
-        let phrase_out = parse_youdao_dictionary_json(&phrase_json).unwrap();
+        let phrase_out = parse_youdao_dictionary_json(&phrase_json, "flow matching").unwrap();
         assert!(phrase_out.contains("- 流匹配"));
 
         let long_para = "WorldLatent formulates a unified 4D latent space for world perception and generation. ".repeat(20);
@@ -1611,5 +1704,170 @@ mod tests {
         assert!(chunks.iter().all(|(c, _)| c.chars().count() <= 360));
         let rejoined: String = chunks.into_iter().map(|(c, s)| format!("{c}{s}")).collect();
         assert_eq!(rejoined.trim(), long_para.trim());
+    }
+
+    #[test]
+    fn rejects_mismatched_youdao_responses_and_accepts_valid_ones() {
+        let query = "WorldLatent formulates a unified 4D latent space for world perception and generation.";
+
+        // (a) Random unrelated meta.input WITH ec present -> MUST return None (no silent mistranslation).
+        let random_with_ec = json!({
+            "input": "mush",
+            "meta": { "input": "mush", "le": "en" },
+            "ec": {
+                "word": {
+                    "ukphone": "mʌʃ",
+                    "usphone": "mʌʃ",
+                    "trs": [{ "pos": "n.", "tran": "糊状物；玉米粥" }]
+                }
+            }
+        });
+        assert_eq!(parse_youdao_translation_json(&random_with_ec, query, "zh"), None);
+        assert_eq!(parse_youdao_dictionary_json(&random_with_ec, query), None);
+
+        // (b) Random unrelated meta.input WITHOUT ec -> MUST return None.
+        let random_without_ec = json!({
+            "input": "Dorothy Dixer",
+            "meta": { "input": "Dorothy Dixer", "le": "en" },
+            "web_trans": {
+                "web-translation": [
+                    { "@same": "true", "trans": [{ "value": "预先安排好的问题" }] }
+                ]
+            }
+        });
+        assert_eq!(parse_youdao_translation_json(&random_without_ec, query, "zh"), None);
+        assert_eq!(parse_youdao_dictionary_json(&random_without_ec, query), None);
+
+        // Multi-word sentence without fanyi must NOT fall back to ec even if meta.input is omitted.
+        let sentence_ec_only = json!({
+            "ec": {
+                "word": {
+                    "trs": [{ "pos": "n.", "tran": "世界" }]
+                }
+            }
+        });
+        assert_eq!(parse_youdao_translation_json(&sentence_ec_only, query, "zh"), None);
+
+        // (c) Legitimate fanyi response with matching meta.input -> succeeds (en->zh and zh->en).
+        let en_to_zh = json!({
+            "input": query,
+            "meta": { "input": query, "le": "en" },
+            "fanyi": {
+                "input": query,
+                "type": "en2zh-CHS",
+                "tran": "WorldLatent 构建了一个统一的 4D 潜空间用于世界感知与生成。"
+            }
+        });
+        assert_eq!(
+            parse_youdao_translation_json(&en_to_zh, query, "zh").as_deref(),
+            Some("WorldLatent 构建了一个统一的 4D 潜空间用于世界感知与生成。")
+        );
+
+        let zh_query = "具身智能需要统一的时空表征。";
+        let zh_to_en = json!({
+            "input": zh_query,
+            "meta": { "input": zh_query, "le": "en" },
+            "fanyi": {
+                "input": zh_query,
+                "type": "zh-CHS2en",
+                "tran": "Embodied AI requires unified spatiotemporal representations."
+            }
+        });
+        assert_eq!(
+            parse_youdao_translation_json(&zh_to_en, zh_query, "en").as_deref(),
+            Some("Embodied AI requires unified spatiotemporal representations.")
+        );
+
+        // Mismatched fanyi.input is also rejected.
+        let mismatched_fanyi = json!({
+            "meta": { "input": query },
+            "fanyi": {
+                "input": "other sentence",
+                "type": "en2zh-CHS",
+                "tran": "其他句子"
+            }
+        });
+        assert_eq!(parse_youdao_translation_json(&mismatched_fanyi, query, "zh"), None);
+
+        // Empty response {} returns None.
+        let empty = json!({});
+        assert_eq!(parse_youdao_translation_json(&empty, "hello", "zh"), None);
+        assert_eq!(parse_youdao_dictionary_json(&empty, "hello"), None);
+
+        // Explicitly present empty or whitespace-only meta.input / input / fanyi.input MUST fail.
+        let empty_meta_input = json!({
+            "meta": { "input": "" },
+            "ec": {
+                "word": {
+                    "trs": [{ "tran": "糊状物" }]
+                }
+            }
+        });
+        assert_eq!(parse_youdao_translation_json(&empty_meta_input, "hello", "zh"), None);
+        assert_eq!(parse_youdao_dictionary_json(&empty_meta_input, "hello"), None);
+
+        let blank_top_input = json!({
+            "input": "   ",
+            "ec": {
+                "word": {
+                    "trs": [{ "tran": "糊状物" }]
+                }
+            }
+        });
+        assert_eq!(parse_youdao_translation_json(&blank_top_input, "hello", "zh"), None);
+        assert_eq!(parse_youdao_dictionary_json(&blank_top_input, "hello"), None);
+
+        // (d) Legitimate single-word/phrase ec dictionary lookup with matching meta.input (case-insensitive & whitespace-normalized).
+        let phrase_ec = json!({
+            "input": "context window",
+            "meta": { "input": "context window", "le": "en" },
+            "ec": {
+                "word": {
+                    "trs": [{ "pos": "n.", "tran": "上下文窗口" }]
+                }
+            }
+        });
+        assert_eq!(
+            parse_youdao_translation_json(&phrase_ec, "  Context   Window ", "zh").as_deref(),
+            Some("上下文窗口")
+        );
+        let dict_out = parse_youdao_dictionary_json(&phrase_ec, "Context Window").unwrap();
+        assert!(dict_out.contains("上下文窗口"));
+
+        // Hyphenated phrases, abbreviations, and titles allow ec fallback when meta.input matches.
+        for (term, tran) in [
+            ("context-window", "上下文窗口"),
+            ("U.S.A.", "美国"),
+            ("Dr. Smith", "史密斯博士"),
+        ] {
+            let term_ec = json!({
+                "input": term,
+                "meta": { "input": term },
+                "ec": {
+                    "word": {
+                        "trs": [{ "tran": tran }]
+                    }
+                }
+            });
+            assert_eq!(
+                parse_youdao_translation_json(&term_ec, term, "zh").as_deref(),
+                Some(tran)
+            );
+        }
+
+        // Chinese word/phrase (target == "en") with ce fallback succeeds when meta.input matches.
+        let zh_ce = json!({
+            "input": "状态空间",
+            "meta": { "input": "状态空间", "le": "en" },
+            "ce": {
+                "word": {
+                    "trs": [{ "#text": "state space" }]
+                }
+            }
+        });
+        assert_eq!(
+            parse_youdao_translation_json(&zh_ce, "状态空间", "en").as_deref(),
+            Some("state space")
+        );
     }
 }

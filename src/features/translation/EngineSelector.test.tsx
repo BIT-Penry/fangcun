@@ -19,3 +19,39 @@ it.each([
   rerender(view(true));
   expect(screen.getByText(`Kimi · ${model}`)).toBeVisible();
 });
+
+it("shows Apple offline labels and privacy copy for translation while keeping Youdao for dictionary", () => {
+  const installed = { available: true, status: "installed" as const, engineLabel: "系统离线" as const };
+  const supported = { available: true, status: "supported" as const, engineLabel: "系统离线" as const };
+
+  const { rerender } = render(
+    <MemoryRouter>
+      <EngineSelector config={null} engine="fast" onChange={vi.fn()} appleStatus={installed} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("button", { name: "系统离线" })).toBeVisible();
+  expect(screen.getByText("macOS 系统自带离线翻译，不上传原文")).toBeVisible();
+
+  rerender(
+    <MemoryRouter>
+      <EngineSelector config={null} engine="fast" onChange={vi.fn()} appleStatus={supported} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("button", { name: "系统离线" })).toBeVisible();
+  expect(screen.getByText("macOS 系统离线翻译（需先下载语言包）")).toBeVisible();
+
+  rerender(
+    <MemoryRouter>
+      <EngineSelector config={null} engine="fast" onChange={vi.fn()} popup appleStatus={installed} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("option", { name: "系统离线" })).toBeInTheDocument();
+
+  rerender(
+    <MemoryRouter>
+      <EngineSelector config={null} engine="fast" onChange={vi.fn()} dictionary appleStatus={installed} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("option", { name: "极速词典 · 有道" })).toBeInTheDocument();
+  expect(screen.getByText("无需 API Key")).toBeVisible();
+});

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 #[cfg(not(feature = "mas-preflight"))]
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Listener, Manager, WebviewWindow};
@@ -8,6 +8,36 @@ use tauri::{AppHandle, Emitter, Listener, Manager, WebviewWindow};
 mod win;
 
 const BAR: &str = "selection-bar";
+
+static APPLE_PREPARE_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// Keeps the floating selection bar open while macOS's native Translation
+/// language-pack download sheet is presented from `selection-bar`.
+pub struct ApplePrepareGuard {
+    active: bool,
+}
+
+impl Drop for ApplePrepareGuard {
+    fn drop(&mut self) {
+        if self.active {
+            APPLE_PREPARE_ACTIVE.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+pub fn begin_apple_prepare(window_label: &str) -> ApplePrepareGuard {
+    if window_label == BAR {
+        APPLE_PREPARE_ACTIVE.fetch_add(1, Ordering::SeqCst);
+        ApplePrepareGuard { active: true }
+    } else {
+        ApplePrepareGuard { active: false }
+    }
+}
+
+#[cfg(any(not(feature = "mas-preflight"), test))]
+pub fn is_apple_prepare_active() -> bool {
+    APPLE_PREPARE_ACTIVE.load(Ordering::SeqCst) > 0
+}
 
 fn can_use_translation_popup(label: &str) -> bool {
     label == "translation" || (!cfg!(feature = "mas-preflight") && label == BAR)
@@ -658,6 +688,11 @@ fn monitor(app: AppHandle) {
         };
         #[cfg(windows)]
         let (down, escape) = (win::mouse_down(), win::escape_down());
+        if is_apple_prepare_active() {
+            previous = down;
+            down_cursor = None;
+            continue;
+        }
         let visible = app
             .get_webview_window(BAR)
             .is_some_and(|window| window.is_visible().unwrap_or(false));
@@ -952,4 +987,41 @@ fn present_panel(
         win::set_visible(&window, true)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod apple_prepare_guard_tests {
+    use super::*;
+
+    #[test]
+    fn apple_prepare_guard_tracks_only_selection_bar_and_resets_on_drop_or_unwind() {
+        assert!(!is_apple_prepare_active());
+
+        let main_guard = begin_apple_prepare("main");
+        let popup_guard = begin_apple_prepare("translation");
+        assert!(!is_apple_prepare_active());
+        drop(main_guard);
+        drop(popup_guard);
+
+        {
+            let g1 = begin_apple_prepare(BAR);
+            assert!(is_apple_prepare_active());
+            {
+                let g2 = begin_apple_prepare(BAR);
+                assert!(is_apple_prepare_active());
+                drop(g2);
+            }
+            assert!(is_apple_prepare_active());
+            drop(g1);
+        }
+        assert!(!is_apple_prepare_active());
+
+        let panicked = std::panic::catch_unwind(|| {
+            let _guard = begin_apple_prepare(BAR);
+            assert!(is_apple_prepare_active());
+            panic!("simulated prepare failure");
+        });
+        assert!(panicked.is_err());
+        assert!(!is_apple_prepare_active());
+    }
 }

@@ -22,6 +22,16 @@ import "./translation.css";
 import { isChineseOnly, renderedTranslationText } from "./translationText";
 import { readTranslationImage } from "./translationImage";
 import {
+  APPLE_DOWNLOAD_INCOMPLETE_ERROR,
+  APPLE_UNSUPPORTED_ERROR,
+  UNSUPPORTED_APPLE_TRANSLATION_STATUS,
+  appleStatusFromAvailability,
+  getAppleTranslationStatus,
+  isAppleDownloadRequiredError,
+  prepareAppleTranslation,
+  type AppleTranslationStatus,
+} from "./appleTranslation";
+import {
   getShortcutStatus, getTranslationSelection, openTranslationPopup, requestAccessibility,
   setShortcutEnabled, startTranslation, type ShortcutStatus, type TranslationEngine, type TranslationTarget,
   type TranslationSelection,
@@ -82,7 +92,12 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   }, [lookupSelection]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<{ message: string; fast?: boolean }>({ message: "" });
+  const error = errorState.message;
+  const fastError = Boolean(errorState.fast);
+  const setError = useCallback((message: string, fast = false) => {
+    setErrorState({ message, fast: Boolean(message) && fast });
+  }, []);
   const [copied, setCopied] = useState<false | "plain" | "source">(false);
   const [imageViewer, setImageViewer] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -100,6 +115,36 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
   const [barPrefs, setBarPrefs] = useState<SelectionBarPreferences>({ enabled: false, triggerMode: "pill", unwrapPdf: true });
   const [changingBar, setChangingBar] = useState(false);
   const [dictionaryResult, setDictionaryResult] = useState(false);
+  const [appleStatus, setAppleStatus] = useState<AppleTranslationStatus>(UNSUPPORTED_APPLE_TRANSLATION_STATUS);
+  const [preparingApple, setPreparingApple] = useState(false);
+  const preparingAppleRef = useRef(false);
+  const appleAvailableRef = useRef(false);
+  appleAvailableRef.current = appleStatus.available;
+  const targetRef = useRef<TranslationTarget>(target);
+  targetRef.current = target;
+  const appleStatusRequest = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      preparingAppleRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      const seq = ++appleStatusRequest.current;
+      void getAppleTranslationStatus(target).then((status) => {
+        if (alive && mountedRef.current && seq === appleStatusRequest.current) {
+          setAppleStatus(status);
+        }
+      });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { alive = false; window.removeEventListener("focus", refresh); };
+  }, [target]);
   const engine: TranslationEngine = barPrefs.engine === "fast" ? "fast" : "ai";
   useEffect(() => {
     if (popup && !(typeof window !== "undefined" && "__TAURI_INTERNALS__" in window)) return;
@@ -181,12 +226,13 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       return;
     }
     const useFast = !screenshot && activeEngine === "fast";
+    const useAppleOffline = useFast && !dictionary && appleAvailableRef.current;
     // A late preference refresh can change the next recipient while this
     // request is streaming. Keep its original service label with the result.
-    setRequestService(useFast ? "有道" : currentAiName.current);
+    setRequestService(useAppleOffline ? "系统离线" : useFast ? "有道" : currentAiName.current);
     const current = generation.current;
     setBusy(true);
-    setMessage(useFast ? "正在极速翻译…" : "正在连接翻译服务…");
+    setMessage(useAppleOffline ? "正在离线翻译…" : useFast ? "正在极速翻译…" : "正在连接翻译服务…");
     try {
       const onDelta = (delta: string) => {
         if (current !== generation.current) return;
@@ -208,7 +254,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       setMessage("翻译完成");
     } catch (e) {
       if (current !== generation.current) return;
-      setError(messageOf(e));
+      setError(messageOf(e), useFast);
       setMessage("");
     } finally {
       if (current === generation.current) { setBusy(false); active.current = null; }
@@ -282,8 +328,18 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     const receive = async () => {
       const started = sourceGeneration.current;
       try {
-        const [selection, prefs] = await Promise.all([getTranslationSelection(), getSelectionBarPreferences()]);
-        if (!alive || !selection.id || selection.id <= latestSelection.current) return;
+        const [selection, prefs, resolvedAppleStatus] = await Promise.all([
+          getTranslationSelection(),
+          getSelectionBarPreferences(),
+          getAppleTranslationStatus("zh"),
+        ]);
+        if (!alive) return;
+        if (targetRef.current === "zh") {
+          appleStatusRequest.current++;
+          appleAvailableRef.current = resolvedAppleStatus.available;
+          setAppleStatus(resolvedAppleStatus);
+        }
+        if (!selection.id || selection.id <= latestSelection.current) return;
         latestSelection.current = selection.id;
         // Opening an existing popup without a selection only brings it to the front.
         if (!selection.text.trim()) {
@@ -294,6 +350,9 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
           setIncoming({ selection, prefs });
           return;
         }
+        appleStatusRequest.current++;
+        appleAvailableRef.current = resolvedAppleStatus.available;
+        setAppleStatus(resolvedAppleStatus);
         applySelection({ selection, prefs });
       } catch (e) { if (alive) setError(messageOf(e)); }
     };
@@ -470,6 +529,61 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     }
   };
 
+  const retryWithAi = () => {
+    if (busy || changingBar || preparingApple || !text.trim() || image || config?.configured === false) return;
+    stop();
+    setError("");
+    setBarPrefs((prev) => ({ ...prev, engine: "ai" }));
+    if (popup) {
+      void invoke("set_selection_bar_engine", { engine: "ai" })
+        .catch(() => setError("本次已切换，未能保存下次划词的引擎设置"));
+    } else {
+      void updateBarPrefs({ engine: "ai" });
+    }
+    void translate(text, target, "ai", undefined, dictionaryResult);
+  };
+
+  const downloadAppleLanguagePack = async () => {
+    if (preparingAppleRef.current) return;
+    const lang = target;
+    const textAtStart = text;
+    const srcGen = sourceGeneration.current;
+    const runGen = generation.current;
+    const dictAtStart = dictionaryResult;
+    preparingAppleRef.current = true;
+    setPreparingApple(true);
+    try {
+      const status = await prepareAppleTranslation(lang);
+      if (!mountedRef.current) return;
+      if (targetRef.current === lang) {
+        appleStatusRequest.current++;
+        setAppleStatus(appleStatusFromAvailability(status));
+      }
+      if (status === "installed") {
+        if (srcGen === sourceGeneration.current && runGen === generation.current && targetRef.current === lang) {
+          setError("");
+          if (textAtStart.trim() && !image && engine === "fast") {
+            void translate(textAtStart, lang, "fast", undefined, dictAtStart);
+          } else {
+            setMessage("系统离线语言包已下载，可离线翻译");
+          }
+        }
+      } else if (srcGen === sourceGeneration.current && runGen === generation.current) {
+        setError(
+          status === "supported" ? APPLE_DOWNLOAD_INCOMPLETE_ERROR : APPLE_UNSUPPORTED_ERROR,
+          true,
+        );
+      }
+    } catch (e) {
+      if (mountedRef.current && srcGen === sourceGeneration.current && runGen === generation.current) {
+        setError(messageOf(e), true);
+      }
+    } finally {
+      preparingAppleRef.current = false;
+      if (mountedRef.current) setPreparingApple(false);
+    }
+  };
+
   const openShortcutSettings = useCallback(() => {
     const details = shortcutDetails.current;
     if (!details) return;
@@ -481,26 +595,51 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
     if (hash === "#selection") openShortcutSettings();
   }, [hash, openShortcutSettings]);
   const needsConfig = (Boolean(image) || engine === "ai") && config?.configured === false;
-  const canTranslate = !busy && !changingBar && !imageLoading && !needsConfig
+  const canTranslate = !busy && !changingBar && !preparingApple && !imageLoading && !needsConfig
     && Boolean(text.trim() || image) && [...text].length <= 8000;
   const run = () => { if (canTranslate) void translate(text, target, engine, image || undefined); };
+  const appleAvailable = appleStatus.available;
+  const appleInstalled = appleAvailable && appleStatus.status === "installed";
   const aiRecipient = config?.configured ? config.displayName : "AI 服务商";
   const backgroundSuffix = savedBackground?.trim() ? "和翻译背景" : "";
   const fastText = !image && engine === "fast";
   const subject = fastText ? "原文" : (image ? "截图" : "原文") + backgroundSuffix;
-  const nextService = fastText ? "有道" : aiRecipient;
-  const sending = fastText ? "原文会发给有道，不附带翻译背景。" : `${subject}会发给 ${aiRecipient}。`;
+  const nextService = fastText ? (appleAvailable ? "系统离线" : "有道") : aiRecipient;
+  const sending = fastText
+    ? (appleAvailable
+      ? (appleInstalled
+        ? "macOS 系统自带离线翻译，不上传原文，也不附带翻译背景。"
+        : "macOS 系统离线翻译（需先下载语言包），翻译在本地完成，不上传原文。")
+      : "原文会发给有道，不附带翻译背景。")
+    : `${subject}会发给 ${aiRecipient}。`;
   let disclosure = image ? needsConfig ? "截图尚未发送。" : "点击翻译后，" + sending : sending;
   if (requestService && (output || busy)) {
-    const current = requestService === "有道" ? "本次使用有道。" : `本次使用 ${requestService}。`;
+    const current = requestService === "系统离线"
+      ? "本次使用 macOS 系统自带离线翻译，不上传原文。"
+      : requestService === "有道" ? "本次使用有道。" : `本次使用 ${requestService}。`;
     disclosure = current + (needsConfig ? "下次翻译前请先配置 AI 服务。"
       : nextService !== requestService ? "下次翻译时，" + sending
-      : fastText ? "仅使用原文，不附带翻译背景。" : `再次翻译会发送${subject}。`);
+      : fastText
+        ? (appleAvailable ? "仅在本地处理原文，不附带翻译背景。" : "仅使用原文，不附带翻译背景。")
+        : `再次翻译会发送${subject}。`);
   }
-  const selectionRecipient = engine === "fast" ? "选中文字会发给有道" : `选中文字${backgroundSuffix}会发给 ${aiRecipient}`;
+  const selectionRecipient = engine === "fast"
+    ? (appleAvailable ? "选中句段使用 macOS 系统离线翻译（查词发给有道）" : "选中文字会发给有道")
+    : `选中文字${backgroundSuffix}会发给 ${aiRecipient}`;
   const instantHint = barPrefs.enabled || barPrefs.triggerMode === "instant";
   const outputPlaceholder = needsConfig && text.trim() && !popup
-    ? "请先配置 AI 服务，或切换到有道极速。" : "译文";
+    ? (appleAvailable ? "请先配置 AI 服务，或切换到系统离线。" : "请先配置 AI 服务，或切换到有道极速。") : "译文";
+  const showErrorAppleDownload = Boolean(
+    error && engine === "fast" && !image && !busy && !dictionaryResult && (
+      isAppleDownloadRequiredError(error) || (fastError && appleStatus.status === "supported")
+    ),
+  );
+  const showErrorAiRecovery = Boolean(
+    error && fastError && engine === "fast" && !image && !busy && text.trim() && config?.configured !== false,
+  );
+  const showInlineAppleDownload = Boolean(
+    !image && engine === "fast" && appleStatus.status === "supported" && !showErrorAppleDownload,
+  );
   return (
     <section className={`translation-page${popup ? " translation-popup" : ""}`} data-unsaved={dirty || sourceDirty || undefined}
       data-save-pending={savingBackground || undefined} inert={closing} onPaste={(event) => {
@@ -538,6 +677,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
         disabled={changingBar}
         screenshot={Boolean(image)}
         popup={popup}
+        appleStatus={appleStatus}
       />
       <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/bmp" aria-label="上传翻译截图"
         onChange={(event) => { const file = event.target.files?.[0]; if (file) void selectImage(file); event.target.value = ""; }} />
@@ -545,19 +685,34 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
       {needsConfig && (image
         ? <p role="alert" className="translation-error">截图需要支持图片输入的 AI 模型。请先配置模型，或移除截图。</p>
         : popup && <div className="translation-language-hint">
-            <span>有道无需 API Key，翻译时会收到原文。</span>
-            <button type="button" className="dictionary-clear" disabled={changingBar} onClick={() => switchEngine("fast")}>使用有道极速翻译</button>
+            <span>{appleAvailable ? "macOS 系统离线翻译无需 API Key，不上传原文。" : "有道无需 API Key，翻译时会收到原文。"}</span>
+            <button type="button" className="dictionary-clear" disabled={changingBar} onClick={() => switchEngine("fast")}>
+              {appleAvailable ? "使用系统离线翻译" : "使用有道极速翻译"}
+            </button>
           </div>
+      )}
+      {showInlineAppleDownload && (
+        <div className="translation-language-hint translation-apple-hint" role="status">
+          <span>需先下载「英语 / 简体中文」系统语言包才能离线翻译。</span>
+          <button
+            type="button"
+            className="button-secondary translation-error-recovery"
+            disabled={preparingApple || changingBar || busy}
+            onClick={() => void downloadAppleLanguagePack()}
+          >
+            {preparingApple ? "正在下载语言包…" : "下载系统语言包"}
+          </button>
+        </div>
       )}
       {incoming && <div ref={incomingPanel} className="translation-incoming" role="status">
         <p>新选区　<bdi>{incoming.selection.text}</bdi></p>
-        <span>{incoming.prefs.engine === "fast" ? "有道极速" : aiRecipient}</span>
+        <span>{incoming.prefs.engine === "fast" ? (appleAvailable && !incoming.selection.dictionary ? "系统离线" : "有道极速") : aiRecipient}</span>
         <button type="button" className="dictionary-clear" onClick={() => setIncoming(null)}>保留原文</button>
         <button type="button" className="button-secondary" onClick={() => applySelection(incoming)}>替换并翻译</button>
       </div>}
       {imageLoading && <p className="translation-paste-hint">正在读取截图…</p>}
 
-      {!image && target === "zh" && isChineseOnly(text) && <div className="translation-language-hint"><span>原文是中文，是否要翻译成英文？</span><button className="dictionary-clear" onClick={() => { stop(); setTarget("en"); setOutput(""); setMessage(""); }}>切换为 English</button></div>}
+      {!image && target === "zh" && isChineseOnly(text) && <div className="translation-language-hint"><span>原文是中文，是否要翻译成英文？</span><button className="dictionary-clear" onClick={() => { stop(); setTarget("en"); setOutput(""); setMessage(""); setError(""); }}>切换为 English</button></div>}
       <div className="translation-studio-card">
         <div className="translation-workspace" onMouseUp={() => {
           const selected = window.getSelection();
@@ -623,7 +778,7 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
               <div className="translation-panel-title">
                 <label className="sr-only" htmlFor="translation-target">译文</label>
                 <select id="translation-target" value={target}
-                  onChange={(event) => { stop(); setShowSource(false); setSelection(null); setTarget(event.target.value as TranslationTarget); setOutput(""); setMessage(""); setCopied(false); }}>
+                  onChange={(event) => { stop(); setShowSource(false); setSelection(null); setTarget(event.target.value as TranslationTarget); setOutput(""); setMessage(""); setError(""); setCopied(false); }}>
                   <option value="zh">简体中文</option><option value="en">English</option>
                 </select>
               </div>
@@ -665,7 +820,35 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
         <DictionaryPage key={`${lookupSelection.engine}-${lookupSelection.term}-${lookupSelection.context}`} initialEngine={lookupSelection.engine} embedded initialTerm={lookupSelection.term} initialContext={lookupSelection.context} />
       </aside>}
       {imageViewer && image && <TranslationImageViewer src={image} onClose={() => setImageViewer(false)} />}
-      {error && <p className="translation-error" role="alert">{error}</p>}
+      {error && (
+        <div className="translation-error translation-error-bar">
+          <p role="alert">{error}</p>
+          {(showErrorAppleDownload || showErrorAiRecovery) && (
+            <div className="translation-error-actions">
+              {showErrorAppleDownload && (
+                <button
+                  type="button"
+                  className="button-primary translation-error-download"
+                  disabled={preparingApple || changingBar}
+                  onClick={() => void downloadAppleLanguagePack()}
+                >
+                  {preparingApple ? "正在下载语言包…" : "下载系统语言包"}
+                </button>
+              )}
+              {showErrorAiRecovery && (
+                <button
+                  type="button"
+                  className="button-secondary translation-error-recovery"
+                  disabled={changingBar || preparingApple}
+                  onClick={retryWithAi}
+                >
+                  改用 AI 精译
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="translation-options">
         {!popup && !macAppStore && <details ref={shortcutDetails} className="translation-shortcut" aria-label="划词与快捷键" onToggle={revealOptions}>
@@ -703,7 +886,11 @@ export function TranslationPage({ popup = false }: { popup?: boolean }) {
               <div>
                 <h4 title="选中单词看释义，选中句子看译文">划词浮条</h4>
                 {instantHint && (
-                  <p id="instant-sending">划词即译会将新选区{engine === "ai" && backgroundSuffix}自动发给 {engine === "fast" ? "有道" : aiRecipient}。</p>
+                  <p id="instant-sending">
+                    {engine === "fast" && appleAvailable
+                      ? "划词即译会在本地用系统离线翻译新选区（查词发给有道）。"
+                      : `划词即译会将新选区${engine === "ai" ? backgroundSuffix : ""}自动发给 ${engine === "fast" ? "有道" : aiRecipient}。`}
+                  </p>
                 )}
               </div>
               <div className="translation-shortcut-controls">

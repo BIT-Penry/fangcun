@@ -22,6 +22,16 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  APPLE_DOWNLOAD_INCOMPLETE_ERROR,
+  APPLE_UNSUPPORTED_ERROR,
+  UNSUPPORTED_APPLE_TRANSLATION_STATUS,
+  appleStatusFromAvailability,
+  getAppleTranslationStatus,
+  isAppleDownloadRequiredError,
+  prepareAppleTranslation,
+  type AppleTranslationStatus,
+} from "./appleTranslation";
 import { saveSelectionVocabulary, startTranslation } from "./translationService";
 import { TranslationResult } from "./TranslationResult";
 import { isDictionaryCandidate, renderedTranslationText, unwrapPdfText } from "./translationText";
@@ -37,7 +47,12 @@ interface SelectionBarResetPayload {
 }
 
 export function SelectionBar() {
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<{ message: string; fast?: boolean }>({ message: "" });
+  const error = errorState.message;
+  const fastError = Boolean(errorState.fast);
+  const setError = (message: string, fast = false) => {
+    setErrorState({ message, fast: Boolean(message) && fast });
+  };
   const [busy, setBusy] = useState(false);
   const [rawSource, setRawSource] = useState("");
   const [output, setOutput] = useState("");
@@ -55,6 +70,8 @@ export function SelectionBar() {
   const [fromCache, setFromCache] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pillShownCount, setPillShownCount] = useState(0);
+  const [appleStatus, setAppleStatus] = useState<AppleTranslationStatus>(UNSUPPORTED_APPLE_TRANSLATION_STATUS);
+  const [preparingApple, setPreparingApple] = useState(false);
 
   const revision = useRef(0);
   const request = useRef<ReturnType<typeof startTranslation> | null>(null);
@@ -63,6 +80,20 @@ export function SelectionBar() {
   const targetRef = useRef<"zh" | "en">("zh");
   const engineRef = useRef<"ai" | "fast">("ai");
   const unwrapPdfRef = useRef(true);
+  const dictionaryRef = useRef(false);
+  dictionaryRef.current = dictionary;
+  const preparingAppleRef = useRef(false);
+  const appleStatusRequest = useRef(0);
+  const mountedRef = useRef(true);
+
+  const refreshAppleStatus = (lang: "zh" | "en") => {
+    const seq = ++appleStatusRequest.current;
+    void getAppleTranslationStatus(lang).then((status) => {
+      if (mountedRef.current && seq === appleStatusRequest.current && targetRef.current === lang) {
+        setAppleStatus(status);
+      }
+    });
+  };
 
   const displaySource = useMemo(
     () => (rawSource ? (unwrapPdf ? unwrapPdfText(rawSource) : rawSource) : ""),
@@ -165,7 +196,7 @@ export function SelectionBar() {
     } catch (e) {
       if (version === revision.current) {
         if (mode === "dictionary") setOutput("");
-        setError(String(e));
+        setError(String(e), activeEngine === "fast");
       }
     } finally {
       if (version === revision.current) {
@@ -217,11 +248,13 @@ export function SelectionBar() {
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     document.documentElement.classList.add("selection-bar-html");
     let disposed = false;
     let receivedEvent = false;
     let unlisten: (() => void) | undefined;
     const applyPayload = (rawPayload: boolean | SelectionBarResetPayload) => {
+      refreshAppleStatus(targetRef.current);
       const payload: SelectionBarResetPayload =
         typeof rawPayload === "boolean"
           ? { pinned: rawPayload, instant: false }
@@ -269,12 +302,15 @@ export function SelectionBar() {
 
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (preparingAppleRef.current) return;
         reset();
         void invoke("selection_bar_action", { action: "dismiss" });
       }
     };
     window.addEventListener("keydown", escape);
     return () => {
+      mountedRef.current = false;
+      preparingAppleRef.current = false;
       document.documentElement.classList.remove("selection-bar-html");
       disposed = true;
       unlisten?.();
@@ -285,13 +321,20 @@ export function SelectionBar() {
   }, []);
 
   useEffect(() => {
-    if (expanded || pinned || hovered || pillShownCount === 0) return;
+    refreshAppleStatus(target);
+    const onFocus = () => refreshAppleStatus(targetRef.current);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [target]);
+
+  useEffect(() => {
+    if (expanded || pinned || hovered || preparingApple || pillShownCount === 0) return;
     const timer = window.setTimeout(() => {
       reset();
       void invoke("selection_bar_action", { action: "dismiss" }).catch(() => {});
     }, 5500);
     return () => window.clearTimeout(timer);
-  }, [expanded, hovered, pillShownCount, pinned]);
+  }, [expanded, hovered, pillShownCount, pinned, preparingApple]);
 
   const runPastedText = async (pasted: string, mode: "translate" | "dictionary" | "auto") => {
     const clean = pasted.trim();
@@ -368,6 +411,7 @@ export function SelectionBar() {
     if (nextEngine === engineRef.current && !error) return;
     engineRef.current = nextEngine;
     setEngine(nextEngine);
+    setError("");
     void invoke("set_selection_bar_engine", { engine: nextEngine }).catch(() => {
       if (engineRef.current === nextEngine) setError("本次已切换，未能保存下次划词的引擎设置");
     });
@@ -376,6 +420,43 @@ export function SelectionBar() {
     const version = revision.current;
     void request.current?.cancel().catch(() => {});
     void runTranslation(displaySource, dictionary ? "dictionary" : "translate", targetRef.current, version, nextEngine);
+  };
+
+  const downloadAppleLanguagePack = async () => {
+    if (preparingAppleRef.current) return;
+    const lang = targetRef.current;
+    const version = revision.current;
+    const textToTranslate = displaySource;
+    preparingAppleRef.current = true;
+    setPreparingApple(true);
+    try {
+      const status = await prepareAppleTranslation(lang);
+      if (!mountedRef.current) return;
+      if (targetRef.current === lang) {
+        appleStatusRequest.current++;
+        setAppleStatus(appleStatusFromAvailability(status));
+      }
+      if (status === "installed") {
+        if (version === revision.current) {
+          setError("");
+          if (textToTranslate && !dictionaryRef.current && engineRef.current === "fast" && !selectionPending) {
+            void runTranslation(textToTranslate, "translate", lang, version, "fast");
+          }
+        }
+      } else if (version === revision.current) {
+        setError(
+          status === "supported" ? APPLE_DOWNLOAD_INCOMPLETE_ERROR : APPLE_UNSUPPORTED_ERROR,
+          true,
+        );
+      }
+    } catch (e) {
+      if (mountedRef.current && version === revision.current) {
+        setError(String(e), true);
+      }
+    } finally {
+      preparingAppleRef.current = false;
+      if (mountedRef.current) setPreparingApple(false);
+    }
   };
 
   const toggleUnwrapPdf = () => {
@@ -445,6 +526,14 @@ export function SelectionBar() {
     () => (dictionary ? splitPhonetics(output) : { phonetics: "", body: output }),
     [dictionary, output],
   );
+  const showAppleDownload = Boolean(
+    rawSource && !dictionary && engine === "fast" && !busy && !selectionPending && (
+      isAppleDownloadRequiredError(error) || (fastError && appleStatus.status === "supported")
+    ),
+  );
+  const showAiRecovery = Boolean(
+    rawSource && engine === "fast" && fastError && !busy && !selectionPending,
+  );
 
   return (
     <section
@@ -468,7 +557,7 @@ export function SelectionBar() {
             className={`selection-mode-btn translate-btn${expanded && !dictionary ? " is-active" : ""}`}
             title="翻译所选文字"
             aria-label="翻译"
-            disabled={busy}
+            disabled={busy || preparingApple}
             onClick={() => void action("translate")}
           >
             <Languages aria-hidden="true" size={14} />
@@ -480,7 +569,7 @@ export function SelectionBar() {
             className={`selection-mode-btn dict-btn${expanded && dictionary ? " is-active" : ""}`}
             title="查询单词或短语释义"
             aria-label="查词"
-            disabled={busy}
+            disabled={busy || preparingApple}
             onClick={() => void action("dictionary")}
           >
             <BookOpen aria-hidden="true" size={14} />
@@ -499,7 +588,7 @@ export function SelectionBar() {
             {dictionary
               ? fromCache ? "词典 · 秒开缓存" : engine === "fast" ? "词典 · 极速" : "词典释义"
               : engine === "fast"
-                ? "极速秒译"
+                ? appleStatus.available ? "系统离线" : "极速秒译"
                 : hasMultiline && unwrapPdf
                   ? "PDF 断行已合并"
                   : `译为 ${target === "en" ? "English" : "简体中文"}`}
@@ -523,7 +612,7 @@ export function SelectionBar() {
             <button
               type="button"
               className={`selection-icon-btn${autoTranslate ? " is-active" : ""}`}
-              title={autoTranslate ? "关闭自动翻译，新选区需手动点击翻译" : `开启自动翻译，新选区会自动发给${engine === "fast" ? "有道" : "已配置的 AI 服务"}`}
+              title={autoTranslate ? "关闭自动翻译，新选区需手动点击翻译" : engine === "fast" && appleStatus.available ? "开启自动翻译，新选区会自动使用系统离线翻译（查词发给有道）" : `开启自动翻译，新选区会自动发给${engine === "fast" ? "有道" : "已配置的 AI 服务"}`}
               aria-label={autoTranslate ? "关闭自动翻译" : "开启自动翻译"}
               aria-pressed={autoTranslate}
               onClick={toggleAutoTranslate}
@@ -575,7 +664,7 @@ export function SelectionBar() {
                 <select
                   aria-label="目标语言"
                   value={target}
-                  disabled={busy}
+                  disabled={busy || preparingApple}
                   onChange={(event) => void changeTarget(event.target.value as "zh" | "en")}
                 >
                   <option value="en">English</option>
@@ -588,10 +677,15 @@ export function SelectionBar() {
                     type="button"
                     aria-pressed={engine === "fast"}
                     className={engine === "fast" ? "is-active" : ""}
-                    title="将选中文本发给有道翻译，不附加翻译背景"
+                    disabled={preparingApple}
+                    title={appleStatus.available
+                      ? appleStatus.status === "installed"
+                        ? "macOS 系统自带离线翻译，不上传原文"
+                        : "macOS 系统离线翻译（需先下载语言包）"
+                      : "将选中文本发给有道翻译，不附加翻译背景"}
                     onClick={() => switchEngine("fast")}
                   >
-                    有道
+                    {appleStatus.available ? "系统" : "有道"}
                   </button>
                   <button
                     type="button"
@@ -689,7 +783,15 @@ export function SelectionBar() {
 
           <div className="selection-footer">
             <span className="selection-status" role="status">
-              {busy ? `正在${dictionary ? "查词" : "翻译"}…` : savedWord === "已收录" ? "原词本和释义已保留" : ""}
+              {preparingApple
+                ? "正在下载语言包…"
+                : busy
+                  ? `正在${dictionary ? "查词" : "翻译"}…`
+                  : savedWord === "已收录"
+                    ? "原词本和释义已保留"
+                    : !dictionary && engine === "fast" && appleStatus.status === "installed" && output
+                      ? "macOS 系统自带离线翻译，不上传原文"
+                      : ""}
             </span>
             {output && (
               <div className="selection-copy-group">
@@ -719,9 +821,35 @@ export function SelectionBar() {
 
       {error && (
         <div className="selection-error-box">
-          <p className="selection-error" role="alert" title={error}>
-            {error}
-          </p>
+          <div className="selection-error-row">
+            <p className="selection-error" role="alert" title={error}>
+              {error}
+            </p>
+            {(showAppleDownload || showAiRecovery) && (
+              <div className="selection-error-actions">
+                {showAppleDownload && (
+                  <button
+                    type="button"
+                    className="selection-fallback-btn primary selection-error-recovery"
+                    disabled={preparingApple}
+                    onClick={() => void downloadAppleLanguagePack()}
+                  >
+                    {preparingApple ? "正在下载语言包…" : "下载系统语言包"}
+                  </button>
+                )}
+                {showAiRecovery && (
+                  <button
+                    type="button"
+                    className={`selection-fallback-btn${showAppleDownload ? "" : " primary"} selection-error-recovery`}
+                    disabled={preparingApple}
+                    onClick={() => switchEngine("ai")}
+                  >
+                    改用 AI 精译
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
           {!rawSource && (
             <div className="selection-fallback-actions">
               {isWindows() && (
