@@ -28,6 +28,7 @@ function renderPage(popup = false) { return render(<MemoryRouter><TranslationPag
 
 beforeEach(() => {
   vi.resetAllMocks();
+  try { window.localStorage.clear(); } catch { /* ignore */ }
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
   vi.mocked(getTranslationBackground).mockResolvedValue("无人机、机器人与 VLA 论文阅读");
