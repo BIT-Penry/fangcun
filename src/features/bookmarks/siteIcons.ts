@@ -148,7 +148,7 @@ export function cacheNewBookmarkIcon(input: { url: string; faviconUrl: string })
   return Promise.resolve(true);
 }
 
-type Progress = { total: number; done: number; failed: number; running: boolean; stopped: boolean };
+type Progress = { bookmarkCount: number; total: number; done: number; failed: number; running: boolean; stopped: boolean };
 let progress: Progress | null = null;
 const updates = new Set<() => void>();
 function report(next: Progress | null) {
@@ -179,8 +179,9 @@ export const iconBatch = {
     const total = sites.size;
     let done = 0, failed = 0;
     const stopped = () => !!progress?.stopped;
-    const update = (running: boolean) => report({ total, done, failed, running, stopped: stopped() });
-    report({ total, done, failed, running: true, stopped: false });
+    const bookmarkCount = items.length;
+    const update = (running: boolean) => report({ bookmarkCount, total, done, failed, running, stopped: stopped() });
+    report({ bookmarkCount, total, done, failed, running: true, stopped: false });
     async function worker() {
       while (!stopped()) {
         const entry = queue.next();

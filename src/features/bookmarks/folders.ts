@@ -1,5 +1,7 @@
 import type { BookmarkFolder } from "./types";
 
+export const UNFILED_SCOPE = "__root__";
+
 export interface BookmarkFolderOption {
   id: string;
   path: string;

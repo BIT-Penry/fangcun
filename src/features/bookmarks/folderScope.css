@@ -1,0 +1,120 @@
+.bookmark-toolbar { container-type: inline-size; }
+.bookmark-toolbar:has(.scope-panel) { position: relative; z-index: 10; }
+@container (max-width: 910px) {
+  .bookmark-toolbar:has(.filter-field) .filter-field { width: 118px; padding-inline: 6px; gap: 4px; }
+  .bookmark-toolbar:has(.filter-field) .bookmark-scope { flex-basis: 124px; }
+  .bookmark-toolbar:has(.filter-field) .view-toggle button { padding-inline: 6px; }
+}
+@container (max-width: 850px) {
+  .bookmarks-page .bookmark-toolbar .search-field { min-width: 128px; }
+  .bookmarks-page .bookmark-toolbar .button-secondary { padding-inline: 8px; }
+  .bookmarks-page .bookmark-toolbar .view-toggle button { padding-inline: 6px; }
+}
+@container (max-width: 814px) {
+  .bookmark-toolbar:has(.filter-field) .view-toggle button { min-width: 31px; }
+  .bookmark-toolbar:has(.filter-field) .view-toggle span { display: none; }
+}
+.bookmark-scope {
+  position: relative;
+  flex: 0 0 clamp(126px, 16cqi, 174px);
+  min-width: 0;
+}
+.scope-trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 7px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.scope-trigger svg { color: var(--text-muted); }
+.scope-trigger:hover { border-color: color-mix(in srgb, var(--text-muted) 40%, var(--border)); }
+.scope-trigger:is([aria-expanded=true], [data-filtered=true]) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+.scope-trigger:is([aria-expanded=true], [data-filtered=true]) svg { color: inherit; }
+.scope-trigger > span, .scope-name { min-width: 0; flex: 1; }
+.scope-trigger > span, .scope-name > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scope-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  width: min(310px, calc(100vw - 28px));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  box-shadow: 0 3px 7px rgb(32 24 18 / 5%), 0 12px 32px rgb(32 24 18 / 13%);
+}
+.scope-panel[data-above=true] { top: auto; bottom: calc(100% + 6px); }
+.scope-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 4px 5px;
+  padding: 4px 6px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.scope-search > input {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  background: transparent;
+  outline: none;
+  color: var(--text);
+  caret-color: var(--accent);
+}
+.scope-search input::placeholder { color: var(--text-muted); opacity: 1; }
+.scope-tree { position: relative; overflow: auto; overscroll-behavior: contain; }
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  user-select: none;
+}
+.scope-row > svg, .scope-row > small, .scope-name small, .scope-row button { color: var(--text-muted); }
+.scope-row > small { min-width: 22px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.scope-name small { font-size: 12px; }
+.scope-indent, .scope-row button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  margin-right: -6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.scope-row button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.scope-row:hover, .scope-row[data-current=true] { background: var(--surface-muted); }
+.scope-row[aria-selected=true] {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--accent);
+  font-weight: 600;
+}
+.scope-row[aria-selected=true] > :is(svg, small) { color: inherit; }
+.scope-row[data-current=true]:not([aria-selected=true]) { box-shadow: inset 2px 0 var(--accent); }
+.scope-summary + .scope-row:not(.scope-summary) { margin-top: 6px; }
+.scope-panel p { padding: 18px; text-align: center; color: var(--text-muted); }

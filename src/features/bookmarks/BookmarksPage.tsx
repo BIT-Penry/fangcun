@@ -2,11 +2,12 @@ import { confirmAction } from "../../shared/confirmAction";
 import { tip } from "../guide/tips";
 import { BookmarkFinder } from "./BookmarkFinder";
 import { type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Layers3, LayoutGrid, List, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, Sparkles, Tag, Trash2, Upload, X } from "lucide-react";
+import { ArrowUpDown, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, Clipboard, Download, ExternalLink, Folder, FolderOpen, FolderPlus, FolderTree, Inbox, Layers3, LayoutGrid, List, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, Sparkles, Tag, Trash2, Upload, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { FolderScopePicker } from "./FolderScopePicker";
 import { BookmarkEditor } from "./BookmarkEditor";
 import { FillSiteIcons, SiteIconProgress } from "./FillSiteIcons";
 import { LocalBookmarkIcon } from "./BookmarkIcon";
@@ -21,6 +22,7 @@ import { openExternalUrl } from "../../shared/openExternal";
 import { useSessionState } from "../../shared/useSessionState";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import {
+  UNFILED_SCOPE,
   collectDescendantFolderIds,
   computeFolderBookmarkCounts,
   folderPathById,
@@ -166,6 +168,11 @@ type FolderContextMenu = {
   mode: "menu" | "create" | "rename";
 };
 const ROOT_DROP_TARGET = "__root__";
+const BOOKMARK_VIEWS = [
+  { id: "list", label: "列表", title: "切换到列表视图", Icon: List },
+  { id: "cards", label: "卡片", title: "切换到卡片视图", Icon: LayoutGrid },
+  { id: "folders", label: "文件夹", title: "文件夹视图", Icon: FolderTree },
+] as const;
 const BOOKMARK_CARD_BATCH_SIZE = 48;
 
 function localDateForFilename(date = new Date()): string {
@@ -366,6 +373,7 @@ function FolderTreeNode({
         <button type="button" className="folder-tree-select"
           onPointerDown={(event) => onPointerDown(event, { kind: "folder", id: folder.id })}
           onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
+          aria-current={selectedId === folder.id ? "page" : undefined}
           onClick={() => onSelect(folder.id)} aria-label={`查看文件夹 ${folder.name}`} title="拖动到其他文件夹以调整层级">
           {expanded ? <FolderOpen aria-hidden="true" size={16} /> : <Folder aria-hidden="true" size={16} />}
           <span>{folder.name}</span><small>{counts.get(folder.id) ?? 0}</small>
@@ -475,9 +483,9 @@ export function BookmarksPage() {
   const [density, setDensity] = useSessionState("fangcun:bookmarks:density", "list");
   const compact = density !== "cards";
   const BookmarkItem = compact ? BookmarkRow : BookmarkCard;
-  const unfiled = folderFilter === ROOT_DROP_TARGET;
+  const unfiled = folderFilter === UNFILED_SCOPE;
   const view = storedView === "folders" ? "folders" : "links";
-  const [selectedFolderId, setSelectedFolderId] = useSessionState("fangcun:bookmarks:folder-selection", "");
+  const currentView = view === "folders" ? view : compact ? "list" : "cards";
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set());
   const [refreshEditor, setRefreshEditor] = useState(false);
   const refreshBookmark = (bookmark: Bookmark) => { setRefreshEditor(true); setEditor(bookmark); };
@@ -655,34 +663,7 @@ export function BookmarksPage() {
     return map;
   }, [folders]);
   const childrenByParent = useMemo(() => groupFoldersByParent(folders), [folders]);
-  const activeFolderId = useMemo(() => {
-    if (selectedFolderId && foldersById.has(selectedFolderId)) return selectedFolderId;
-    if (folderFilter && foldersById.has(folderFilter)) return folderFilter;
-    return "";
-  }, [folderFilter, foldersById, selectedFolderId]);
-  const expandAncestorsOf = useCallback((folderId: string) => {
-    if (!folderId) return;
-    const ancestors: string[] = [];
-    const seen = new Set<string>();
-    let cursor = foldersById.get(folderId)?.parentId ?? null;
-    while (cursor && !seen.has(cursor)) {
-      seen.add(cursor);
-      ancestors.push(cursor);
-      cursor = foldersById.get(cursor)?.parentId ?? null;
-    }
-    if (ancestors.length > 0) {
-      setExpandedFolderIds((current) => {
-        const next = new Set(current);
-        ancestors.forEach((id) => next.add(id));
-        return next;
-      });
-    }
-  }, [foldersById]);
-  const syncFolderSelection = useCallback((nextId: string) => {
-    setFolderFilter(nextId);
-    setSelectedFolderId(nextId === ROOT_DROP_TARGET ? "" : nextId);
-    if (nextId) expandAncestorsOf(nextId);
-  }, [expandAncestorsOf, setFolderFilter, setSelectedFolderId]);
+  const activeFolderId = foldersById.has(folderFilter) ? folderFilter : "";
   const reviewImport = useCallback(async (preview: BookmarkImportPreview) => {
     // A user can start editing while a large file is being read. Don't cover their dialog.
     const existingCount = await repository.countExistingBookmarks(
@@ -757,7 +738,7 @@ export function BookmarksPage() {
       setSearch(routeParams.get("q") ?? "");
       setTagFilter("");
       setView("links");
-      syncFolderSelection(routeParams.has("unfiled") ? ROOT_DROP_TARGET : "");
+      setFolderFilter(routeParams.has("unfiled") ? UNFILED_SCOPE : "");
     } else if (routeParams.has("new")) {
       if (loading) return;
       setEditor("new");
@@ -766,7 +747,7 @@ export function BookmarksPage() {
     } else return;
     handledAction.current = routeParams;
     setRouteParams({}, { replace: true });
-  }, [routeParams, setRouteParams, setSearch, setTagFilter, setView, syncFolderSelection, loading, readingImport, enrichingImport, chooseImportFile]);
+  }, [routeParams, setRouteParams, setSearch, setTagFilter, setView, setFolderFilter, loading, readingImport, enrichingImport, chooseImportFile]);
 
   const descendantFolderIds = useMemo(
     () => (activeFolderId ? collectDescendantFolderIds(activeFolderId, childrenByParent) : null),
@@ -793,12 +774,11 @@ export function BookmarksPage() {
     });
   }, [sort]);
   const sortedBookmarks = useMemo(() => sortBookmarks(bookmarks), [bookmarks, sortBookmarks]);
-  const hasQueryFilter = Boolean(search.trim() || tagFilter || unfiled || onlyImported);
+  const hasQueryFilter = Boolean(search.trim() || tagFilter || onlyImported);
   const sortedQueryBookmarks = useMemo(() => {
     if (!hasQueryFilter) return sortedBookmarks;
     const needle = search.trim().toLocaleLowerCase();
     return sortedBookmarks.filter((bookmark) => {
-      if (unfiled && bookmark.folderId) return false;
       if (onlyImported && !importedUrls.has(bookmark.normalizedUrl)) return false;
       if (tagFilter && !bookmark.tags.includes(tagFilter)) return false;
       if (!needle) return true;
@@ -815,13 +795,14 @@ export function BookmarksPage() {
       }
       return false;
     });
-  }, [folderPaths, hasQueryFilter, importedUrls, onlyImported, search, sortedBookmarks, tagFilter, unfiled]);
+  }, [folderPaths, hasQueryFilter, importedUrls, onlyImported, search, sortedBookmarks, tagFilter]);
   const sortedVisibleBookmarks = useMemo(() => {
+    if (unfiled) return sortedQueryBookmarks.filter((bookmark) => !bookmark.folderId);
     if (!descendantFolderIds) return sortedQueryBookmarks;
     return sortedQueryBookmarks.filter(
       (bookmark) => bookmark.folderId !== null && descendantFolderIds.has(bookmark.folderId),
     );
-  }, [descendantFolderIds, sortedQueryBookmarks]);
+  }, [descendantFolderIds, sortedQueryBookmarks, unfiled]);
   const visibleBookmarks = sortedVisibleBookmarks;
   const createdBookmark = createdUrl && bookmarks.find((item) => item.normalizedUrl === createdUrl);
   useEffect(() => { setCreatedUrl(""); }, [search, tagFilter, folderFilter, onlyImported]);
@@ -848,12 +829,21 @@ export function BookmarksPage() {
     }
     return trail;
   }, [activeFolder, foldersById]);
+  // Restore the same location when returning from a flat list or a previous session.
+  useEffect(() => {
+    if (view !== "folders" || activeFolderTrail.length < 2) return;
+    setExpandedFolderIds((current) => {
+      const next = new Set(current);
+      activeFolderTrail.slice(0, -1).forEach(({ id }) => next.add(id));
+      return next;
+    });
+  }, [activeFolderTrail, view]);
   const folderViewFolders = useMemo(() => {
-    if (view !== "folders") return EMPTY_FOLDERS;
+    if (view !== "folders" || unfiled) return EMPTY_FOLDERS;
     const directChildren = childrenByParent.get(activeFolderId || null) ?? EMPTY_FOLDERS;
     if (!hasQueryFilter) return directChildren;
     return directChildren.filter((folder) => (folderBookmarkCounts.get(folder.id) ?? 0) > 0);
-  }, [activeFolderId, childrenByParent, folderBookmarkCounts, hasQueryFilter, view]);
+  }, [activeFolderId, childrenByParent, folderBookmarkCounts, hasQueryFilter, unfiled, view]);
   const folderViewBookmarks = useMemo(() => {
     if (view !== "folders") return EMPTY_BOOKMARKS;
     return hasQueryFilter ? sortedVisibleBookmarks : (bookmarksByFolder.get(activeFolderId || null) ?? EMPTY_BOOKMARKS);
@@ -902,7 +892,7 @@ export function BookmarksPage() {
 
   const selectFolder = (id: string) => {
     if (suppressDragClick.current) return;
-    syncFolderSelection(id);
+    setFolderFilter(id);
   };
 
   const canDropItem = (item: DragItem, targetFolderId: string | null): boolean => {
@@ -1036,7 +1026,7 @@ export function BookmarksPage() {
     event.preventDefault();
     event.stopPropagation();
     finishDrag();
-    syncFolderSelection(folder?.id ?? "");
+    setFolderFilter(folder?.id ?? "");
     setFolderNameDraft("");
     setContextMenuError("");
     setFolderContextMenu({
@@ -1067,7 +1057,7 @@ export function BookmarksPage() {
         if (folderContextMenu.folderId) {
           setExpandedFolderIds((current) => new Set(current).add(folderContextMenu.folderId as string));
         }
-        syncFolderSelection(id);
+        setFolderFilter(id);
       }
       closeFolderContextMenu();
       await load();
@@ -1098,7 +1088,7 @@ export function BookmarksPage() {
       await repository.deleteFolder(folderDeleteRequest.id);
       const deletedIds = folderDeleteRequest.descendantIds;
       const nextParentId = folderDeleteRequest.parentId ?? "";
-      syncFolderSelection(nextParentId);
+      setFolderFilter(nextParentId);
       setExpandedFolderIds((current) => {
         const next = new Set(current);
         deletedIds.forEach((id) => next.delete(id));
@@ -1242,7 +1232,7 @@ export function BookmarksPage() {
     }
   };
 
-  const filtering = Boolean(hasQueryFilter || activeFolderId);
+  const filtering = Boolean(hasQueryFilter || activeFolderId || unfiled);
   const pinnedBookmarks = useMemo(() => bookmarks
     .filter((bookmark) => Boolean(bookmark.pinnedAt))
     .sort((left, right) => compareIsoTimestamp(left.pinnedAt ?? "", right.pinnedAt ?? "")),
@@ -1281,7 +1271,7 @@ export function BookmarksPage() {
           <h1>书签</h1>
           {!loading && !loadError && visibleBookmarks.length > 0 && <span>{visibleBookmarks.length} 条资料</span>}
           {onlyImported && <span>本次导入</span>}
-          {filtering && <button type="button" onClick={() => { setSearch(""); setTagFilter(""); syncFolderSelection(""); setOnlyImported(false); }}>清除筛选</button>}
+          {filtering && <button type="button" onClick={() => { setSearch(""); setTagFilter(""); setFolderFilter(""); setOnlyImported(false); }}>清除筛选</button>}
         </div>
         <div className="bookmark-header-actions">
           {bookmarks.length > 0 && <FillSiteIcons items={visibleBookmarks} />}
@@ -1314,15 +1304,10 @@ export function BookmarksPage() {
         <button type="button" className="button-secondary" {...tip("finder")} aria-expanded={finding} onClick={() => setFinding(!finding)}>
           <Sparkles size={15} />智能寻签
         </button>
-        <label className="filter-field">
-          <Folder aria-hidden="true" size={16} />
-          <span className="sr-only">按文件夹筛选</span>
-          <select value={unfiled ? ROOT_DROP_TARGET : activeFolderId} onChange={(event) => { syncFolderSelection(event.target.value); if (event.target.value === ROOT_DROP_TARGET) setView("links"); }}>
-            <option value="">全部文件夹</option>
-            <option value={ROOT_DROP_TARGET}>未归档</option>
-            {folders.map((folder) => <option key={folder.id} value={folder.id}>{folderPaths.get(folder.id) ?? folder.name}</option>)}
-          </select>
-        </label>
+        {view === "links" && <FolderScopePicker
+          value={unfiled ? UNFILED_SCOPE : activeFolderId} onChange={setFolderFilter}
+          folders={folders} paths={folderPaths} childrenByParent={childrenByParent}
+          trail={activeFolderTrail} items={sortedQueryBookmarks} filtered={hasQueryFilter} />}
         {hasTags && <label className="filter-field">
           <Tag aria-hidden="true" size={16} />
           <span className="sr-only">按标签筛选</span>
@@ -1331,26 +1316,28 @@ export function BookmarksPage() {
             {tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
           </select>
         </label>}
-          <label className="bookmark-sort-field">
-            <ArrowUpDown aria-hidden="true" size={14} />
-            <span className="sr-only">书签排序</span>
-            <select value={sort} onChange={(event) => setSort(event.target.value as BookmarkSort)}>
-              <option value="updated-desc">最近更新</option>
-              <option value="created-desc">最近添加</option>
-              <option value="created-asc">最早添加</option>
-              <option value="title-asc">标题 A–Z</option>
-              <option value="title-desc">标题 Z–A</option>
-              <option value="domain-asc">网站域名</option>
-            </select>
-          </label>
-        {view === "links" && <button type="button" className="button-secondary bookmark-density"
-          aria-label={compact ? "切换到卡片视图" : "切换到列表视图"} title={compact ? "切换到卡片视图" : "切换到列表视图"}
-          onClick={() => setDensity(compact ? "cards" : "list")}>
-          {compact ? <LayoutGrid size={16} /> : <List size={16} />}
-        </button>}
-        <div className="view-toggle" aria-label="书签视图">
-          <button type="button" className={view === "links" ? "active" : ""} aria-label="链接视图" aria-pressed={view === "links"} onClick={() => setView("links")}><List size={15} /><span>链接</span></button>
-          <button type="button" className={view === "folders" ? "active" : ""} aria-label="文件夹视图" aria-pressed={view === "folders"} onClick={() => { if (unfiled) syncFolderSelection(""); setView("folders"); }}><Layers3 size={15} /><span>文件夹</span></button>
+        <label className="bookmark-sort-field">
+          <ArrowUpDown aria-hidden="true" size={14} />
+          <span className="sr-only">书签排序</span>
+          <select value={sort} onChange={(event) => setSort(event.target.value as BookmarkSort)}>
+            <option value="updated-desc">最近更新</option>
+            <option value="created-desc">最近添加</option>
+            <option value="created-asc">最早添加</option>
+            <option value="title-asc">标题 A–Z</option>
+            <option value="title-desc">标题 Z–A</option>
+            <option value="domain-asc">网站域名</option>
+          </select>
+        </label>
+        <div className="view-toggle" role="group" aria-label="书签视图">
+          {BOOKMARK_VIEWS.map(({ id, label, title, Icon }) => (
+            <button type="button" key={id} className={id === currentView ? "active" : ""} aria-label={title}
+              title={title} aria-pressed={id === currentView} onClick={() => {
+                if (id !== "folders") setDensity(id);
+                setView(id === "folders" ? "folders" : "links");
+              }}>
+              <Icon size={15} /><span>{label}</span>
+            </button>
+          ))}
         </div>
       </div>
       {finding && <BookmarkFinder items={bookmarks} folders={folderPaths} initial={search} onOpen={openBookmark} />}
@@ -1413,7 +1400,7 @@ export function BookmarksPage() {
       {importNotice && <div role="status" className="import-notice">
         {importNotice}
         {importedUrls.size > 0 && !onlyImported && importNotice.startsWith("已导入") && <button type="button" onClick={() => {
-          setSearch(""); setTagFilter(""); syncFolderSelection(""); setView("links"); setOnlyImported(true);
+          setSearch(""); setTagFilter(""); setFolderFilter(""); setView("links"); setOnlyImported(true);
         }}>查看本次导入</button>}
       </div>}
       {feedback && <div role="status" className="app-notice">{feedback}</div>}
@@ -1431,13 +1418,18 @@ export function BookmarksPage() {
           <aside className="bookmark-folder-sidebar" aria-label="文件夹目录">
             <button type="button" className={[
               "bookmark-folder-root",
-              !activeFolderId ? "selected" : "",
+              !activeFolderId && !unfiled ? "selected" : "",
               dropTargetId === ROOT_DROP_TARGET ? "drop-target" : "",
             ].filter(Boolean).join(" ")}
               data-folder-drop-id={ROOT_DROP_TARGET}
               onContextMenu={(event) => openFolderContextMenu(event, null)}
+              aria-current={!activeFolderId && !unfiled ? "page" : undefined}
               onClick={() => selectFolder("")} aria-label="查看全部书签" title="把项目拖到这里可移回根目录">
               <Layers3 aria-hidden="true" size={16} /><span>全部书签</span><small>{sortedQueryBookmarks.length}</small>
+            </button>
+            <button type="button" className={unfiled ? "bookmark-folder-root selected" : "bookmark-folder-root"}
+              aria-current={unfiled ? "page" : undefined} aria-label="查看未归档" onClick={() => selectFolder(UNFILED_SCOPE)}>
+              <Inbox aria-hidden="true" size={16} /><span>未归档</span><small>{bookmarksByFolder.get(null)?.length ?? 0}</small>
             </button>
             <div className="bookmark-folder-tree">
               {(childrenByParent.get(null) ?? []).map((folder) => <FolderTreeNode key={folder.id} folder={folder}
@@ -1458,12 +1450,16 @@ export function BookmarksPage() {
                 <nav className="bookmark-folder-breadcrumb" aria-label="当前文件夹路径">
                   <ol>
                     <li>
-                      {activeFolderId ? (
+                      {activeFolderId || unfiled ? (
                         <button type="button" onClick={() => selectFolder("")} aria-label="打开全部书签">全部书签</button>
                       ) : (
                         <span id="bookmark-folder-browser-title" aria-current="page">全部书签</span>
                       )}
                     </li>
+                    {unfiled && <li>
+                      <ChevronRight className="bookmark-folder-breadcrumb-separator" aria-hidden="true" size={13} />
+                      <span id="bookmark-folder-browser-title" aria-current="page">未归档</span>
+                    </li>}
                     {activeFolderTrail.map((folder, index) => {
                       const isCurrent = index === activeFolderTrail.length - 1;
                       return (
@@ -1503,8 +1499,7 @@ export function BookmarksPage() {
                 onPointerMove={movePointerDrag} onPointerUp={endPointerDrag} onPointerCancel={finishDrag}
                 onClick={() => {
                   if (suppressDragClick.current) return;
-                  syncFolderSelection(folder.id);
-                  if (activeFolderId) setExpandedFolderIds((current) => new Set(current).add(activeFolderId));
+                  setFolderFilter(folder.id);
                 }} aria-label={`打开文件夹 ${folder.name}`} title="拖动到其他文件夹以调整层级">
                 <Folder aria-hidden="true" size={18} /><span>{folder.name}</span><small>{folderBookmarkCounts.get(folder.id) ?? 0}</small><ChevronRight aria-hidden="true" size={15} />
               </button>)}
@@ -1521,7 +1516,7 @@ export function BookmarksPage() {
                 继续显示 <small>还有 {remainingFolderBookmarkCount} 条</small>
               </button>}
               {folderViewFolders.length === 0 && folderViewBookmarks.length === 0 && (
-                <p className="bookmark-folder-browser-empty">{hasQueryFilter ? "没有符合筛选条件的书签" : "这个文件夹还是空的"}</p>
+                <p className="bookmark-folder-browser-empty">{hasQueryFilter ? "没有符合筛选条件的书签" : unfiled ? "没有未归档的书签" : "这个文件夹还是空的"}</p>
               )}
             </div>
           </section>
@@ -1532,7 +1527,7 @@ export function BookmarksPage() {
           {renderedBookmarks.map((bookmark) => (
             <BookmarkItem key={bookmark.id} bookmark={bookmark} folderPath={bookmark.folderId ? folderPaths.get(bookmark.folderId) ?? bookmark.folderName ?? "" : ""}
               copied={copiedId === bookmark.id} onOpen={openBookmark} onCopy={(item) => void copyBookmark(item)}
-              onTogglePin={(item) => void togglePinBookmark(item)} onSelectFolder={syncFolderSelection}
+              onTogglePin={(item) => void togglePinBookmark(item)} onSelectFolder={setFolderFilter}
               onEdit={setEditor} onRefresh={refreshBookmark} onDelete={(item) => void deleteBookmark(item)} />
           ))}
           {remainingBookmarkCount > 0 && <button ref={loadMoreCards} type="button" className="bookmark-load-more"

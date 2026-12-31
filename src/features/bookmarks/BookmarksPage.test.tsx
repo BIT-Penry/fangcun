@@ -153,7 +153,8 @@ describe("BookmarksPage", () => {
     renderPage(store);
     await screen.findByText(savedBookmark.title);
     const folder = screen.getByLabelText("按文件夹筛选");
-    await user.selectOptions(folder, "folder-1");
+    await user.click(folder);
+    await user.click(screen.getByRole("treeitem", { name: "研究资料" }));
     fireEvent(window, new CustomEvent("fangcun:quick-add"));
     const path = screen.getByLabelText("新建文件夹路径");
     expect(path).toHaveValue("研究资料");
@@ -165,7 +166,7 @@ describe("BookmarksPage", () => {
     expect(store.createBookmark).toHaveBeenCalledWith(expect.objectContaining({ folderName: "" }));
     await user.click(screen.getByRole("button", { name: "查看" }));
     expect(screen.getByLabelText("网页地址")).toHaveValue(added.url);
-    expect(folder).toHaveValue("folder-1");
+    expect(folder).toHaveTextContent("研究资料");
   });
 
   it("waits for folders when creating a bookmark from home under an existing filter", async () => {
@@ -201,7 +202,9 @@ describe("BookmarksPage", () => {
     renderPage(createStore());
 
     expect(await screen.findByRole("heading", { name: "PyTorch 文档" })).toBeInTheDocument();
+    await user.click(screen.getByLabelText("按文件夹筛选"));
     expect(screen.getAllByText("研究资料")).toHaveLength(2);
+    await user.keyboard("{Escape}");
     await user.type(screen.getByRole("searchbox", { name: "搜索书签" }), "不存在");
     expect(screen.getByRole("heading", { name: "没有符合条件的书签" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
@@ -1232,7 +1235,7 @@ describe("BookmarksPage", () => {
     await waitFor(() => expect(setBookmarkPinned).toHaveBeenLastCalledWith("bookmark-1", false));
   });
 
-  it("synchronizes the folder dropdown with folder view selection while keeping sibling counts intact", async () => {
+  it("shares the selected folder between the scope picker and directory without two competing selectors", async () => {
     const user = userEvent.setup();
     const paperBookmark: Bookmark = { ...savedBookmark, id: "bookmark-paper", folderId: "folder-papers", folderName: "论文" };
     const toolBookmark: Bookmark = {
@@ -1254,10 +1257,13 @@ describe("BookmarksPage", () => {
     }));
 
     await screen.findByRole("heading", { name: "PyTorch 文档" });
+    await user.click(screen.getByLabelText("按文件夹筛选"));
+    await user.click(screen.getByRole("button", { name: "展开文件夹 研究" }));
+    await user.click(screen.getByRole("treeitem", { name: "论文" }));
+    expect(screen.getByLabelText("按文件夹筛选")).toHaveTextContent("论文");
+    expect(screen.queryByText("工具网站")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "文件夹视图" }));
-
-    const folderSelect = screen.getByLabelText("按文件夹筛选");
-    await user.selectOptions(folderSelect, "folder-papers");
+    expect(screen.queryByLabelText("按文件夹筛选")).not.toBeInTheDocument();
 
     const breadcrumb = screen.getByRole("navigation", { name: "当前文件夹路径" });
     expect(within(breadcrumb).getByText("论文")).toHaveAttribute("aria-current", "page");
@@ -1265,7 +1271,99 @@ describe("BookmarksPage", () => {
     expect(screen.getByRole("button", { name: "查看文件夹 常用工具" })).toHaveTextContent("1");
 
     await user.click(within(breadcrumb).getByRole("button", { name: "打开全部书签" }));
-    expect(folderSelect).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "切换到列表视图" }));
+    expect(screen.getByLabelText("按文件夹筛选")).toHaveTextContent("全部书签");
+    expect(screen.getByText("工具网站")).toBeVisible();
+  });
+
+  it("keeps unfiled scoped through directory and cards without hiding the rest of the tree", async () => {
+    const user = userEvent.setup();
+    const unfiled = { ...savedBookmark, id: "later", title: "待整理", folderId: null, folderName: null };
+    renderPage(createStore({ listBookmarks: async () => [unfiled, savedBookmark] }), "system", "/bookmarks?unfiled=1");
+    await screen.findByText("待整理");
+    await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+    expect(screen.getByRole("button", { name: "查看未归档" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "查看全部书签" })).toHaveTextContent("2");
+    expect(screen.getByRole("button", { name: "查看文件夹 研究资料" })).toHaveTextContent("1");
+    expect(screen.queryByRole("button", { name: "打开文件夹 研究资料" })).toBeNull();
+    expect(screen.getByRole("button", { name: "打开书签 待整理" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "切换到卡片视图" }));
+    expect(screen.getByLabelText("按文件夹筛选")).toHaveTextContent("未归档");
+    expect(screen.queryByText(savedBookmark.title)).toBeNull();
+  });
+
+  it("counts search results before applying the folder scope and distinguishes duplicate leaf names", async () => {
+    const user = userEvent.setup();
+    const folders = [
+      { id: "work", name: "工作", parentId: null },
+      { id: "school", name: "学校", parentId: null },
+      { id: "a", name: "邮箱", parentId: "work" },
+      { id: "b", name: "邮箱", parentId: "school" },
+      { id: "other", name: "其他", parentId: null },
+    ];
+    const bookmarks = ["a", "a", "b", "other"].map((folderId, index) => ({
+      ...savedBookmark, id: String(index), folderId, folderName: folders.find(f => f.id === folderId)!.name,
+      title: index === 3 ? "参考文献" : "Mail " + index,
+    }));
+    renderPage(createStore({ listBookmarks: async () => bookmarks, listFolders: async () => folders }));
+    await screen.findByText("4 条资料");
+    const search = screen.getByRole("searchbox", { name: "搜索书签" });
+    await user.type(search, "Mail");
+    const trigger = screen.getByLabelText("按文件夹筛选");
+    await user.click(trigger);
+    expect(screen.getByRole("treeitem", { name: "工作" })).toHaveTextContent("2");
+    expect(screen.getByRole("treeitem", { name: "学校" })).toHaveTextContent("1");
+    expect(screen.queryByRole("treeitem", { name: "其他" })).toBeNull();
+    const input = screen.getByRole("combobox", { name: "搜索文件夹" });
+    expect(input).toHaveFocus();
+    await user.type(input, "邮箱");
+    const matches = screen.getAllByRole("treeitem", { name: "邮箱" });
+    expect(matches[0]).toHaveTextContent("工作");
+    expect(matches[1]).toHaveTextContent("学校");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("title", "学校 / 邮箱");
+    expect(search).toHaveValue("Mail");
+    expect(screen.getByText("1 条资料")).toBeVisible();
+    await user.click(trigger);
+    expect(screen.getByRole("treeitem", { name: "全部书签" })).toHaveTextContent("3");
+    await user.click(screen.getByRole("treeitem", { name: "工作" }));
+    expect(screen.getByText("2 条资料")).toBeVisible();
+    await user.click(trigger);
+    await user.keyboard("不存在");
+    expect(screen.getByText("没有匹配的文件夹")).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveTextContent("工作");
+  });
+
+  it("navigates collapsed folders by keyboard and restores the path without stale secondary selection", async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem("fangcun:bookmarks:folder-selection", JSON.stringify("folder-1"));
+    const repo = createStore({ listFolders: async () => [
+      { id: "root", name: "项目", parentId: null },
+      { id: "folder-1", name: "研究资料", parentId: "root" },
+    ] });
+    const first = renderPage(repo);
+    await screen.findByText(savedBookmark.title);
+    const trigger = screen.getByLabelText("按文件夹筛选");
+    expect(trigger).toHaveTextContent("全部书签");
+    await user.click(trigger);
+    expect(screen.queryByRole("treeitem", { name: "研究资料" })).toBeNull();
+    await user.keyboard("{End}{ArrowRight}{ArrowRight}{ArrowLeft}{ArrowLeft}");
+    expect(screen.getByRole("treeitem", { name: "项目" })).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard("{ArrowRight}{ArrowRight}{Enter}");
+    expect(trigger).toHaveTextContent("研究资料");
+    await user.click(trigger);
+    await user.click(screen.getByRole("searchbox", { name: "搜索书签" }));
+    expect(screen.queryByRole("tree")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "文件夹视图" }));
+    first.unmount();
+    renderPage(repo);
+    expect(await screen.findByRole("button", { name: "查看文件夹 研究资料" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name: "查看文件夹 项目" }));
+    await user.click(screen.getByRole("button", { name: "切换到卡片视图" }));
+    expect(screen.getByLabelText("按文件夹筛选")).toHaveTextContent("项目");
   });
 
   it("surfaces nested search matches and applies sorting inside the folder view", async () => {

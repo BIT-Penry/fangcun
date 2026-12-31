@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { BookmarksRepository } from "./BookmarksRepository";
 import { LocalBookmarkIcon } from "./BookmarkIcon";
+import { SiteIconProgress } from "./FillSiteIcons";
 import { cachedIcon, iconBatch, iconHost, cacheNewBookmarkIcon } from "./siteIcons";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -64,6 +65,10 @@ it("同一网站合并请求，跳过内嵌图标，网络失败后只重试缺�
   list[3].faviconUrl = png;
   await iconBatch.start(list);
   expect(iconBatch.snapshot()).toMatchObject({ total: 2, done: 2, failed: 1 });
+  const progress = render(<SiteIconProgress />);
+  expect(progress.getByRole("status")).toHaveTextContent("上次补全（4 条书签）");
+  expect(progress.getByRole("status")).toHaveTextContent("已缓存 1 个网站的图标，1 个未获取");
+  progress.unmount();
   expect(invoke).toHaveBeenCalledTimes(2);
   await iconBatch.start(list);
   expect(iconBatch.snapshot()).toMatchObject({ total: 1, done: 1, failed: 0 });
