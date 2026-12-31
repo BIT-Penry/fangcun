@@ -535,9 +535,12 @@ describe("large skill library progressive batching", () => {
       <main className="app-content"><SkillsPage /></main>
     </SkillsProvider></MemoryRouter>);
 
-    await waitFor(() => expect(document.querySelector(".bookmarks-header")).toHaveTextContent("130 条资料"));
-    expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
-    expect(instances).toHaveLength(1);
+    // The header can render before the effect attaches the load-more observer.
+    await waitFor(() => {
+      expect(document.querySelector(".bookmarks-header")).toHaveTextContent("130 条资料");
+      expect(document.querySelectorAll(".skill-card")).toHaveLength(SKILL_CARD_BATCH_SIZE);
+      expect(instances).toHaveLength(1);
+    });
     expect(instances[0].options?.root).toBe(document.querySelector(".app-content"));
     expect(instances[0].observe).toHaveBeenCalledWith(document.querySelector(".skill-load-more"));
 
