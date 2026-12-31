@@ -4,16 +4,16 @@
   <p><strong>把书签、提示词和 Agent Skills 收在本机，一次搜索就能找回。</strong></p>
   <p>适用于 macOS 和 Windows，免费开源，无需注册。还可以在网页和 PDF 里划词翻译，按研究方向追踪 arXiv 论文。</p>
   <p>
-    <strong>下载 v0.5.3</strong> &nbsp;·&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
+    <strong>下载 v0.5.4</strong> &nbsp;·&nbsp;
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.4/Fangcun_0.5.4_aarch64.dmg"><strong>Mac · Apple 芯片 · DMG</strong></a>
     &nbsp;&nbsp;│&nbsp;&nbsp;
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.4/Fangcun_0.5.4_windows_x64-setup.exe"><strong>Windows · x64 · EXE</strong></a>
   </p>
   <p>
-    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.3">v0.5.3 更新日志</a>  ·
+    <a href="https://github.com/BIT-Penry/fangcun/releases/tag/v0.5.4">v0.5.4 更新日志</a>  ·
     <a href="#安装与升级">安装与升级</a>  ·
     <a href="docs/usage.md">使用指南</a>  ·
-    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/SHA256SUMS.txt">SHA-256 校验值</a>
+    <a href="https://github.com/BIT-Penry/fangcun/releases/download/v0.5.4/SHA256SUMS.txt">SHA-256 校验值</a>
   </p>
 </div>
 
@@ -23,19 +23,17 @@
 
 [快速上手](#快速上手) · [划词翻译](#划词翻译) · [书签与搜索](#书签与搜索) · [论文与简报](#论文与简报) · [工具箱](#工具箱) · [数据与隐私](#数据与隐私) · [参与开发](#参与开发)
 
-**[v0.5.4 开发版](docs/releases/next.md)**　新书签保存后自动从原网站获取图标，已有书签可点「补全图标」。额度提醒新增未读红点、历史记录与可选提示音。下方下载链接仍指向已发布的 v0.5.3。
+**v0.5.4 更新**　[查看完整更新日志](docs/releases/v0.5.4.md)
 
-**v0.5.3 更新**　修复确认前删除与今日状态跨午夜错写，强化隐私与大资料库性能。[查看完整更新日志](docs/releases/v0.5.3.md)
-
-- 添加和导入书签默认在本机处理，按需联网补全；网站图标及技能、公式预览中的外部图片改为按需加载，远程 AI 服务要求使用 HTTPS。
-- 补齐编辑保护、事务回滚与备份校验；技能库与书签文件夹视图支持分批渲染，统一 KaTeX 0.18.4，首页可自定义模块顺序。
-- Mac 应用内更新支持慢网重试、暂停与本次运行内续传；Windows 文字识别支持粘贴校对及[可选的 PowerToys 本机取字](docs/usage.md#windows-文字识别)（真实图片识别仍待实机验证）。
+- 新书签保存后自动从原网站获取图标。已有书签可在书签页点「补全图标」，首页和书签页共用本机缓存。
+- 额度提醒的桌面浮窗延长至 60 秒。错过提醒后，首页和工具箱会显示红点，回到方寸会再提醒一次。可查看提醒历史、标为已读或开启提示音。
+- 支持的 Mac 可用「系统离线」翻译文本，首次使用可能需要下载语言包。
 
 ## 安装与升级
 
-| v0.5.3 | Mac · Apple 芯片 | Windows · x64 |
+| v0.5.4 | Mac · Apple 芯片 | Windows · x64 |
 | --- | --- | --- |
-| 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.3/Fangcun_0.5.3_windows_x64-setup.exe)，运行安装向导 |
+| 安装 | [下载 DMG](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.4/Fangcun_0.5.4_aarch64.dmg) 或 [备用 ZIP](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.4/Fangcun_0.5.4_aarch64.app.zip)，拖入「应用程序」 | [下载 EXE](https://github.com/BIT-Penry/fangcun/releases/download/v0.5.4/Fangcun_0.5.4_windows_x64-setup.exe)，运行安装向导 |
 | 升级 | v0.4.0 起可在「设置 → 关于」检查更新 | 退出方寸，手动安装新版 |
 | 划词快捷键（需开启） | ⌘⇧T | Ctrl+Alt+T |
 | 本机图片文字识别 | 支持 | 粘贴校对；可选 PowerToys 本地取字（实机待验） |
@@ -59,7 +57,7 @@
 
 ## 划词翻译
 
-在「工具箱 → 翻译 → 划词设置」开启浮条。阅读网页或文字版 PDF 时，选中英文，点「译」看中文，点「词」查看释义，按 `Esc` 收起。也可以单独开启划词快捷键。有道极速无需 API Key，翻译时会将原文发给翻译服务。
+在「工具箱 → 翻译 → 划词设置」开启浮条。阅读网页或文字版 PDF 时，选中英文，点「译」看中文，点「词」查看释义，按 `Esc` 收起。也可以单独开启划词快捷键。在支持的 Mac 上，「系统离线」可在本机处理文本。使用「有道极速」时会将原文发给翻译服务，无需 API Key。
 
 ![Windows 实测，在 Edge 内置 PDF 里选中两句英文，方寸在选区旁显示完整中文译文](docs/assets/screens/windows-edge-pdf.png)
 
@@ -68,6 +66,8 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 ## 书签与搜索
 
 在「书签 → 导入 HTML」中逐个导入不同浏览器导出的文件。导入前可检查重复和无效链接，导入后保留原有文件夹层级。方寸独立保存这些书签，不会改写浏览器里的收藏。
+
+已有书签可点「补全图标」，也可以先筛选一个文件夹。方寸会跳过已缓存的网站，再点一次即可重试缺失项。[了解图标缓存和联网范围](docs/usage.md#预览网站图标)
 
 在「设置 → 通用 → 默认浏览器」选择 Chrome、Edge、Firefox 或跟随系统。Mac 还可选择 Safari。搜索结果中点「打开网页」会使用你选的浏览器，按回车则进入书签编辑。
 
@@ -217,14 +217,14 @@ Windows 上已实测 Chrome 和 Edge 的网页、两者内置的 PDF 阅读器�
 
 *图中使用示例公告。时间按本机时区显示，重置卡发放后需自行兑换。*
 
-开启自动检查后，首次同步只载入记录。此后遇到新预告、重置完成或重置卡发放时，方寸在前台弹窗，在后台显示桌面浮窗。在「工具箱 → 额度重置提醒 → 提醒设置」可以单独关闭某个平台的弹窗。[查看设置与测试方法](docs/usage.md#额度重置提醒)
+开启自动检查后，首次同步只载入记录。此后遇到新预告、重置完成或重置卡发放时，方寸在前台弹窗，切到其他应用时显示 60 秒桌面浮窗。点「稍后查看」保留未读，之后可从首页或「提醒历史」查看。最近 500 条提醒仅保存在本机。可在「提醒设置」按平台静音、试听和开启系统提示音。[查看设置与测试方法](docs/usage.md#额度重置提醒)
 
 公告由第三方网站 [AI 哨兵](https://airesetalert.com/) 整理，可能延迟。方寸不读取你的账户，也无法推算个人额度的恢复时间。实际可用额度以各平台账户为准。
 
 ## 数据与隐私
 
-- **本机保存**　书签、提示词、技能和单词本可以离线使用，不会在设备间自动同步。数据库 ZIP 备份不含论文订阅与解读、色板、额度提醒设置与公告、首页布局和 AI 凭据。[查看备份范围](docs/usage.md#备份与恢复)
-- **网页资料**　添加与导入书签默认在本机处理，网站图标及技能、公式预览中的外部图片均按需手动加载。启用 AI 补全前先核对接收服务，提交给模型的网址字段只保留域名。[查看联网范围](docs/usage.md#导入书签与联网选择)
+- **本机保存**　书签、提示词、技能和单词本可以离线使用，不会在设备间自动同步。数据库 ZIP 备份不含论文订阅与解读、色板、图标缓存、额度提醒设置与历史、首页布局和 AI 凭据。[查看备份范围](docs/usage.md#备份与恢复)
+- **网页资料**　保存新书签或点「补全图标」后，方寸会向原网站请求图标，不发送书签的页面路径、参数或标题。HTML 导入默认离线，技能与公式预览中的外部图片按需手动加载。启用 AI 补全前先核对接收服务，提交给模型的网址字段只保留域名。[查看联网范围](docs/usage.md#导入书签与联网选择)
 - **按需联网**　翻译、论文检索、简报和网络检测会访问各自的服务。智能寻签先在本机搜索，确认后才将问题和选定的候选资料发给 AI。
 - **自动检查**　Mac 版默认在启动时向 GitHub 检查更新，可在「设置 → 关于」关闭。额度重置提醒默认关闭自动检查，开启后在方寸运行期间约每 5 分钟查询一次公开公告。
 - **自选模型**　在「设置 → 智能服务」配置服务商，也支持自定义 OpenAI 兼容接口。Mac 将 API Key 保存在钥匙串，Windows 使用 DPAPI 按当前用户加密保存在本机。第三方服务可能收费。远程服务须使用 HTTPS，仅本机回环地址允许使用 HTTP。[配置方法](docs/usage.md#ai-服务配置)
