@@ -27,6 +27,7 @@ import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvide
 import { getAiServiceConfig } from "../../shared/aiService";
 import { addLocalDays, formatLocalDate, localDateKey, parseLocalDate } from "../../shared/date";
 import { openExternalUrl } from "../../shared/openExternal";
+import { LocalBookmarkIcon } from "../bookmarks/BookmarkIcon";
 import { useBookmarksStore } from "../bookmarks/BookmarksContext";
 import type { HomeStore, RecentItem } from "./HomeRepository";
 import { normalizeBookmarkUrl } from "../bookmarks/url";
@@ -494,7 +495,11 @@ export function HomePage({ repository }: { repository: HomeStore }) {
               return (
                 <div className="home-recent-item" key={item.kind + id}>
                   <Link to={href} title={item.detail ? item.title + " · " + item.detail : item.title}>
-                    <span className={"home-recent-icon " + item.kind}><ItemIcon size={17} /></span>
+                    <span className={"home-recent-icon " + item.kind}>
+                      {item.kind === "bookmark"
+                        ? <LocalBookmarkIcon url={item.action} src={item.faviconUrl ?? null} size={20} fallback={<Bookmark size={17} />} />
+                        : <ItemIcon size={17} />}
+                    </span>
                     <strong>{item.title}</strong>
                     <time dateTime={item.updatedAt} title={new Date(item.updatedAt).toLocaleString("zh-CN")}>{formatRecentDate(item.updatedAt, today)}</time>
                   </Link>

@@ -2,3 +2,13 @@
 .bookmark-icon-preview button { min-height: 26px; }
 .bookmark-icon-preview img { object-fit: contain; border-radius: 3px; }
 .bookmark-icon-preview small { font-size: 13px; color: var(--text-muted); font-weight: 400; overflow-wrap: anywhere; }
+
+.home-recent-icon img { object-fit: contain; border-radius: 3px; }
+.site-icon-progress { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: var(--text-muted); font-size: 13px; }
+.site-icon-progress progress { width: min(112px, 18%); height: 6px; accent-color: var(--accent); }
+.site-icon-progress button { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; min-height: 28px; color: var(--accent); cursor: pointer; }
+.site-icon-progress + .bookmark-toolbar { margin-top: 12px; }
+@media (max-width: 990px) {
+  .bookmarks-page .bookmarks-header { gap: 12px; }
+  .bookmark-header-actions .button-secondary, .bookmark-header-actions .button-primary { padding-inline: 9px; }
+}

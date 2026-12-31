@@ -202,7 +202,7 @@ export function BookmarkFinder({ items, folders, onOpen, initial }: {
         if (!item) return null;
         return <div key={id} className="finder-line">
           <button onClick={() => onOpen(item)} className="finder-open">
-            <LocalBookmarkIcon src={service ? null : item.faviconUrl} fallback={<Mark size={18} />} />
+            <LocalBookmarkIcon url={service ? undefined : item.url} src={service ? null : item.faviconUrl} fallback={<Mark size={18} />} />
             <span><strong>{data.title}</strong> {data.domain} · {data.folder || "未归档"}
               {service && <span>{[data.description, ...data.tags].filter(Boolean).join(" · ")}</span>}
               {reason && <span>{reason}</span>}</span>

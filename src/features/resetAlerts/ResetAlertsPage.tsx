@@ -1,14 +1,15 @@
 import {
   BellRing, CalendarClock, Check, ChevronDown, ChevronRight, CircleCheck, ExternalLink,
-  Megaphone, RefreshCw, SlidersHorizontal, Ticket, X,
+  History, Megaphone, RefreshCw, SlidersHorizontal, Ticket, Volume2, X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useBrowserPreference } from "../../app/browser/BrowserPreferenceProvider";
 import { openExternalUrl } from "../../shared/openExternal";
 import { ToolPage } from "../tools/ToolPage";
 import {
-  dateLabel, forecast, forecastBound, keyOf, kind, PlatformMark, platforms, tools, useForecastClock, useResetAlerts, type ResetEvent,
+  dateLabel, forecast, forecastBound, keyOf, kind, noticePath, PlatformMark, platforms, stageKey,
+  tools, UnreadDot, useForecastClock, useResetAlerts, type ResetEvent,
 } from "./ResetAlerts";
 
 const source = "https://airesetalert.com/";
@@ -26,14 +27,19 @@ function SettingsError() {
   </div>;
 }
 
-function ReminderSettings({ close }: { close: () => void }) {
-  const { state: { enabled, muted }, run, configuring } = useResetAlerts();
+function useModal() {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  return ref;
+}
+
+function ReminderSettings({ close }: { close: () => void }) {
+  const { state: { enabled, muted, sound }, run, configuring } = useResetAlerts();
+  const ref = useModal();
   return <dialog className="reset-dialog" aria-labelledby="reset-prefs" ref={ref} onCancel={close}>
     <header>
       <h2 id="reset-prefs"><SlidersHorizontal size={19} />提醒设置</h2>
@@ -56,13 +62,62 @@ function ReminderSettings({ close }: { close: () => void }) {
     })}
     <p role="status">{configuring ? "正在保存提醒设置…" : !enabled ? "自动检查和弹窗已暂停。你仍可手动刷新公告。"
       : muted.length === tools.length ? "所有平台已静音。方寸仅同步最新公告，不再弹窗。"
-      : "已开启弹窗的平台有新公告时会在方寸内提醒。切到其他应用时，桌面浮窗会显示 15 秒。"}</p>
+      : "切到其他应用时，桌面浮窗会显示 60 秒。未查看的提醒会在回到方寸时再弹一次。"}</p>
+    <div className="reset-sound">
+      <label>提示音
+        <button role="switch" className="selection-switch" aria-label="提示音" aria-checked={!!sound} aria-disabled={configuring}
+          onClick={() => run({ action: "configure", enabled, muted, sound: !sound })} />
+      </label>
+      <button className="reset-link" aria-label="试听提示音" onClick={() => run({ action: "testSound" })}><Volume2 size={15} />试听</button>
+    </div>
+    <p>收到新提醒时播放一次系统提示音，回到方寸时不再播放。</p>
     <SettingsError />
     <footer><button className="button-primary" onClick={close}>完成</button></footer>
   </dialog>;
 }
 
-function EventDetail({ item, open }: { item: ResetEvent; open: (url: string) => void }) {
+function ReminderHistory({ close, unread }: { close: () => void; unread: Set<string> }) {
+  const { state: { history = [], events }, run } = useResetAlerts();
+  const ref = useModal();
+  const navigate = useNavigate();
+  const current = new Set(events.map(stageKey));
+  const mark = (keys: string[]) => run({ action: "markRead", keys });
+  return <dialog className="reset-dialog reset-history" ref={ref} aria-labelledby="reset-history" onCancel={close}>
+    <header>
+      <h2 id="reset-history"><History size={19} />提醒历史</h2>
+      <button className="icon-button" aria-label="关闭历史" onClick={close}><X size={18} /></button>
+    </header>
+    <div className="reset-history-summary">
+      <span role="status">{unread.size ? unread.size + " 条未读" : "暂无未读"} · 本机保留最近 500 条</span>
+      <button className="reset-link" disabled={!unread.size} onClick={() => mark([...unread])}>全部标为已读</button>
+    </div>
+    <SettingsError />
+    {!history.length ? <p className="reset-history-empty">暂无提醒。开启自动检查后，新收到的提醒会保存在这里。</p> :
+      <ol aria-label="收到的提醒">
+        {history.map(({ event, receivedAt, read }) => {
+          const key = stageKey(event);
+          const when = event.stage === "scheduled"
+            ? event.forecastAt ? "预计 " + dateLabel(event.forecastAt) + forecastBound(event) : "时间待定"
+            : dateLabel(event.completedAt ?? event.announcedAt);
+          return <li key={key}>
+            <PlatformMark tool={event.tool} />
+            <div>
+              <strong><UnreadDot count={read ? 0 : 1} />{platforms[event.tool]} · {kind(event)}</strong>
+              <p>{[when, event.scope, event.occasion].filter(Boolean).join(" · ")}</p>
+              <small>{dateLabel(receivedAt * 1000)} 收到 · {read ? "已读" : "未读"}</small>
+            </div>
+            <div className="reset-history-actions">
+              {current.has(key) && <button className="reset-link" onClick={() =>
+                navigate(noticePath(event), { replace: true })}>查看公告<ChevronRight size={14} /></button>}
+              {!read && <button className="reset-link" onClick={() => mark([key])}>标为已读</button>}
+            </div>
+          </li>;
+        })}
+      </ol>}
+  </dialog>;
+}
+
+function EventDetail({ item, open, mark }: { item: ResetEvent; open: (url: string) => void; mark?: () => void }) {
   const { sourceUrl } = item;
   const card = item.type === "reset_card";
   const pending = item.stage === "scheduled";
@@ -79,6 +134,7 @@ function EventDetail({ item, open }: { item: ResetEvent; open: (url: string) => 
     <div className="reset-moment" data-kind={pending ? "scheduled" : card ? "card" : "completed"}>
       <h2><PlatformMark tool={item.tool} />{platforms[item.tool]}
         {item.tool === "antigravity" && <small>Antigravity</small>}
+        {mark && <button className="reset-link" onClick={mark}>标为已读</button>}
       </h2>
       <strong><Icon size={16} />{kind(item)}</strong>
       {time && when ? <time dateTime={when}>
@@ -128,6 +184,18 @@ export function ResetAlertsPage() {
     setParams(next, { replace: true });
   };
   const [settings, setSettings] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const historyOpen = showHistory || params.get("history") === "1";
+  const unread = new Set(state.history?.filter(r => !r.read).map(r => stageKey(r.event)));
+  const mark = (item: ResetEvent) => run({ action: "markRead", keys: [stageKey(item)] });
+  const closeHistory = () => {
+    setShowHistory(false);
+    if (params.has("history")) {
+      const next = new URLSearchParams(params);
+      next.delete("history");
+      setParams(next, { replace: true });
+    }
+  };
   const [linkError, setLinkError] = useState(false);
   const [selection, setSelection] = useState("");
   const [limit, setLimit] = useState(24);
@@ -138,6 +206,16 @@ export function ResetAlertsPage() {
   const requestedEvent = platform && params.get("event") ? platform + ":" + params.get("event") : "";
   const selectedIndex = Math.max(0, filtered.findIndex(item => keyOf(item) === (selection || requestedEvent)));
   const selected = filtered[selectedIndex];
+  // Only an explicit link to this exact stage is a read. A later completion
+  // can replace an open forecast without the user looking at the window.
+  const requestedKey = requestedEvent + ":" + params.get("stage");
+  const openedUnread = selected && !historyOpen && stageKey(selected) === requestedKey && unread.has(requestedKey);
+  const readLocation = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openedUnread || readLocation.current === location.key) return;
+    readLocation.current = location.key;
+    run({ action: "markRead", keys: [requestedKey] });
+  }, [location.key, openedUnread, requestedKey, run]);
   useForecastClock(filtered, selected?.stage === "scheduled" && !!selected.forecastAt);
   // Keep the selected keyed row mounted if a newer announcement pushes it
   // across the page boundary while the user is navigating by keyboard.
@@ -157,6 +235,7 @@ export function ResetAlertsPage() {
     void openExternalUrl(url, preference).catch(() => setLinkError(true));
   };
   useLayoutEffect(() => {
+    setShowHistory(false);
     setSelection("");
     setLimit(24);
     if (list.current) list.current.scrollTop = 0;
@@ -179,7 +258,10 @@ export function ResetAlertsPage() {
   const automatic = enabled ? (muted.length === tools.length ? "所有平台已静音" : "每 5 分钟自动检查") : "自动检查已关闭";
   return <ToolPage id="reset-alerts" note={firstUse ? "跟踪 Codex、Gemini 和 Claude Code 的公开公告" : automatic + " · " + last} actions={
     <div className="reset-actions">
-      <button className="button-secondary" onClick={test}><BellRing size={15} />测试提醒</button>
+      <button className="button-secondary reset-test" title="测试提醒" aria-label="测试提醒" onClick={test}><BellRing size={15} /><span>测试提醒</span></button>
+      <button className="button-secondary" onClick={() => setShowHistory(true)}>
+        <History size={15} />提醒历史<UnreadDot count={unread.size} />
+      </button>
       <button className="button-secondary" onClick={() => setSettings(true)}><SlidersHorizontal size={15} />提醒设置</button>
       {!firstUse && <button className="button-primary" disabled={busy} onClick={() => run({ action: "refresh" })}>
         <RefreshCw size={15} />{busy ? "检查中…" : "立即刷新"}
@@ -187,7 +269,7 @@ export function ResetAlertsPage() {
     </div>
   }>
     {error && <p className="reset-error" role="alert">{error}{events.length ? "，当前显示本机缓存。" : ""}</p>}
-    {!settings && <SettingsError />}
+    {!settings && !historyOpen && <SettingsError />}
     {linkError && <p className="reset-error" role="alert">无法打开公告来源，请检查浏览器设置</p>}
     {!events.length ? <section className="reset-intro">
       <div>{tools.map(tool => <PlatformMark key={tool} tool={tool} />)}</div>
@@ -220,7 +302,11 @@ export function ResetAlertsPage() {
             return <button key={keyOf(item)} aria-pressed={active}
               onFocus={event => { focusedRow.current = event.currentTarget; }}
               onBlur={event => { if (event.relatedTarget) focusedRow.current = null; }}
-              onClick={() => { setSelection(keyOf(item)); setLinkError(false); }}
+              onClick={() => {
+                setSelection(keyOf(item));
+                setLinkError(false);
+                if (unread.has(stageKey(item))) mark(item);
+              }}
               onKeyDown={event => {
                 const button = event.currentTarget;
                 const next = event.key === "ArrowDown" ? button.nextElementSibling : event.key === "ArrowUp" ? button.previousElementSibling : null;
@@ -232,7 +318,7 @@ export function ResetAlertsPage() {
               }} tabIndex={active ? 0 : -1}>
               <PlatformMark tool={item.tool} />
               <span>
-                <strong>{platforms[item.tool]}<time dateTime={date}>{dateLabel(date, false)}</time></strong>
+                <strong>{platforms[item.tool]}<UnreadDot count={unread.has(stageKey(item)) ? 1 : 0} /><time dateTime={date}>{dateLabel(date, false)}</time></strong>
                 <small><span className={item.stage === "scheduled" ? "reset-upcoming" : undefined}>{kind(item)}</span>
                   {" · "}{forecast(item) || item.occasion || item.scope || "查看公告"}</small>
               </span>
@@ -241,12 +327,13 @@ export function ResetAlertsPage() {
           })}
           {filtered.length > visible && <button className="reset-link" onClick={() => { nextFocus.current = visible; setLimit(visible + 24); }}>查看更多<ChevronDown size={14} /></button>}
         </div>
-        <EventDetail key={keyOf(selected)} item={selected} open={open} />
+        <EventDetail key={keyOf(selected)} item={selected} open={open} mark={unread.has(stageKey(selected)) ? () => mark(selected) : undefined} />
       </div> : <div className="reset-intro">
         <h2>暂无符合条件的公告</h2>
         <button className="reset-link" onClick={() => filter()}>查看全部公告</button>
       </div>}
     </section>}
     {settings && <ReminderSettings close={() => setSettings(false)} />}
+    {historyOpen && <ReminderHistory close={closeHistory} unread={unread} />}
   </ToolPage>;
 }

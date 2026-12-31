@@ -8,6 +8,7 @@ import { openExternalUrl } from "../../shared/openExternal";
 import { HomeResetSummary, ResetAlerts, type ResetEvent } from "./ResetAlerts";
 import { ResetAlertsPage } from "./ResetAlertsPage";
 import { DesktopNotice } from "./DesktopNotice";
+import { ToolboxPage } from "../tools/ToolboxPage";
 
 const listeners = new Map<string, (event: { payload: unknown }) => void>();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => {}) }));
@@ -30,6 +31,8 @@ const status = {
     { ...done, id: "2", occasion: "上一次 Codex 重置" }],
   checkedAt: 1797732000, enabled: true, muted: [], busy: false, error: null, storageError: null,
 };
+const reminder = { event: scheduled, receivedAt: status.checkedAt, read: false, replay: true };
+const receipt = { action: "presented", keys: ["codex:1:scheduled"] };
 
 beforeEach(() => vi.stubGlobal("__TAURI_INTERNALS__", {}));
 afterEach(() => { vi.unstubAllGlobals(); listeners.clear(); });
@@ -42,12 +45,125 @@ async function start() {
   const user = userEvent.setup();
   render(<MemoryRouter><BrowserPreferenceProvider><ResetAlerts><Routes>
     <Route path="/" element={<HomeResetSummary />} />
+    <Route path="/tools" element={<ToolboxPage />} />
     <Route path="/tools/reset-alerts" element={<ResetAlertsPage />} />
   </Routes></ResetAlerts></BrowserPreferenceProvider></MemoryRouter>);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: { action: "start" } }));
   emit("status", status);
   return user;
 }
+
+it("前台真正显示才确认补弹，稍后查看保留首页和工具箱红点，不重复打扰", async () => {
+  const user = await start();
+  emit("status", { ...status, history: [reminder] });
+  const home = screen.getByRole("link", { name: /1 条未读.*查看历史/ });
+  home.dataset.unsaved = "true";
+  emit("notice", [scheduled]);
+  expect(invoke).not.toHaveBeenCalledWith("reset_alerts", { request: receipt });
+  delete home.dataset.unsaved;
+  await screen.findByRole("dialog");
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("reset_alerts", { request: receipt }));
+  emit("status", { ...status, history: [{ ...reminder, replay: false }] });
+  await user.click(screen.getByRole("button", { name: "稍后查看" }));
+  emit("notice", [scheduled]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: receipt });
+  await user.click(home);
+  const history = within(screen.getByRole("dialog", { name: "提醒历史" }));
+  expect(history.getByRole("status")).toHaveTextContent("1 条未读");
+  await user.click(history.getByRole("button", { name: "关闭历史" }));
+  await user.click(screen.getByRole("link", { name: "返回工具箱" }));
+  const tool = screen.getByRole("link", { name: "打开额度重置提醒" });
+  expect(tool).toHaveAccessibleDescription(/1 条未读提醒/);
+  emit("status", { ...status, history: [{ ...reminder, read: true, replay: false }] });
+  expect(tool).not.toHaveAccessibleDescription(/未读提醒/);
+});
+
+it("从首页查看预告只读这一条，停在详情页时新到的完成公告仍未读", async () => {
+  const user = await start();
+  emit("status", { ...status, history: [reminder] });
+  await user.click(screen.getByRole("link", { name: /Codex/ }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "markRead", keys: ["codex:1:scheduled"] } });
+  vi.mocked(invoke).mockClear();
+  emit("status", { ...status, events: [done], history: [{ ...reminder, event: done }, { ...reminder, read: true, replay: false }] });
+  expect(screen.getByRole("article")).toHaveTextContent("确认重置");
+  expect(screen.getByRole("button", { name: "标为已读" })).toBeVisible();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("编辑期间打开一批桌面提醒不会重新弹出此前已选择稍后查看的消息", async () => {
+  await start();
+  const draft = screen.getByRole("link", { name: /额度重置提醒/ });
+  draft.dataset.unsaved = "true";
+  const old = { ...reminder, event: { ...done, id: "2" }, replay: false };
+  emit("status", { ...status, history: [reminder, old] });
+  emit("open", "history");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  delete draft.dataset.unsaved;
+  const popup = await screen.findByRole("dialog", { name: "额度重置提醒" });
+  expect(popup).toHaveTextContent("重置预告");
+  expect(popup).not.toHaveTextContent("重置已完成");
+});
+
+it("历史保存各阶段快照，单条和全部已读只提交对应的未读项", async () => {
+  const user = await start();
+  const older = { ...reminder, replay: false };
+  const latest = { ...reminder, event: done };
+  const current = { ...status, events: [done] };
+  emit("status", { ...current, history: [latest, older] });
+  emit("open", "history");
+  const history = within(screen.getByRole("dialog", { name: "提醒历史" }));
+  expect(history.getByRole("status")).toHaveTextContent("2 条未读");
+  const rows = history.getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("重置已完成");
+  expect(rows[1]).toHaveTextContent("重置预告");
+  expect(within(rows[1]).queryByText("查看公告")).toBeNull();
+  await user.click(within(rows[1]).getByRole("button", { name: "标为已读" }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "markRead", keys: ["codex:1:scheduled"] } });
+  emit("status", { ...current, history: [latest, { ...older, read: true }] });
+  await user.click(history.getByRole("button", { name: "全部标为已读" }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "markRead", keys: ["codex:1:completed"] } });
+  emit("status", { ...current, history: [latest, older].map(item => ({ ...item, replay: false, read: true })) });
+  expect(history.getByRole("button", { name: "全部标为已读" })).toBeDisabled();
+  await user.click(history.getByRole("button", { name: "查看公告" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("article")).toHaveTextContent("确认重置");
+});
+
+it("桌面查看和前台确认只将对应提醒标为已读", async () => {
+  const user = await start();
+  const another = { ...reminder, event: { ...done, id: "2" } };
+  emit("status", { ...status, history: [reminder, another] });
+  emit("open", "codex:1:scheduled");
+  expect(screen.getByRole("article")).toHaveTextContent("预计重置");
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "markRead", keys: ["codex:1:scheduled"] } });
+  emit("notice", [another.event]);
+  await user.click(await screen.findByRole("button", { name: "知道了" }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "markRead", keys: ["codex:2:completed"] } });
+});
+
+it("提示音默认关闭，试听不改设置，开关等待本机确认，测试提醒不写历史", async () => {
+  const user = await start();
+  await user.click(screen.getByRole("link", { name: /额度重置提醒/ }));
+  await user.click(screen.getByRole("button", { name: "提醒设置" }));
+  expect(screen.getByText(/桌面浮窗会显示 60 秒/)).toBeVisible();
+  const sound = screen.getByRole("switch", { name: "提示音" });
+  expect(sound).toHaveAttribute("aria-checked", "false");
+  await user.click(screen.getByRole("button", { name: "试听提示音" }));
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "testSound" } });
+  await user.click(sound);
+  expect(invoke).toHaveBeenLastCalledWith("reset_alerts", { request: { action: "configure", enabled: true, muted: [], sound: true } });
+  expect(sound).toHaveAttribute("aria-disabled", "true");
+  emit("status", { ...status, sound: true });
+  expect(sound).toHaveAttribute("aria-checked", "true");
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  vi.mocked(invoke).mockClear();
+  await user.click(screen.getByRole("button", { name: "测试提醒" }));
+  await user.click(screen.getByRole("button", { name: "知道了" }));
+  expect(invoke).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "提醒历史" }));
+  expect(screen.getByText(/暂无提醒。/)).toBeVisible();
+});
 
 it("opens the selected platform from home and shows the original source and event history", async () => {
   const user = await start();

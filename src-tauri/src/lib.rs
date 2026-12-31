@@ -49,6 +49,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                reset_monitor::on_focus(window.app_handle());
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 ai_service::translation::cancel_window(window.label());
                 if window.label() == "main" {
@@ -77,6 +80,7 @@ pub fn run() {
             record_write::delete_bookmark_folder,
             record_write::import_bookmarks,
             bookmark_metadata::fetch_bookmark_metadata,
+            bookmark_metadata::icon::fetch_bookmark_icon,
             bookmark_metadata::fetch_ai_bookmark_metadata,
             bookmark_metadata::fetch_import_bookmark_metadata,
             #[cfg(all(target_os = "macos", not(feature = "mas-preflight")))]

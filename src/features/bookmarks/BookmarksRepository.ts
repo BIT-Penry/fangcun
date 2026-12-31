@@ -1,3 +1,4 @@
+import { cacheNewBookmarkIcon } from "./siteIcons";
 import { writeRecord } from "../../shared/db/database";
 import type { DatabasePort } from "../../shared/db/types";
 import type {
@@ -159,6 +160,8 @@ export class BookmarksRepository implements BookmarksStore {
 
   async createBookmark(input: BookmarkInput): Promise<void> {
     await this.saveBookmark(input);
+    // The bookmark is durable before any site request. Bulk imports use a separate, local-only path.
+    void cacheNewBookmarkIcon(input);
   }
 
   async updateBookmark(id: string, input: BookmarkInput): Promise<void> {

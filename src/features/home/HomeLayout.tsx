@@ -1,6 +1,7 @@
 import { useState, type ReactNode, Fragment } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Pin, RotateCcw } from "lucide-react";
 import { Link } from "react-router-dom";
+import { UnreadDot, useUnreadCount } from "../resetAlerts/ResetAlerts";
 import { readPins } from "../tools/pins";
 import { TOOLS } from "../tools/toolCatalog";
 import "./layout.css";
@@ -74,13 +75,14 @@ export function HomeLayout({ editing, choices, blocks }: {
 
 export function PinnedTools() {
   const [pins] = useState(readPins);
+  const unread = useUnreadCount();
   if (pins.length === 0) return null;
   return <nav aria-label="置顶工具" className="home-pins">
     <span><Pin size={15} aria-hidden="true" />置顶工具</span>
     {pins.slice(0, 4).map(id => {
       const tool = TOOLS.find(tool => tool.id === id)!;
       return <Link key={id} to={"/tools/" + id}>
-        <img width={26} height={26} alt="" src={"/tool-art/" + id + ".svg"} />{tool.name}
+        <img width={26} height={26} alt="" src={"/tool-art/" + id + ".svg"} />{tool.name}{id === "reset-alerts" && <UnreadDot count={unread} />}
       </Link>;
     })}
     <Link to="/tools#pinned">

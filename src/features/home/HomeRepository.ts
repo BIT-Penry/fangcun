@@ -6,6 +6,7 @@ export interface RecentItem {
   title: string;
   detail: string;
   action: string;
+  faviconUrl?: string | null;
   updatedAt: string;
 }
 
@@ -28,7 +29,7 @@ export class HomeRepository implements HomeStore {
          UNION ALL SELECT id, 'skill', updated_at FROM skills
          ORDER BY updated_at DESC, id LIMIT 6
        )
-       SELECT r.id, r.kind, r.updated_at AS updatedAt,
+       SELECT r.id, r.kind, r.updated_at AS updatedAt, b.favicon_url AS faviconUrl,
          COALESCE(b.title, NULLIF(p.title, ''), s.name, '未命名提示词') AS title,
          CASE r.kind
            WHEN 'bookmark' THEN COALESCE(f.name, '未归档')

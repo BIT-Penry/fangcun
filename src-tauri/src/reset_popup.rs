@@ -182,7 +182,7 @@ pub fn show(
 
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
         if let Some(window) = handle.get_webview_window(&label) {
             let _ = handle.run_on_main_thread(move || destroy(&window));
         }
@@ -233,17 +233,12 @@ pub async fn reset_popup_action(window: WebviewWindow, action: NoticeAction) -> 
         return Ok(());
     }
     if matches!(action, NoticeAction::Open) {
-        let main = app.get_webview_window("main").ok_or("主窗口已关闭")?;
         let key = window.url().ok().and_then(|url| {
             url.query_pairs()
                 .find(|(name, _)| name == "event")
                 .map(|(_, key)| key.into_owned())
         });
-        main.unminimize()
-            .and_then(|_| main.show())
-            .and_then(|_| main.set_focus())
-            .and_then(|_| app.emit_to("main", "reset-alerts-open", key))
-            .map_err(|_| "无法打开额度重置提醒")?;
+        crate::reset_monitor::open_popup(&app, key).await?;
     }
     app.run_on_main_thread(move || destroy(&window))
         .map_err(|_| "无法关闭提醒窗口".into())

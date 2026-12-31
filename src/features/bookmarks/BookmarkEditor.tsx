@@ -331,7 +331,7 @@ export function BookmarkEditor({
                 setMetadataStatus("idle");
                 setMetadataMessage("");
               }} />
-            <small id="bookmark-ai-scope" className="metadata-hint">联网读取会访问网站。确认后，AI 仅接收网页域名、标题、简介和正文片段。</small>
+            <small id="bookmark-ai-scope" className="metadata-hint">{!bookmark && "保存后会向该网站获取图标并缓存在本机。"}联网读取会访问网站。确认后，AI 仅接收网页域名、标题、简介和正文片段。</small>
             {!refreshOnOpen && <BookmarkIconPreview src={input.faviconUrl} />}
             {metadataMessage && <span role="status" className={metadataStatus === "error" ? "metadata-hint warning" : "metadata-hint"}>{metadataMessage}</span>}
           </div>

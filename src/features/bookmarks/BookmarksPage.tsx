@@ -8,6 +8,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { BookmarkEditor } from "./BookmarkEditor";
+import { FillSiteIcons, SiteIconProgress } from "./FillSiteIcons";
 import { LocalBookmarkIcon } from "./BookmarkIcon";
 import { buildBookmarkHtml } from "./export";
 import { parseBookmarkHtml } from "./import";
@@ -131,7 +132,7 @@ function ImportOptions({ value, onChange, count, disabled }: {
         onChange(event.target.checked ? "web" : "local");
       }} />
       <span><strong>联网补全网页资料</strong>
-        <small>访问书签网站，补全缺失的简介和图标地址，保留原标题。远程图标需在编辑时单独加载。</small>
+        <small>访问书签网站，补全缺失的简介和图标地址，保留原标题。导入后可点「补全图标」下载到本机。</small>
       </span>
     </label>
     {online && <label className="import-enrichment-option">
@@ -233,7 +234,7 @@ function BookmarkRow({
         title={bookmark.description || bookmark.url} onClick={() => onOpen(bookmark)}>
         <span className="bookmark-monogram">
           {domain.slice(0, 1).toUpperCase()}
-          <LocalBookmarkIcon src={bookmark.faviconUrl} />
+          <LocalBookmarkIcon url={bookmark.url} src={bookmark.faviconUrl} />
         </span>
         <span><strong>{bookmark.title}</strong><small>{domain}</small></span>
         {bookmark.pinnedAt && <Pin size={13} aria-label="已置顶" />}
@@ -278,7 +279,7 @@ function BookmarkCard({
   return (
     <article className={isPinned ? "bookmark-card pinned" : "bookmark-card"}>
       <div className="bookmark-card-heading">
-        <LocalBookmarkIcon src={bookmark.faviconUrl} className="bookmark-favicon"
+        <LocalBookmarkIcon url={bookmark.url} src={bookmark.faviconUrl} className="bookmark-favicon"
           fallback={<span className="bookmark-favicon-fallback">{domain.slice(0, 1).toUpperCase()}</span>} />
         <div className="bookmark-card-main">
           <div className="bookmark-domain">{domain}</div>
@@ -395,7 +396,7 @@ function FolderBookmarkRow({ bookmark, folderBadge, copied, dragging, onOpen, on
       onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
       aria-label={`拖动书签 ${bookmark.title}`} title="拖动到文件夹以移动书签">
       <button type="button" className="bookmark-folder-link-main" onClick={() => onOpen(bookmark)} aria-label={`打开书签 ${bookmark.title}`}>
-        <LocalBookmarkIcon src={bookmark.faviconUrl}
+        <LocalBookmarkIcon url={bookmark.url} src={bookmark.faviconUrl}
           fallback={<span className="bookmark-folder-link-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>} />
         <span className="bookmark-folder-link-title">{bookmark.title}</span>
         {folderBadge && <small className="bookmark-folder-row-path" title={folderBadge}>{folderBadge}</small>}
@@ -1283,6 +1284,7 @@ export function BookmarksPage() {
           {filtering && <button type="button" onClick={() => { setSearch(""); setTagFilter(""); syncFolderSelection(""); setOnlyImported(false); }}>清除筛选</button>}
         </div>
         <div className="bookmark-header-actions">
+          {bookmarks.length > 0 && <FillSiteIcons items={visibleBookmarks} />}
           <input ref={importInput} hidden type="file" accept=".html,.htm,text/html" disabled={enrichingImport || readingImport}
             aria-label="选择 Bookmark HTML 文件" onChange={(event) => {
               const file = event.target.files?.[0];
@@ -1301,6 +1303,7 @@ export function BookmarksPage() {
         </div>
       </header>
 
+      <SiteIconProgress />
       <div className="bookmark-toolbar">
         <label className="search-field" data-tour="bookmark-search">
           <Search aria-hidden="true" size={17} />
@@ -1373,7 +1376,7 @@ export function BookmarksPage() {
                   title={bookmark.url}
                   onClick={() => openBookmark(bookmark)}
                 >
-                  <LocalBookmarkIcon src={bookmark.faviconUrl}
+                  <LocalBookmarkIcon url={bookmark.url} src={bookmark.faviconUrl}
                     fallback={<span className="bookmark-pinned-fallback">{bookmarkHostname(bookmark.url).slice(0, 1).toUpperCase()}</span>} />
                   <span>{bookmark.title}</span>
                 </button>

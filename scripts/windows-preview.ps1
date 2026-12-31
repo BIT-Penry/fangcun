@@ -155,9 +155,15 @@ try {
     # Exercise both reminder surfaces without enabling the public feed.
     Invoke-FangcunControl '打开额度重置提醒'
     $null = Wait-FangcunControl '开启自动检查'
+    Invoke-FangcunControl '提醒历史'
+    $null = Wait-FangcunControl '全部标为已读'
+    Invoke-FangcunControl '关闭历史'
+    Invoke-FangcunControl '提醒设置'
+    $null = Wait-FangcunControl '试听提示音'
+    Invoke-FangcunControl '关闭设置'
     Invoke-FangcunControl '测试提醒'
     Invoke-FangcunControl '测试桌面浮窗'
-    $null = Wait-FangcunControl '测试浮窗已显示，15 秒后自动关闭'
+    $null = Wait-FangcunControl '测试浮窗已显示，60 秒后自动关闭'
     $notice = [PreviewWindow]::FindWindow([IntPtr]::Zero, '方寸 · 额度重置提醒')
     if (![PreviewWindow]::IsWindowVisible($notice)) { throw 'Missing desktop reminder' }
     if ([PreviewWindow]::GetForegroundWindow() -ne $handle) { throw 'Reminder stole focus' }

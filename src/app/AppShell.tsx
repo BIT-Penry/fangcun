@@ -3,7 +3,7 @@ import { Guide, HoverTips } from "../features/guide/Guide";
 import { allowDraftNavigation, hasDraft, keepsSettingsDraft, useDraftGuard } from "./useDraftGuard";
 import { tip } from "../features/guide/tips";
 import { UpdateNotice } from "../features/settings/Updates";
-import { ResetAlerts } from "../features/resetAlerts/ResetAlerts";
+import { ResetAlerts, UnreadDot, useUnreadCount } from "../features/resetAlerts/ResetAlerts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeft, Pin, Search, SquarePen, X } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
@@ -27,15 +27,19 @@ function safeInitial(url: string, title: string): string {
 
 function NavigationLink({ item }: { item: NavigationItem }) {
   const Icon = item.icon;
+  const unread = useUnreadCount();
+  const count = item.path === "/tools" || item.path === "/" ? unread : 0;
+  const hint = tip(item.path);
   return (
     <NavLink
       to={item.path}
       aria-label={item.label}
-      {...tip(item.path)}
+      {...hint}
+      aria-description={(count ? count + " 条未读额度提醒。" : "") + hint["aria-description"]}
       end={item.path === "/"}
       className={({ isActive }) => `nav-link${isActive ? " nav-link-active" : ""}`}
     >
-      <span className="nav-icon" aria-hidden="true"><Icon size={18} /></span>
+      <span className="nav-icon" aria-hidden="true"><Icon size={18} /><UnreadDot count={count} /></span>
       <span>{item.label}</span>
     </NavLink>
   );
@@ -43,7 +47,11 @@ function NavigationLink({ item }: { item: NavigationItem }) {
 
 const NARROW = "(max-width: 1100px)";
 
-export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
+export function AppShell(props: { homeRepository: HomeStore }) {
+  return <ResetAlerts><ShellContent {...props} /></ResetAlerts>;
+}
+
+function ShellContent({ homeRepository }: { homeRepository: HomeStore }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const [collapsed, setCollapsed] = useState(false);
@@ -218,7 +226,7 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
                     aria-label={`打开常用书签 ${item.title}`}
                     onClick={() => void openExternalUrl(item.url, browserPreference).catch(() => setNotice("无法打开此书签"))}
                   >
-                    <LocalBookmarkIcon src={item.faviconUrl}
+                    <LocalBookmarkIcon url={item.url} src={item.faviconUrl}
                       fallback={<span className="sidebar-pinned-fallback">{safeInitial(item.url, item.title)}</span>} />
                     <span className="sidebar-pinned-label">{item.title}</span>
                   </button>
@@ -230,11 +238,9 @@ export function AppShell({ homeRepository }: { homeRepository: HomeStore }) {
           <NavigationLink item={SETTINGS_NAV_ITEM} />
         </nav>
       </aside>
-      <ResetAlerts>
-        <Guide>
-          <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
-        </Guide>
-      </ResetAlerts>
+      <Guide>
+        <main ref={content} className="app-content"><AppRoutes homeRepository={homeRepository} /></main>
+      </Guide>
       <HoverTips key={location.key} />
       <UpdateNotice />
       {notice && <div role="status" className="app-notice">{notice}</div>}

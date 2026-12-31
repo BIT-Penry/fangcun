@@ -12,8 +12,10 @@ const path = "/tools/reset-alerts";
 
 export const keyOf = (item: ResetEvent) => item.tool + ":" + item.id;
 
-function noticePath(item?: ResetEvent) {
-  return item ? platformPath(item.tool) + "&event=" + encodeURIComponent(item.id) : path;
+export const stageKey = (item: ResetEvent) => keyOf(item) + ":" + item.stage;
+
+export function noticePath(item?: ResetEvent) {
+  return item ? platformPath(item.tool) + "&event=" + encodeURIComponent(item.id) + "&stage=" + item.stage : path;
 }
 
 export interface ResetEvent {
@@ -30,16 +32,20 @@ export interface ResetEvent {
   sourceUrl: string | null;
 }
 
-type Preferences = { enabled: boolean; muted: Platform[] };
+type Reminder = { event: ResetEvent; receivedAt: number; read: boolean; replay: boolean };
+type Preferences = { enabled: boolean; muted: Platform[]; sound?: boolean };
 type Status = Preferences & {
   events: ResetEvent[];
+  history?: Reminder[];
   checkedAt: number;
   busy: boolean;
   error: string | null;
   storageError: string | null;
   cacheReadFailed?: boolean;
 };
-type Request = { action: "start" | "refresh" | "testDesktop" } | ({ action: "configure" } & Preferences);
+type Request = { action: "start" | "refresh" | "testDesktop" | "testSound" }
+  | { action: "presented" | "markRead"; keys: string[] }
+  | ({ action: "configure" } & Preferences);
 
 const initial: Status = { events: [], busy: false, checkedAt: 0, enabled: false, muted: [], error: null, storageError: null };
 const Context = createContext<{
@@ -51,6 +57,17 @@ export function useResetAlerts() {
   const alerts = useContext(Context);
   if (!alerts) throw new Error("额度重置提醒未初始化");
   return alerts;
+}
+
+export function useUnreadCount() {
+  const history = useContext(Context)?.state.history;
+  return history?.reduce((sum, item) => sum + Number(!item.read), 0) ?? 0;
+}
+
+export function UnreadDot({ count }: { count: number }) {
+  return count ? <span className="reset-dot" title={count + " 条未读提醒"}>
+    <span className="sr-only">{count} 条未读提醒</span>
+  </span> : null;
 }
 
 export function kind(item: ResetEvent) {
@@ -118,7 +135,7 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
   const [configError, setConfigError] = useState("");
   const [configuring, setConfiguring] = useState(false);
   const saving = useRef<Preferences | null>(null);
-  const latestPreferences = useRef<Preferences>(initial);
+  const latestPreferences = useRef<Status>(initial);
   const navigate = useNavigate();
 
   const run = useCallback((request: Request) => {
@@ -137,6 +154,14 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
         setConfigError(typeof error === "string" ? error : "提醒设置未保存，请重试");
         return;
       }
+      if (request.action === "testSound") {
+        setConfigError("无法播放提示音，请检查系统声音设置");
+        return;
+      }
+      if (request.action === "presented" || request.action === "markRead") {
+        setNotice("未能更新提醒状态，请在提醒历史中重试");
+        return;
+      }
       setState(old => ({ ...old, error: typeof error === "string" ? error : "无法连接方寸的提醒服务" }));
     });
   }, []);
@@ -151,6 +176,7 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
         listen<Status>("reset-alerts-status", ({ payload }) => {
           const sent = saving.current;
           if (sent && sent.enabled === payload.enabled && sent.muted.length === payload.muted.length
+            && (sent.sound === undefined || sent.sound === !!payload.sound)
             && sent.muted.every(tool => payload.muted.includes(tool))) {
             saving.current = null;
             setConfiguring(false);
@@ -160,18 +186,22 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
           setPending(old => {
             if (!old?.length) return old;
             const remaining = audible(old, payload);
-            if (!remaining.length) return null;
             const keys = new Set(remaining.map(keyOf));
-            return mergeNotices([...remaining, ...payload.events.filter(item => keys.has(keyOf(item)))]);
+            const read = new Set(payload.history?.filter(row => row.read).map(row => stageKey(row.event)));
+            const next = mergeNotices([...remaining, ...payload.events.filter(item => keys.has(keyOf(item)))])
+              .filter(item => !read.has(stageKey(item)));
+            return next.length ? next : null;
           });
         }, target),
         listen<ResetEvent[]>("reset-alerts-notice", ({ payload }) => {
-          const incoming = audible(payload, latestPreferences.current);
+          const current = latestPreferences.current;
+          const consumed = new Set(current.history?.filter(row => row.read || !row.replay).map(row => stageKey(row.event)));
+          const incoming = audible(payload, current).filter(item => !consumed.has(stageKey(item)));
           if (incoming.length) setPending(old => mergeNotices([...(old ?? []), ...incoming]));
         }, target),
         listen<string | null>("reset-alerts-open", ({ payload }) => setOpenRequested({ key: payload || undefined }), target),
         listen<string>("reset-alerts-hint", ({ payload }) => setNotice(payload), target),
-        listen("reset-alerts-test-visible", () => setNotice("测试浮窗已显示，15 秒后自动关闭"), target),
+        listen("reset-alerts-test-visible", () => setNotice("测试浮窗已显示，60 秒后自动关闭"), target),
       ];
       await Promise.all(registrations.map(async registration => {
         const off = await registration;
@@ -190,13 +220,27 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
     if (!openRequested) return;
     setOpenRequested(null);
     if (!document.querySelector(editing)) {
-      const item = state.events.find(event => keyOf(event) === openRequested.key);
+      if (openRequested.key === "history") {
+        navigate(path + "?history=1");
+        return;
+      }
+      const row = state.history?.find(r => stageKey(r.event) === openRequested.key);
+      const item = state.events.find(event => keyOf(event) === openRequested.key || stageKey(event) === openRequested.key);
+      if (row && !item) {
+        navigate(path + "?history=1");
+        return;
+      }
       navigate(noticePath(item));
       if (openRequested.key && !item) setNotice("该公告已不在记录中，已打开全部公告");
     } else {
+      // An explicit desktop click must never navigate away from a draft.
+      const held = (state.history ?? []).filter(row => !row.read &&
+        (openRequested.key === "history" ? row.replay : stageKey(row.event) === openRequested.key));
+      const incoming = audible(held.map(row => row.event), state);
+      if (incoming.length) setPending(old => mergeNotices([...(old ?? []), ...incoming]));
       setNotice("请先保存或关闭当前内容，再到工具箱查看额度重置提醒");
     }
-  }, [openRequested, navigate, state.events]);
+  }, [openRequested, navigate, state]);
 
   useEffect(() => {
     if (!notice) return;
@@ -207,7 +251,7 @@ export function ResetAlerts({ children }: { children: ReactNode }) {
   return <Context.Provider value={{ state, run, configuring, configError, test: () => setPending([]) }}>
     {children}
     {pending && !configuring && <ResetDialog items={pending} close={() => setPending(null)}
-      view={() => setOpenRequested({ key: pending.length === 1 ? keyOf(pending[0]) : undefined })} />}
+      view={() => setOpenRequested({ key: pending.length === 1 ? stageKey(pending[0]) : "history" })} />}
     {notice && <div className="app-notice" role="status">{notice}</div>}
   </Context.Provider>;
 }
@@ -217,6 +261,15 @@ function ResetDialog({ items, close, view }: { items: ResetEvent[]; close: () =>
   const { run } = useResetAlerts();
   useForecastClock(items);
   const test = items.length === 0;
+  const [visible, setVisible] = useState(false);
+  const presented = useRef(new Set<string>());
+  useEffect(() => {
+    if (!visible || test) return;
+    const keys = items.map(stageKey).filter(key => !presented.current.has(key));
+    if (!keys.length) return;
+    keys.forEach(key => presented.current.add(key));
+    run({ action: "presented", keys });
+  }, [items, visible, test, run]);
 
   useEffect(() => {
     const dialog = ref.current!;
@@ -226,6 +279,7 @@ function ResetDialog({ items, close, view }: { items: ResetEvent[]; close: () =>
       if (document.querySelector(editing)) return;
       observer.disconnect();
       dialog.showModal();
+      setVisible(true);
     }
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-unsaved", "data-save-pending", "open", "role"] });
     show();
@@ -241,7 +295,11 @@ function ResetDialog({ items, close, view }: { items: ResetEvent[]; close: () =>
       </div>)}
     {!test && <p>公开公告仅供参考，个人额度以账户显示为准。</p>}
     <footer>
-      <button className="button-secondary" onClick={close}>知道了</button>
+      {!test && <button className="reset-link reset-later" onClick={close}>稍后查看</button>}
+      <button className="button-secondary" onClick={() => {
+        if (!test) run({ action: "markRead", keys: items.map(stageKey) });
+        close();
+      }}>知道了</button>
       {test ? <button className="button-primary" onClick={() => { close(); run({ action: "testDesktop" }); }}>测试桌面浮窗</button>
         : <button className="button-primary" onClick={() => {
           close();
@@ -264,6 +322,7 @@ function platformPath(tool: Platform) {
 
 export function HomeResetSummary() {
   const { events, checkedAt, busy, error, enabled, muted, storageError, cacheReadFailed } = useContext(Context)?.state ?? initial;
+  const unread = useUnreadCount();
   useForecastClock(events);
   const status = storageError ? (cacheReadFailed ? "读取设置失败" : "设置未保存")
     : error ? (events.length ? "仅缓存" : "检查失败")
@@ -272,16 +331,17 @@ export function HomeResetSummary() {
     : muted.length === tools.length ? "仅同步 · 全部静音"
     : muted.length ? `${muted.length} 个平台已静音` : "自动检查已开启";
   return <section className="reset-home" aria-label="额度重置动态">
-    <Link to={path}>
+    <Link to={unread ? path + "?history=1" : path}
+      aria-label={unread && !error && !storageError ? "额度重置提醒 " + unread + " 条未读 · 查看历史" : undefined}>
       <img src="/tool-art/reset-alerts.svg" width={32} height={32} alt="" />
-      <span><strong>额度重置提醒<ChevronRight size={14} /></strong><small>{status}</small></span>
+      <span><strong>额度重置提醒<UnreadDot count={unread} /><ChevronRight size={14} /></strong><small>{unread && !error && !storageError ? unread + " 条未读 · 查看历史" : status}</small></span>
     </Link>
     {tools.map(tool => {
       const item = events.find(event => event.tool === tool);
       const expected = item && forecast(item, true);
       const silent = enabled && muted.includes(tool);
       const hint = item ? [item.scope, forecast(item)] : ["查看" + platforms[tool] + "公告"];
-      return <Link key={tool} to={platformPath(tool)}
+      return <Link key={tool} to={item && unread ? noticePath(item) : platformPath(tool)}
         title={[silent && "弹窗已静音", ...hint].filter(Boolean).join(" · ")}>
         <PlatformMark tool={tool} />
         <span>

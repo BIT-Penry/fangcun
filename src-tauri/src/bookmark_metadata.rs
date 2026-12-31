@@ -1,3 +1,5 @@
+pub mod icon;
+
 use regex::Regex;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, RANGE};
 use reqwest::Url;
@@ -266,9 +268,13 @@ fn meta_content(html: &str, key: &str) -> Option<String> {
 }
 
 fn favicon_href(html: &str) -> Option<String> {
+    favicon_links(html).next()
+}
+
+fn favicon_links(html: &str) -> impl Iterator<Item = String> + '_ {
     static LINK_RE: OnceLock<Regex> = OnceLock::new();
     let link_re = LINK_RE.get_or_init(|| Regex::new(r"(?is)<link\b[^>]*>").unwrap());
-    link_re.find_iter(html).find_map(|tag| {
+    link_re.find_iter(html).filter_map(|tag| {
         let attributes = attributes(tag.as_str());
         let rel = attributes.get("rel")?;
         rel.split_ascii_whitespace()

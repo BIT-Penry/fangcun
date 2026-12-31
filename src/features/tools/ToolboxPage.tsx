@@ -2,6 +2,7 @@ import { isWindows } from "../../shared/platform";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Globe2, Pin, Search, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { UnreadDot, useUnreadCount } from "../resetAlerts/ResetAlerts";
 import { FeatureGuide } from "../guide/Guide";
 import { useSessionState } from "../../shared/useSessionState";
 import { CATEGORIES, matchesTool, TOOLS, type ToolId } from "./toolCatalog";
@@ -12,6 +13,7 @@ const filters = ["全部工具", ...CATEGORIES];
 
 export function ToolboxPage() {
   const navigate = useNavigate();
+  const unread = useUnreadCount();
   const showAllPins = useLocation().hash === "#pinned";
   const [savedCategory, setCategory] = useSessionState("fangcun:tools:category", filters[0]);
   const [savedQuery, setQuery] = useSessionState("fangcun:tools:search", "");
@@ -76,11 +78,12 @@ export function ToolboxPage() {
           data-guide="tool" aria-description={large ? access : `${tool.detail} · ${access}`}>
           <img src={`/tool-art/${tool.id}.svg`} alt="" draggable={false} />
           <div className="tool-copy">
-            <h2>{tool.name}{!large && "access" in tool &&
+            <h2>{tool.name}{tool.id === "reset-alerts" && <UnreadDot count={unread} />}{!large && "access" in tool &&
               <Globe2 className="tool-network" size={14} aria-hidden="true" />}</h2>
             {isWindows() && tool.id === "ocr" && !search && <small className="utility-muted">系统提取</small>}
             <div id={`tool-${tool.id}`} className={large || search ? undefined : "sr-only"}>
               <p>{tool.detail}</p>
+              {tool.id === "reset-alerts" && unread > 0 && <span className="sr-only">{unread} 条未读提醒</span>}
               <span className={large ? "tool-requirement" : "sr-only"}>{large && <Globe2 size={13} aria-hidden="true" />}{access}</span>
             </div>
           </div>

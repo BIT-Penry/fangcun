@@ -1,7 +1,7 @@
 use crate::reset_alerts::{fetch_reset_alerts, FetchError, ResetEvent};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -12,6 +12,22 @@ use tokio::sync::Mutex;
 const INTERVAL: Duration = Duration::from_secs(300);
 const MIN_WAIT: u64 = 60;
 const CACHE: &str = "reset-alerts.json";
+const HISTORY_LIMIT: usize = 500;
+
+// A forecast and its eventual completion are separate reminders. Keep a snapshot
+// so opening an old notice never silently turns it into a different stage.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reminder {
+    event: ResetEvent,
+    received_at: u64,
+    read: bool,
+    replay: bool,
+}
+
+fn stage_key(event: &ResetEvent) -> String {
+    format!("{}:{}:{}", event.tool, event.id, event.stage)
+}
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -31,6 +47,10 @@ struct Cache {
     muted: Vec<String>,
     checked_at: u64,
     events: Vec<ResetEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Reminder>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sound: bool,
 }
 
 impl Cache {
@@ -47,7 +67,11 @@ impl Cache {
         };
         serde_json::from_slice::<Self>(&bytes)
             .ok()
-            .filter(|c| c.events.iter().all(ResetEvent::is_valid))
+            .filter(|c| {
+                c.events.iter().all(ResetEvent::is_valid)
+                    && c.history.len() <= HISTORY_LIMIT
+                    && c.history.iter().all(|r| r.event.is_valid())
+            })
             .ok_or_else(|| "提醒缓存损坏，已暂停自动检查，请重新开启".into())
     }
 
@@ -120,7 +144,69 @@ impl Cache {
         self.events
             .sort_by(|a, b| event_time(b).cmp(event_time(a)).then(b.id.cmp(&a.id)));
         self.events.truncate(500);
+        if !fresh.is_empty() {
+            let mut recorded: HashSet<_> =
+                self.history.iter().map(|r| stage_key(&r.event)).collect();
+            fresh.retain(|item| recorded.insert(stage_key(item)));
+            // If a completion arrived while away, only replay the latest stage.
+            let completed: HashSet<_> = fresh
+                .iter()
+                .filter(|e| e.stage == "completed")
+                .map(|e| (&e.tool, &e.id))
+                .collect();
+            for r in &mut self.history {
+                if completed.contains(&(&r.event.tool, &r.event.id)) {
+                    r.replay = false;
+                }
+            }
+            let batch = fresh.iter().map(|e| Reminder {
+                event: e.clone(),
+                received_at: now,
+                read: false,
+                replay: e.stage == "completed" || !completed.contains(&(&e.tool, &e.id)),
+            });
+            self.history.splice(0..0, batch);
+            self.history.truncate(HISTORY_LIMIT);
+        }
         fresh
+    }
+
+    fn pending(&self) -> Vec<ResetEvent> {
+        self.history
+            .iter()
+            .filter(|r| self.enabled && !r.read && r.replay && !self.muted.contains(&r.event.tool))
+            .map(|r| r.event.clone())
+            .collect()
+    }
+
+    // Only acknowledge the exact stages shown to the user. Concurrent arrivals
+    // cannot be consumed by an older "mark all read" request.
+    fn acknowledge(&mut self, keys: &[String], read: bool) -> bool {
+        let keys: HashSet<_> = keys.iter().map(String::as_str).collect();
+        let mut changed = false;
+        for reminder in &mut self.history {
+            if (reminder.replay || (read && !reminder.read))
+                && keys.contains(stage_key(&reminder.event).as_str())
+            {
+                reminder.read |= read;
+                reminder.replay = false;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn configure(&mut self, enabled: bool, muted: Vec<String>, sound: Option<bool>) {
+        self.enabled = enabled;
+        self.muted = muted;
+        if let Some(sound) = sound {
+            self.sound = sound;
+        }
+        for r in &mut self.history {
+            if !enabled || self.muted.contains(&r.event.tool) {
+                r.replay = false;
+            }
+        }
     }
 }
 
@@ -204,13 +290,93 @@ fn summary(item: &ResetEvent) -> String {
     format!("{tool} · {kind}")
 }
 
-fn notify(app: &AppHandle, fresh: Vec<ResetEvent>) -> Result<(), String> {
+fn play_sound(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return app
+        .run_on_main_thread(|| tauri_nspanel::objc2_app_kit::NSBeep())
+        .map_err(|_| "无法播放系统提示音".into());
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            System::Diagnostics::Debug::MessageBeep, UI::WindowsAndMessaging::MB_ICONINFORMATION,
+        };
+        // SAFETY: MessageBeep takes only a documented sound type, no handles or buffers.
+        unsafe { MessageBeep(MB_ICONINFORMATION) }.map_err(|_| "无法播放系统提示音".into())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Err("此系统暂不支持提示音".into())
+}
+
+fn acknowledge(
+    app: &AppHandle,
+    state: &mut Status,
+    keys: &[String],
+    read: bool,
+) -> Result<(), String> {
+    if !state.cache.acknowledge(keys, read) {
+        return Ok(());
+    }
+    if !state.cache_read_failed {
+        state.storage_error = state.cache.save(app, false).err();
+    }
+    report(app, state)
+}
+
+// Triggered by the native main window, even if background JS timers were suspended.
+// The renderer acknowledges presentation only once the dialog is actually open.
+pub fn on_focus(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let monitor = app.state::<Monitor>();
+        let status = monitor.0.lock().await;
+        if !status.started {
+            return;
+        }
+        let pending = status.cache.pending();
+        if pending.is_empty()
+            || !app
+                .get_webview_window("main")
+                .is_some_and(|w| w.is_focused().unwrap_or(false))
+        {
+            return;
+        }
+        if app.emit_to("main", "reset-alerts-notice", pending).is_ok() {
+            crate::reset_popup::dismiss(&app);
+        }
+    });
+}
+
+// Keep focus replay behind the user's explicit "view" action. Reading the item
+// itself still requires successful navigation in the main window.
+pub async fn open_popup(app: &AppHandle, key: Option<String>) -> Result<(), String> {
+    let monitor = app.state::<Monitor>();
+    let mut state = monitor.0.lock().await;
+    let main = app.get_webview_window("main").ok_or("主窗口已关闭")?;
+    main.unminimize()
+        .and_then(|_| main.show())
+        .and_then(|_| main.set_focus())
+        .and_then(|_| app.emit_to("main", "reset-alerts-open", &key))
+        .map_err(|_| "无法打开额度重置提醒")?;
+    let keys = match key.as_deref() {
+        Some("history") => state.cache.pending().iter().map(stage_key).collect(),
+        Some(key) => vec![key.to_owned()],
+        None => return Ok(()),
+    };
+    acknowledge(app, &mut state, &keys, false)
+}
+
+fn notify(app: &AppHandle, fresh: Vec<ResetEvent>, sound: bool) -> Result<(), String> {
     let Some(first) = fresh.first() else {
         return Ok(());
     };
     let Some(main) = app.get_webview_window("main") else {
         return Ok(());
     };
+    if sound {
+        if let Err(error) = play_sound(app) {
+            let _ = app.emit_to("main", "reset-alerts-hint", error);
+        }
+    }
     if !main.is_focused().unwrap_or(false) {
         let title = if fresh.len() == 1 {
             summary(first)
@@ -222,8 +388,12 @@ fn notify(app: &AppHandle, fresh: Vec<ResetEvent>) -> Result<(), String> {
         } else {
             fresh.iter().map(summary).collect::<Vec<_>>().join("、")
         };
-        let event = (fresh.len() == 1).then(|| format!("{}:{}", first.tool, first.id));
-        if crate::reset_popup::show(app, &title, &body, event.as_deref()).is_ok() {
+        let event = if fresh.len() == 1 {
+            stage_key(first)
+        } else {
+            "history".to_owned()
+        };
+        if crate::reset_popup::show(app, &title, &body, Some(&event)).is_ok() {
             return Ok(());
         }
     }
@@ -280,8 +450,9 @@ async fn check(app: &AppHandle, manual: bool) -> Result<(), String> {
         Err(FetchError::Failed(error)) => status.error = Some(error),
     }
     let sent = report(app, &status);
+    let sound = status.cache.sound;
     drop(status);
-    notify(app, fresh)?;
+    notify(app, fresh, sound)?;
     sent
 }
 
@@ -290,7 +461,18 @@ async fn check(app: &AppHandle, manual: bool) -> Result<(), String> {
 pub enum Request {
     Start,
     Refresh,
-    Configure { enabled: bool, muted: Vec<String> },
+    Configure {
+        enabled: bool,
+        muted: Vec<String>,
+        sound: Option<bool>,
+    },
+    Presented {
+        keys: Vec<String>,
+    },
+    MarkRead {
+        keys: Vec<String>,
+    },
+    TestSound,
     TestDesktop,
 }
 
@@ -301,11 +483,14 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
     }
     let app = window.app_handle();
     let monitor = app.state::<Monitor>();
+    let read = matches!(request, Request::MarkRead { .. });
     match request {
         Request::Start => {
             let mut status = monitor.0.lock().await;
             if status.started {
-                return report(app, &status);
+                report(app, &status)?;
+                on_focus(app);
+                return Ok(());
             }
             match Cache::load(app) {
                 Ok(cache) => {
@@ -322,6 +507,7 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
             }
             report(app, &status)?;
             status.started = true;
+            on_focus(app);
             let handle = app.clone();
             // A background WebView can suspend JS timers while another app is active.
             tauri::async_runtime::spawn(async move {
@@ -335,7 +521,16 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
             Ok(())
         }
         Request::Refresh => check(app, true).await,
-        Request::Configure { enabled, muted } => {
+        Request::Presented { keys } | Request::MarkRead { keys } => {
+            let mut state = monitor.0.lock().await;
+            acknowledge(app, &mut state, &keys, read)
+        }
+        Request::TestSound => play_sound(app),
+        Request::Configure {
+            enabled,
+            muted,
+            sound,
+        } => {
             if muted.len() > 3
                 || muted
                     .iter()
@@ -345,8 +540,11 @@ pub async fn reset_alerts(window: WebviewWindow, request: Request) -> Result<(),
             }
             let mut status = monitor.0.lock().await;
             let resume = enabled && !status.cache.enabled;
-            status.cache.enabled = enabled;
-            status.cache.muted = muted;
+            let silence = !enabled || muted.iter().any(|t| !status.cache.muted.contains(t));
+            status.cache.configure(enabled, muted, sound);
+            if silence {
+                crate::reset_popup::dismiss(app);
+            }
             status.storage_error = status.cache.save(app, status.cache_read_failed).err();
             if status.storage_error.is_none() {
                 status.cache_read_failed = false;
@@ -487,6 +685,93 @@ mod tests {
     }
 
     #[test]
+    fn old_cache_does_not_create_unread_items_and_preferences_survive_restart() {
+        let old = scheduled("codex", "old");
+        let mut cache: Cache = serde_json::from_value(serde_json::json!({
+            "enabled": true, "muted": ["antigravity"], "checkedAt": START, "events": [old.clone()]
+        }))
+        .unwrap();
+        assert!(!cache.sound);
+        cache.merge(vec![old, scheduled("antigravity", "muted")], START + 1);
+        assert!(cache.history.is_empty());
+        cache.configure(true, vec![], Some(true));
+        cache.configure(true, vec![], None);
+        cache.merge(vec![scheduled("codex", "next")], START + 2);
+        let mut restored: Cache =
+            serde_json::from_slice(&serde_json::to_vec(&cache).unwrap()).unwrap();
+        assert!(restored.sound);
+        assert_eq!(restored.pending().len(), 1);
+        assert_eq!(restored.history[0].received_at, START + 2);
+        let keys = vec!["codex:next:scheduled".into()];
+        assert!(restored.acknowledge(&keys, false));
+        assert!(!restored.acknowledge(&keys, false));
+        assert!(restored.pending().is_empty());
+        assert!(!restored.history[0].read);
+        assert!(restored.acknowledge(&keys, true));
+        assert!(!restored.acknowledge(&keys, false));
+        let reopened: Cache =
+            serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
+        assert!(reopened.history[0].read);
+        assert!(reopened.pending().is_empty());
+    }
+
+    #[test]
+    fn late_read_commands_do_not_consume_new_stages_or_other_platforms() {
+        let mut cache = Cache {
+            enabled: true,
+            checked_at: START,
+            ..Cache::default()
+        };
+        let first = scheduled("codex", "1");
+        let done = ResetEvent {
+            stage: "completed".into(),
+            completed_at: Some("2026-01-01T00:14:00Z".into()),
+            ..first.clone()
+        };
+        cache.merge(vec![first.clone(), first.clone()], START);
+        let keys: Vec<_> = cache.pending().iter().map(stage_key).collect();
+        cache.merge(
+            vec![done.clone(), scheduled("claude-code", "1")],
+            START + 900,
+        );
+        assert_eq!(cache.history.len(), 3);
+        assert_eq!(cache.pending().len(), 2);
+        assert!(cache.acknowledge(&keys, true));
+        assert_eq!(cache.pending().len(), 2);
+        assert_eq!(cache.history.iter().filter(|r| r.read).count(), 1);
+        assert!(cache.acknowledge(&[stage_key(&done)], true));
+        assert_eq!(cache.pending()[0].tool, "claude-code");
+        cache.configure(true, vec!["claude-code".into()], None);
+        cache.configure(true, vec![], None);
+        assert!(cache.pending().is_empty());
+        assert_eq!(cache.history.iter().filter(|r| !r.read).count(), 1);
+        assert!(cache.merge(vec![first, done], START + 1200).is_empty());
+    }
+
+    #[test]
+    fn history_is_bounded_and_pausing_does_not_mark_items_read() {
+        let mut cache = Cache {
+            enabled: true,
+            ..Cache::default()
+        };
+        cache.merge(vec![scheduled("codex", "baseline")], START);
+        assert!(cache.history.is_empty());
+        cache.merge(
+            (0..HISTORY_LIMIT)
+                .map(|i| scheduled("codex", &i.to_string()))
+                .collect(),
+            START + 300,
+        );
+        cache.merge(vec![scheduled("codex", "newest")], START + 600);
+        assert_eq!(cache.history.len(), HISTORY_LIMIT);
+        assert_eq!(cache.history[0].event.id, "newest");
+        cache.configure(false, vec![], None);
+        cache.configure(true, vec![], None);
+        assert!(cache.pending().is_empty());
+        assert!(cache.history.iter().all(|r| !r.read));
+    }
+
+    #[test]
     fn initial_sync_is_silent_and_each_new_stage_survives_restart_and_stale_responses() {
         let mut cache = Cache {
             enabled: true,
@@ -590,6 +875,7 @@ mod tests {
                 .map(|tool| scheduled(tool, "previous"))
                 .to_vec(),
             muted: vec!["codex".into()],
+            ..Cache::default()
         };
         let muted = scheduled("codex", "1");
         let active = scheduled("antigravity", "2");

@@ -1,24 +1,25 @@
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Image as Picture } from "lucide-react";
+import { cachedIcon, iconHost, invalidateIcon, isInlineIcon, subscribeIcon } from "./siteIcons";
 import "./bookmarkIcon.css";
 
-// Stored icons may come from an older database or an imported backup.
-// Only inline raster images with the corresponding file signature render automatically.
-function isInlineIcon(src: string) {
-  return /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|(?:x-icon|vnd\.microsoft\.icon);base64,AAABAA)[A-Za-z0-9+/]*={0,2}$/.test(src);
-}
-
-export function LocalBookmarkIcon({ src, className, alt = "", size, fallback = null }: {
+export function LocalBookmarkIcon({ src, url, className, alt = "", size, fallback = null }: {
   src: string | null;
+  url?: string;
   className?: string;
   alt?: string;
   size?: number;
   fallback?: ReactNode;
 }) {
   const [failed, setFailed] = useState("");
-  if (!src || failed === src || !isInlineIcon(src)) return fallback;
-  return <img className={className} src={src} alt={alt} width={size} height={size}
-    loading="lazy" decoding="async" onError={() => setFailed(src)} />;
+  const inline = src && failed !== src && isInlineIcon(src);
+  const host = inline ? "" : iconHost(url);
+  const subscribe = useCallback((listener: () => void) => subscribeIcon(host, listener), [host]);
+  const cached = useSyncExternalStore(subscribe, () => cachedIcon(host));
+  const image = inline ? src : cached;
+  if (!image) return fallback;
+  return <img className={className} src={image} alt={alt} width={size} height={size}
+    loading="lazy" decoding="async" onError={() => inline ? setFailed(image) : invalidateIcon(host, image)} />;
 }
 
 export function BookmarkIconPreview({ src }: { src: string | null }) {
